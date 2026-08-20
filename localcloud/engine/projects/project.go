@@ -197,12 +197,20 @@ func SetProjectRunning(projectID string, rp *process.RunningProcess) {
 }
 
 func StartProject(projectID string, onLog func(projectID string, lines []string), onResource func(projectID string, ramMB int64, cpuPercent float64, timestamp int64), onOOM func(projectID string, memoryLimit int64), onTunnelStatus func(projectID, status, url string, err error)) error {
-	project, err := GetProject(projectID)
-	if err != nil {
-		return err
+	registry.mu.Lock()
+	project, ok := registry.projects[projectID]
+	if !ok {
+		registry.mu.Unlock()
+		return fmt.Errorf("project %s not found", projectID)
 	}
 
-	SetProjectRunning(projectID, nil)
+	// Always renew context for clean restart lifecycle
+	if project.Cancel != nil {
+		project.Cancel()
+	}
+	project.Ctx, project.Cancel = context.WithCancel(context.Background())
+	project.Status = StatusLaunching
+	registry.mu.Unlock()
 
 	rp, err := process.RunDevServer(project.Ctx, project.RunConfig, func(event string, data interface{}) {
 		switch event {
@@ -276,15 +284,17 @@ func StopProject(projectID string) error {
 		process.StopDevServer(project.Running)
 	}
 
-	project.Cancel()
+	if project.Cancel != nil {
+		project.Cancel()
+	}
 
 	registry.mu.Lock()
 	if p, ok := registry.projects[projectID]; ok {
 		p.Status = StatusStopped
 		p.TunnelStatus = "DISCONNECTED"
 		p.TunnelURL = ""
-		now := time.Now()
-		p.StartedAt = &now
+		p.Running = nil
+		p.StartedAt = nil
 	}
 	registry.mu.Unlock()
 

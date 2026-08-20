@@ -1,5 +1,4 @@
 import { useState, useEffect } from "react";
-import { AnimatePresence } from "framer-motion";
 import { Sidebar } from "./components/Sidebar";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { AddProjectModal } from "./components/AddProjectModal";
@@ -12,7 +11,6 @@ import {
   StopProject,
   RemoveProject,
   RegisterAndStartProject,
-  ScanProject,
 } from "../wailsjs/go/main/App";
 import { EventsOn } from "../wailsjs/runtime/runtime";
 
@@ -31,7 +29,15 @@ function App() {
   }, []);
 
   useEffect(() => {
-    const unsub = EventsOn("tunnel-status", () => {
+    const unsubTunnel = EventsOn("tunnel-status", () => {
+      refreshProjects();
+    });
+
+    const unsubExit = EventsOn("process-exit", () => {
+      refreshProjects();
+    });
+
+    const unsubStarted = EventsOn("process-started", () => {
       refreshProjects();
     });
 
@@ -42,7 +48,9 @@ function App() {
     });
 
     return () => {
-      unsub();
+      unsubTunnel();
+      unsubExit();
+      unsubStarted();
       unsubOOM();
     };
   }, []);

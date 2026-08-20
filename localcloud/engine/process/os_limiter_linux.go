@@ -49,26 +49,23 @@ func detectLinuxLimiter() string {
 	return "none"
 }
 
-// applyCgroupsV2 uses systemd-run --scope for cgroups v2 user-session limits.
+// applyCgroupsV2 sets memory.max and cpu.max for cgroups v2, with POSIX fallback.
 func applyCgroupsV2(pid int, memMB int64, cpuCores float64) error {
-	cgroupName := fmt.Sprintf("localcloud-%d.scope", pid)
-	memMax := fmt.Sprintf("MemoryMax=%dM", memMB)
-	cpuQuota := fmt.Sprintf("CPUQuota=%d%%", int(cpuCores*100))
-
-	cmd := exec.Command("systemd-run", "--user", "--scope",
-		"-p", memMax,
-		"-p", cpuQuota,
-		"--unit", cgroupName,
-		"--", "cat", fmt.Sprintf("/proc/%d/cmdline", pid),
-	)
-
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("cgroups v2 apply failed: %w\n%s", err, string(output))
+	uid := os.Getuid()
+	userCgroup := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/localcloud-%d", uid, pid)
+	if err := os.MkdirAll(userCgroup, 0755); err == nil {
+		_ = os.WriteFile(filepath.Join(userCgroup, "memory.max"), []byte(fmt.Sprintf("%dM", memMB)), 0644)
+		period := 100000
+		quota := int(float64(period) * cpuCores)
+		_ = os.WriteFile(filepath.Join(userCgroup, "cpu.max"), []byte(fmt.Sprintf("%d %d", quota, period)), 0644)
+		if err := os.WriteFile(filepath.Join(userCgroup, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0644); err == nil {
+			fmt.Printf("[OS Limiter] Linux (cgroups v2 native): Restricted PID %d to %d MB RAM, %0.1f CPU\n", pid, memMB, cpuCores)
+			return nil
+		}
 	}
 
-	fmt.Printf("[OS Limiter] Linux (cgroups v2): Restricted PID %d to %d MB RAM, %0.1f CPU\n", pid, memMB, cpuCores)
-	return nil
+	// Fallback to POSIX prlimit + taskset
+	return applyPosixLimits(pid, memMB, cpuCores)
 }
 
 // applyCgroupsV1 writes directly to cgroup control files for old systemd.

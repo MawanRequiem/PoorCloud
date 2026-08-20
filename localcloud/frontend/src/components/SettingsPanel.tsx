@@ -27,11 +27,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
     }).catch(() => {});
 
     LoadConfig().then((cfg: any) => {
+      if (cfg?.cloudflaredPath) setCloudflaredPath(cfg.cloudflaredPath);
       if (cfg?.defaultRunConfig) {
         const d = cfg.defaultRunConfig;
         if (d.memoryMB) setDefaultMem(d.memoryMB);
         if (d.cpuCores) setDefaultCPU(d.cpuCores);
         if (d.tunnelMode) setDefaultTunnelMode(d.tunnelMode);
+        if (d.cloudflaredPath) setCloudflaredPath(d.cloudflaredPath);
       }
     }).catch(() => {});
   }, [open]);
@@ -41,6 +43,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
       const current = await LoadConfig().catch(() => ({} as any));
       await SaveConfig({
         ...current,
+        cloudflaredPath: cloudflaredPath.trim(),
         defaultRunConfig: {
           scriptName: "",
           port: 3000,
@@ -49,6 +52,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
           vercelSync: false,
           vercelEnvKey: "NEXT_PUBLIC_API_URL",
           tunnelMode: defaultTunnelMode,
+          cloudflaredPath: cloudflaredPath.trim(),
         },
       });
       setSaved(true);

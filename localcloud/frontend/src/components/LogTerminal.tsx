@@ -66,6 +66,7 @@ export const LogTerminal: React.FC<LogTerminalProps> = ({ projectID }) => {
   }, []);
 
   useEffect(() => {
+    setLogs([]);
     const unsubscribe = EventsOn("process-log", (data: { projectID: string; lines: string[] }) => {
       if (projectID && data.projectID !== projectID) return;
       setLogs((prev) => {

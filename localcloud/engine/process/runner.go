@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strings"
 	"sync"
 	"time"
 	"localcloud/engine/core"
@@ -230,22 +229,5 @@ func StartLogBatcher(ctx context.Context, logChan <-chan string, emitFn func(eve
 			emitFn("process-log", batch)
 			batch = batch[:0]
 		}
-	}
-}
-
-// DetectLogColors returns simple semantic colors for log lines.
-func DetectLogColors(line string) string {
-	lower := strings.ToLower(line)
-	switch {
-	case strings.Contains(lower, "error") || strings.Contains(lower, "trace"):
-		return "text-red-400 font-semibold"
-	case strings.Contains(lower, "warn"):
-		return "text-amber-400"
-	case strings.Contains(lower, "200") || strings.Contains(lower, "201") || strings.Contains(lower, "304"):
-		return "text-green-400"
-	case strings.Contains(lower, "404") || strings.Contains(lower, "500") || strings.Contains(lower, "503"):
-		return "text-red-400"
-	default:
-		return "text-gray-300"
 	}
 }

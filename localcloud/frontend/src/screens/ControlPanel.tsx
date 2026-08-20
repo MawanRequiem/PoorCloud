@@ -8,7 +8,7 @@ import {
   Cpu,
   HardDrive,
 } from "lucide-react";
-import { GetSystemInfo, SaveConfig, StoreCredential } from "../../wailsjs/go/main/App";
+import { GetSystemInfo, LoadConfig, SaveConfig, StoreCredential } from "../../wailsjs/go/main/App";
 
 interface ScanResult {
   name: string;
@@ -74,6 +74,18 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
       if (info?.totalRamMB) setSystemRAM(info.totalRamMB);
       if (info?.cpuCores) setCpuMax(info.cpuCores);
     }).catch(() => {});
+
+    LoadConfig().then((cfg: any) => {
+      if (cfg?.defaultRunConfig) {
+        const d = cfg.defaultRunConfig;
+        setConfig((prev) => ({
+          ...prev,
+          memoryMB: d.memoryMB || prev.memoryMB,
+          cpuCores: d.cpuCores || prev.cpuCores,
+          tunnelMode: (d.tunnelMode as any) || prev.tunnelMode,
+        }));
+      }
+    }).catch(() => {});
   }, []);
 
   const update = (partial: Partial<RunConfig>) => {
@@ -100,14 +112,7 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
   const frameworkBadge = scan.framework !== "unknown" ? scan.framework : null;
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -16 }}
-      transition={{ duration: 0.25, ease: "easeOut" }}
-      className="min-h-screen flex items-center justify-center bg-[#0b0f17] text-white p-4 select-none"
-    >
-      <div className="w-full max-w-3xl bg-[#111827]/60 border border-[#1f2937] rounded-xl backdrop-blur-md p-6 space-y-6">
+    <div className="w-full space-y-6">
         {/* Header */}
         <div className="flex items-start justify-between">
           <div>
@@ -337,8 +342,7 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
           <Play className="w-4 h-4 fill-current" />
           GO LIVE
         </motion.button>
-      </div>
-    </motion.div>
+    </div>
   );
 }
 

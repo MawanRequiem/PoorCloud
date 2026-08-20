@@ -150,17 +150,25 @@ func cleanVersion(s string) string {
 }
 
 func detectFramework(deps map[string]string) string {
-	if _, ok := deps["next"]; ok {
-		return "next"
+	frameworkMap := []struct {
+		dep  string
+		name string
+	}{
+		{"next", "next"},
+		{"vite", "vite"},
+		{"nuxt", "nuxt"},
+		{"astro", "astro"},
+		{"@remix-run/dev", "remix"},
+		{"@nestjs/core", "nest"},
+		{"express", "express"},
+		{"fastify", "fastify"},
+		{"react-scripts", "cra"},
 	}
-	if _, ok := deps["vite"]; ok {
-		return "vite"
-	}
-	if _, ok := deps["@remix-run/dev"]; ok {
-		return "remix"
-	}
-	if _, ok := deps["react-scripts"]; ok {
-		return "cra"
+
+	for _, item := range frameworkMap {
+		if _, ok := deps[item.dep]; ok {
+			return item.name
+		}
 	}
 	return "unknown"
 }
@@ -191,10 +199,12 @@ func detectDefaultPort(scriptName string, scripts map[string]string, framework s
 		}
 	}
 	switch framework {
-	case "next":
+	case "next", "nuxt", "remix", "express", "fastify", "nest":
 		return 3000
 	case "vite":
 		return 5173
+	case "astro":
+		return 4321
 	default:
 		return 3000
 	}

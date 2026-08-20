@@ -30,7 +30,10 @@ type TunnelManager struct {
 	instances sync.Map
 }
 
-var manager = &TunnelManager{}
+var (
+	manager        = &TunnelManager{}
+	tunnelURLRegex = regexp.MustCompile(`https://[a-zA-Z0-9-]+\.trycloudflare\.com`)
+)
 
 func findCloudflared() (string, error) {
 	if path, err := exec.LookPath("cloudflared"); err == nil {
@@ -143,7 +146,6 @@ func startCloudflaredProcess(ctx context.Context, instance *TunnelInstance, loca
 		return err
 	}
 
-	urlRegex := regexp.MustCompile(`https://[a-zA-Z0-9-]+\.trycloudflare\.com`)
 	urlChan := make(chan string, 1)
 	errChan := make(chan error, 1)
 
@@ -151,7 +153,7 @@ func startCloudflaredProcess(ctx context.Context, instance *TunnelInstance, loca
 		scanner := bufio.NewScanner(stderrPipe)
 		for scanner.Scan() {
 			line := scanner.Text()
-			if match := urlRegex.FindString(line); match != "" {
+			if match := tunnelURLRegex.FindString(line); match != "" {
 				select {
 				case urlChan <- match:
 				default:
@@ -176,8 +178,14 @@ func startCloudflaredProcess(ctx context.Context, instance *TunnelInstance, loca
 		instance.mu.Unlock()
 		onStatus("CONNECTED", url, nil)
 	case err := <-errChan:
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
 		return fmt.Errorf("failed scanning cloudflared logs: %w", err)
 	case <-time.After(20 * time.Second):
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
 		return fmt.Errorf("timeout waiting for cloudflared public URL")
 	}
 
@@ -224,9 +232,4 @@ func GetTunnelStatusForProject(projectID string) (string, string) {
 		return instance.Status, instance.URL
 	}
 	return "DISCONNECTED", ""
-}
-
-func SimulateDrop(onStatus func(status, url string, err error)) {
-	StopTunnel()
-	onStatus("DISCONNECTED", "", nil)
 }

@@ -33,6 +33,7 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({ type, limit, proje
   const [data, setData] = useState<DataPoint[]>([]);
 
   useEffect(() => {
+    setData([]);
     const unsubscribe = EventsOn("resource-usage", (usage: ResourceEvent) => {
       if (projectID && usage.projectID !== projectID) return;
 

@@ -145,6 +145,12 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           <div className="h-8 bg-[#0b0f17]/50 rounded-lg overflow-hidden">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={ramHistory}>
+                <defs>
+                  <linearGradient id="ramGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#6366f1" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
                 <Area type="monotone" dataKey="v" stroke="#6366f1" fill="url(#ramGrad)" strokeWidth={1} isAnimationActive={false} dot={false} />
               </AreaChart>
             </ResponsiveContainer>
@@ -152,6 +158,12 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           <div className="h-8 bg-[#0b0f17]/50 rounded-lg overflow-hidden">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={cpuHistory}>
+                <defs>
+                  <linearGradient id="cpuGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
                 <Area type="monotone" dataKey="v" stroke="#10b981" fill="url(#cpuGrad)" strokeWidth={1} isAnimationActive={false} dot={false} />
               </AreaChart>
             </ResponsiveContainer>

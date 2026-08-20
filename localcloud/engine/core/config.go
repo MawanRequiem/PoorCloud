@@ -7,13 +7,14 @@ import (
 )
 
 type RunConfigSave struct {
-	ScriptName   string  `json:"scriptName"`
-	Port         int     `json:"port"`
-	MemoryMB     int64   `json:"memoryMB"`
-	CPUCores     float64 `json:"cpuCores"`
-	VercelSync   bool    `json:"vercelSync"`
-	VercelEnvKey string  `json:"vercelEnvKey"`
-	TunnelMode   string  `json:"tunnelMode"` // "ephemeral" or "permanent"
+	ScriptName      string  `json:"scriptName"`
+	Port            int     `json:"port"`
+	MemoryMB        int64   `json:"memoryMB"`
+	CPUCores        float64 `json:"cpuCores"`
+	VercelSync      bool    `json:"vercelSync"`
+	VercelEnvKey    string  `json:"vercelEnvKey"`
+	TunnelMode      string  `json:"tunnelMode"` // "ephemeral" or "permanent"
+	CloudflaredPath string  `json:"cloudflaredPath,omitempty"`
 }
 
 type WindowBounds struct {
@@ -24,10 +25,11 @@ type WindowBounds struct {
 }
 
 type AppConfig struct {
-	LastProjectPath string         `json:"lastProjectPath"`
-	LastRunConfig   *RunConfigSave `json:"lastRunConfig,omitempty"`
+	LastProjectPath  string         `json:"lastProjectPath"`
+	LastRunConfig    *RunConfigSave `json:"lastRunConfig,omitempty"`
 	DefaultRunConfig *RunConfigSave `json:"defaultRunConfig,omitempty"`
-	WindowBounds    *WindowBounds  `json:"windowBounds,omitempty"`
+	CloudflaredPath  string         `json:"cloudflaredPath,omitempty"`
+	WindowBounds     *WindowBounds  `json:"windowBounds,omitempty"`
 }
 
 func getConfigFile() (string, error) {
