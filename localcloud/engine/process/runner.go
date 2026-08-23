@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"localcloud/engine/core"
@@ -33,6 +34,7 @@ type RunningProcess struct {
 	LogChan   chan string
 	Cancel    context.CancelFunc
 	StartedAt time.Time
+	Stopping  atomic.Bool // user-initiated stop: exit is expected, not a crash
 	mu        sync.Mutex
 	done      chan struct{}
 }
@@ -156,8 +158,9 @@ func RunDevServer(ctx context.Context, cfg RunConfig, onEvent func(event string,
 				reason = err.Error()
 			}
 			onEvent("process-exit", map[string]interface{}{
-				"code":   exitCode,
-				"reason": reason,
+				"code":     exitCode,
+				"reason":   reason,
+				"expected": rp.Stopping.Load(),
 			})
 		}
 	}()
@@ -181,6 +184,7 @@ func StopDevServer(rp *RunningProcess) {
 	if rp == nil {
 		return
 	}
+	rp.Stopping.Store(true)
 	rp.Cancel()
 	// Kill the entire process group: context cancellation only signals the
 	// direct child, which would orphan the dev server's whole subtree.

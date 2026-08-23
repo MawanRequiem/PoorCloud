@@ -80,8 +80,8 @@ function App() {
       refreshProjects();
     });
 
-    const unsubExit = EventsOn("process-exit", (data: { projectID: string; code: number; reason?: string }) => {
-      if (data.code !== 0 && notifyEnabled("lc-notify-crash")) {
+    const unsubExit = EventsOn("process-exit", (data: { projectID: string; code: number; reason?: string; expected?: boolean }) => {
+      if (!data.expected && data.code !== 0 && notifyEnabled("lc-notify-crash")) {
         pushToast("error", t.serverCrashedToast, data.reason ? { detail: data.reason } : undefined);
       }
       refreshProjects();
