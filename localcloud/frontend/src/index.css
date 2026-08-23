@@ -1,19 +1,59 @@
 @import "tailwindcss";
 
-/* Design tokens: single source for the palette. Components should prefer
-   these over raw hex so theme drift stays impossible. */
-@theme {
-  --color-bg: #0b0f17;
-  --color-surface: #111827;
-  --color-line: #1f2937;
-  --color-text: #f3f4f6;
-  --color-muted: #9ca3af;
-  --color-faint: #6b7280;
+/* ============================================================
+   Theme tokens. Components reference semantic names (bg, surface,
+   line, fg, muted, faint) — never raw hex — so dark/light both work.
+   data-theme is set on <html> by the ThemeProvider.
+   ============================================================ */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b0f17;
+  --surface: #111827;
+  --line: #1f2937;
+  --line-strong: #374151;
+  --fg: #f3f4f6;
+  --muted: #9ca3af;
+  --faint: #6b7280;
+  --ok-fg: #34d399;
+  --warn-fg: #fbbf24;
+  --bad-fg: #f87171;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f1f5f9;
+  --surface: #ffffff;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --fg: #0f172a;
+  --muted: #475569;
+  --faint: #64748b;
+  --ok-fg: #047857;
+  --warn-fg: #b45309;
+  --bad-fg: #dc2626;
+}
+
+/* `inline` keeps utilities bound to the var() so [data-theme] flips them
+   at runtime instead of baking hexes at build time. */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+
+  /* Accents are identical in both themes. */
   --color-accent: #6366f1;
   --color-accent-strong: #4f46e5;
   --color-ok: #10b981;
   --color-warn: #f59e0b;
   --color-bad: #ef4444;
+  --color-ok-fg: var(--ok-fg);
+  --color-warn-fg: var(--warn-fg);
+  --color-bad-fg: var(--bad-fg);
 }
 
 /* ponytail: custom font face load & basic reset */
@@ -26,8 +66,8 @@
 
 body {
   margin: 0;
-  background-color: var(--color-bg);
-  color: var(--color-text);
+  background-color: var(--bg);
+  color: var(--fg);
   font-family: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 

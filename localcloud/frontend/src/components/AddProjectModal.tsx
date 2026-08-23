@@ -69,6 +69,13 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
     (launch.kind === "starting" ||
       launch.kind === "server-up" ||
       launch.kind === "tunnel-wait");
+  // Esc dismisses, but never while a launch is running.
+  useEffect(() => {
+    if (!open || launchInFlight) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, launchInFlight, onClose]);
 
   /** Drives one launch attempt end-to-end against an already-known projectID. */
   async function driveLaunch(projectID: string, config: RunConfig) {
@@ -154,7 +161,7 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0b0f17]/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80 p-4 backdrop-blur-sm"
           onClick={handleBackdropClick}
         >
           <motion.div
@@ -166,12 +173,12 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
             role="dialog"
             aria-modal="true"
           >
-            <div className="relative rounded-xl border border-[#1f2937] bg-[#111827]/60 p-6 backdrop-blur-md">
+            <div className="relative rounded-xl border border-line bg-surface/60 p-6 backdrop-blur-md">
               {!launchInFlight && (
                 <button
                   onClick={onClose}
                   aria-label={t.close}
-                  className="absolute right-4 top-4 z-10 cursor-pointer rounded-lg p-1.5 text-[#9ca3af] transition-all hover:bg-[#1f2937] hover:text-[#f3f4f6]"
+                  className="absolute right-4 top-4 z-10 cursor-pointer rounded-lg p-1.5 text-muted transition-all hover:bg-line/40 hover:text-fg"
                 >
                   <X className="h-4 w-4" aria-hidden />
                 </button>
@@ -184,10 +191,10 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
                     <div
                       className={`flex h-5 w-5 items-center justify-center rounded-full font-mono text-[9px] font-bold transition-all ${
                         step === s
-                          ? "bg-[#6366f1] text-white"
+                          ? "bg-accent text-white"
                           : step > s || (step === "launching" && s === "dropzone")
-                            ? "bg-[#10b981] text-white"
-                            : "bg-[#1f2937] text-[#6b7280]"
+                            ? "bg-ok text-white"
+                            : "bg-line text-faint"
                       }`}
                       aria-current={step === s ? "step" : undefined}
                     >
@@ -195,7 +202,7 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
                         ? "✓"
                         : i + 1}
                     </div>
-                    {i < 2 && <div className="h-px w-8 bg-[#1f2937]" />}
+                    {i < 2 && <div className="h-px w-8 bg-line" />}
                   </div>
                 ))}
               </div>

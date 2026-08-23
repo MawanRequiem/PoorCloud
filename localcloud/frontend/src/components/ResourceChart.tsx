@@ -67,15 +67,15 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({ type, limit, proje
 
   return (
     <div
-      className="flex-1 min-w-[280px] bg-gray-950/60 border border-gray-900 rounded-xl p-4 flex flex-col"
+      className="flex-1 min-w-[280px] bg-surface/60 border border-line rounded-xl p-4 flex flex-col"
       role="img"
       aria-label={`${title}: ${latest} ${isRAM ? "MB" : "%"}, ${limitLabel}`}
     >
       <div className="flex justify-between items-baseline mb-2">
-        <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider font-mono">
+        <h3 className="text-xs font-bold text-muted uppercase tracking-wider font-mono">
           {title}
         </h3>
-        <span className="text-[10px] font-semibold text-gray-500 font-mono">
+        <span className="text-[10px] font-semibold text-faint font-mono">
           {latest} {isRAM ? "MB" : "%"}
         </span>
       </div>

@@ -130,25 +130,25 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.95 }}
       onClick={() => onSelect(project.projectID)}
-      className={`relative bg-[#111827]/60 border rounded-xl p-4 backdrop-blur-md cursor-pointer transition-all ${
+      className={`relative bg-surface/60 border rounded-xl p-4 backdrop-blur-md cursor-pointer transition-all ${
         isSelected
-          ? "border-[#6366f1] shadow-[0_0_15px_rgba(99,102,241,0.1)]"
-          : "border-[#1f2937] hover:border-[#374151]"
+          ? "border-accent shadow-[0_0_15px_rgba(99,102,241,0.1)]"
+          : "border-line hover:border-line-strong"
       }`}
     >
       {/* Health Badges */}
       {(hasOOM || hasTunnelError) && (
         <div className="absolute top-2 right-2 flex gap-1">
           {hasOOM && (
-            <span className="flex items-center gap-1 bg-[#ef4444]/10 border border-[#ef4444]/30 rounded-md px-1.5 py-0.5">
-              <AlertTriangle className="w-2.5 h-2.5 text-[#ef4444]" />
-              <span className="text-[8px] font-bold text-[#ef4444] font-mono uppercase">OOM</span>
+            <span className="flex items-center gap-1 bg-bad/10 border border-bad/30 rounded-md px-1.5 py-0.5">
+              <AlertTriangle className="w-2.5 h-2.5 text-bad" />
+              <span className="text-[8px] font-bold text-bad font-mono uppercase">OOM</span>
             </span>
           )}
           {hasTunnelError && (
-            <span className="flex items-center gap-1 bg-[#f59e0b]/10 border border-[#f59e0b]/30 rounded-md px-1.5 py-0.5">
-              <WifiOff className="w-2.5 h-2.5 text-[#f59e0b]" />
-              <span className="text-[8px] font-bold text-[#f59e0b] font-mono uppercase">DISCONNECTED</span>
+            <span className="flex items-center gap-1 bg-warn/10 border border-warn/30 rounded-md px-1.5 py-0.5">
+              <WifiOff className="w-2.5 h-2.5 text-warn" />
+              <span className="text-[8px] font-bold text-warn font-mono uppercase">DISCONNECTED</span>
             </span>
           )}
         </div>
@@ -157,12 +157,12 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       {/* Header */}
       <div className="flex items-start justify-between mb-3">
         <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-bold text-[#f3f4f6] truncate">
+          <h3 className="text-sm font-bold text-fg truncate">
             {project.name || t.untitled}
           </h3>
           <div className="flex items-center flex-wrap gap-x-3 gap-y-1 mt-1.5">
             {project.framework !== "unknown" && (
-              <span className="text-[9px] font-bold font-mono uppercase px-1.5 py-0.5 rounded bg-[#6366f1]/10 text-[#6366f1] border border-[#6366f1]/20">
+              <span className="text-[9px] font-bold font-mono uppercase px-1.5 py-0.5 rounded bg-accent/10 text-accent border border-accent/20">
                 {project.framework}
               </span>
             )}
@@ -173,12 +173,12 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               showLabel={false}
             />
             <StatusDot status={tunnelStatus} label={tunnelLabel} showLabel={false} />
-            <span className="font-mono text-[9px] text-[#9ca3af]">
+            <span className="font-mono text-[9px] text-muted">
               {serverLabel} · {tunnelLabel}
             </span>
           </div>
           {tunnelStatus === "FAILED" && tunnelData.error && (
-            <p className="mt-1 truncate text-[9px] font-mono text-red-400" title={tunnelData.error}>
+            <p className="mt-1 truncate text-[9px] font-mono text-bad-fg" title={tunnelData.error}>
               {tunnelData.error}
             </p>
           )}
@@ -187,14 +187,14 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
 
       {/* Tunnel URL */}
       {tunnelData.url && (
-        <div className="mb-3 bg-[#0b0f17]/50 border border-[#1f2937] rounded-lg px-2.5 py-1.5 flex items-center gap-2">
-          <span className="text-[10px] font-mono text-[#9ca3af] truncate flex-1">
+        <div className="mb-3 bg-bg/50 border border-line rounded-lg px-2.5 py-1.5 flex items-center gap-2">
+          <span className="text-[10px] font-mono text-muted truncate flex-1">
             {tunnelData.url}
           </span>
-          <button onClick={(e) => { e.stopPropagation(); handleCopy(); }} className="shrink-0 cursor-pointer text-[#6b7280] hover:text-[#f3f4f6] transition-colors">
+          <button onClick={(e) => { e.stopPropagation(); handleCopy(); }} className="shrink-0 cursor-pointer text-faint hover:text-fg transition-colors">
             <Copy className="w-3 h-3" />
           </button>
-          <button onClick={(e) => { e.stopPropagation(); handleOpen(); }} className="shrink-0 cursor-pointer text-[#6b7280] hover:text-[#6366f1] transition-colors">
+          <button onClick={(e) => { e.stopPropagation(); handleOpen(); }} className="shrink-0 cursor-pointer text-faint hover:text-accent transition-colors">
             <ExternalLink className="w-3 h-3" />
           </button>
         </div>
@@ -203,7 +203,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       {/* Mini Sparklines */}
       {isRunning && (
         <div className="grid grid-cols-2 gap-2 mb-3">
-          <div className="h-8 bg-[#0b0f17]/50 rounded-lg overflow-hidden">
+          <div className="h-8 bg-bg/50 rounded-lg overflow-hidden">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={ramHistory}>
                 <defs>
@@ -218,7 +218,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               </AreaChart>
             </ResponsiveContainer>
           </div>
-          <div className="h-8 bg-[#0b0f17]/50 rounded-lg overflow-hidden">
+          <div className="h-8 bg-bg/50 rounded-lg overflow-hidden">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={cpuHistory}>
                 <defs>
@@ -235,9 +235,9 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       )}
 
       {/* Status bar */}
-      <div className="flex items-center justify-between text-[9px] font-mono text-[#6b7280] mb-3">
+      <div className="flex items-center justify-between text-[9px] font-mono text-faint mb-3">
         <span>{t.portLabel} :{project.port}</span>
-        <span className="text-[#6366f1]">
+        <span className="text-accent">
           {isRunning ? `${project.ramMB}MB / ${project.cpuPercent.toFixed(0)}% CPU` : t.statusStopped}
         </span>
       </div>
@@ -247,7 +247,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
         {isRunning ? (
           <button
             onClick={(e) => { e.stopPropagation(); onStop(project.projectID); setHasOOM(false); setHasTunnelError(false); }}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-[#ef4444]/10 hover:bg-[#ef4444]/20 border border-[#ef4444]/20 rounded-lg text-[10px] font-bold font-mono text-[#ef4444] transition-all cursor-pointer"
+            className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-bad/10 hover:bg-bad/20 border border-bad/20 rounded-lg text-[10px] font-bold font-mono text-bad transition-all cursor-pointer"
           >
             <Square className="w-3 h-3 fill-current" />
             STOP
@@ -255,7 +255,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
         ) : (
           <button
             onClick={(e) => { e.stopPropagation(); onStart(project.projectID); }}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-[#10b981]/10 hover:bg-[#10b981]/20 border border-[#10b981]/20 rounded-lg text-[10px] font-bold font-mono text-[#10b981] transition-all cursor-pointer"
+            className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-ok/10 hover:bg-ok/20 border border-ok/20 rounded-lg text-[10px] font-bold font-mono text-ok transition-all cursor-pointer"
           >
             <Play className="w-3 h-3 fill-current" />
             START
@@ -268,7 +268,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           }}
           aria-label={`Edit settings for ${project.name || "project"}`}
           title="Edit settings"
-          className="min-w-[44px] cursor-pointer rounded-lg border border-[#1f2937] bg-transparent px-3 py-2 font-mono text-[10px] font-bold text-[#6b7280] transition-all hover:border-[#374151] hover:text-[#9ca3af]"
+          className="min-w-[44px] cursor-pointer rounded-lg border border-line bg-transparent px-3 py-2 font-mono text-[10px] font-bold text-faint transition-all hover:border-line-strong hover:text-muted"
         >
           <Pencil className="h-3 w-3" aria-hidden />
         </button>
@@ -286,8 +286,8 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           title={showRemove ? "Klik lagi untuk konfirmasi" : "Hapus proyek"}
           className={`min-w-[44px] cursor-pointer rounded-lg border px-3 py-2 font-mono text-[10px] font-bold transition-all ${
             showRemove
-              ? "border-[#ef4444]/40 bg-[#ef4444]/20 text-[#ef4444]"
-              : "border-[#1f2937] bg-transparent text-[#6b7280] hover:border-[#374151] hover:text-[#9ca3af]"
+              ? "border-bad/40 bg-bad/20 text-bad"
+              : "border-line bg-transparent text-faint hover:border-line-strong hover:text-muted"
           }`}
         >
           <Trash2 className="h-3 w-3" aria-hidden />

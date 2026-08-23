@@ -56,7 +56,13 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
 
   const [config, setConfig] = useState<RunConfig>({
     projectPath: scan.projectPath,
-    runtime: scan.hasBun ? "bun" : "node",
+    // Settings > Default Runtime overrides auto-detection when available.
+    runtime: (() => {
+      const pref = localStorage.getItem("lc-default-runtime") as "auto" | "node" | "bun" | null;
+      if (pref === "node") return "node";
+      if (pref === "bun" && scan.hasBun) return "bun";
+      return scan.hasBun ? "bun" : "node";
+    })(),
     scriptName: scan.devCommand || "dev",
     port: scan.defaultPort || 3000,
     memoryMB: Math.min(1024, 4096),
@@ -173,16 +179,16 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
         {/* Header */}
         <div className="flex items-start justify-between">
           <div>
-            <h1 className="text-lg font-bold text-[#f3f4f6] tracking-tight">
+            <h1 className="text-lg font-bold text-fg tracking-tight">
               {scan.name || "Untitled Project"}
             </h1>
             <div className="flex items-center gap-2 mt-1">
               {frameworkBadge && (
-                <span className="text-[10px] font-bold font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-[#6366f1]/10 text-[#6366f1] border border-[#6366f1]/20">
+                <span className="text-[10px] font-bold font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-accent/10 text-accent border border-accent/20">
                   {frameworkBadge}
                 </span>
               )}
-              <span className="text-[10px] font-mono text-[#9ca3af]">
+              <span className="text-[10px] font-mono text-muted">
                 {scan.hasBun ? "bun" : "node"} · port {scan.defaultPort}
               </span>
             </div>
@@ -195,18 +201,18 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
           <div className="space-y-4">
             {/* Script Selector */}
             <div>
-              <label className="block text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono mb-1.5">
+              <label className="block text-[10px] font-bold text-muted uppercase tracking-wider font-mono mb-1.5">
                 <ChevronDown className="w-3 h-3 inline mr-1" />
                 {t.devScript}
               </label>
               <select
                 value={config.scriptName}
                 onChange={(e) => update({ scriptName: e.target.value })}
-                className="w-full bg-[#111827] border border-[#1f2937] rounded-lg px-3 py-2 text-sm font-mono text-[#f3f4f6] outline-none focus:border-[#6366f1] transition-colors"
+                className="w-full bg-surface border border-line rounded-lg px-3 py-2 text-sm font-mono text-fg outline-none focus:border-accent transition-colors"
               >
                 {scripts.map(([key, val]) => (
-                  <option key={key} value={key} className="bg-[#111827]">
-                    {key} <span className="text-[#9ca3af]">({val})</span>
+                  <option key={key} value={key} className="bg-surface">
+                    {key} <span className="text-muted">({val})</span>
                   </option>
                 ))}
               </select>
@@ -214,7 +220,7 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
 
             {/* Port Input */}
             <div>
-              <label className="block text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono mb-1.5">
+              <label className="block text-[10px] font-bold text-muted uppercase tracking-wider font-mono mb-1.5">
                 {t.portLabel}
               </label>
               <input
@@ -223,21 +229,22 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
                 max={65535}
                 value={config.port}
                 onChange={(e) => handlePortChange(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && !goLiveDisabled && handleGoLive()}
                 aria-invalid={portInvalid || portConflict !== null}
-                className={`w-full bg-[#111827] border rounded-lg px-3 py-2 text-sm font-mono text-[#f3f4f6] outline-none transition-colors ${
+                className={`w-full bg-surface border rounded-lg px-3 py-2 text-sm font-mono text-fg outline-none transition-colors ${
                   portInvalid || portConflict !== null
-                    ? "border-[#ef4444]"
-                    : "border-[#1f2937] focus:border-[#6366f1]"
+                    ? "border-bad"
+                    : "border-line focus:border-accent"
                 }`}
               />
               {portInvalid && (
-                <p className="mt-1 text-[10px] font-mono text-[#ef4444]" role="alert">
+                <p className="mt-1 text-[10px] font-mono text-bad" role="alert">
                   {t.portRangeError}
                 </p>
               )}
               {!portInvalid && portConflict !== null && (
                 <div className="mt-1 flex items-center gap-2" role="alert">
-                  <p className="text-[10px] font-mono text-[#f59e0b]">
+                  <p className="text-[10px] font-mono text-warn">
                     {t.portInUseSuggest(config.port, portConflict)}
                   </p>
                   <button
@@ -247,7 +254,7 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
                       update({ port: portConflict });
                       setPortConflict(null);
                     }}
-                    className="cursor-pointer rounded border border-[#f59e0b]/40 bg-[#f59e0b]/10 px-2 py-0.5 font-mono text-[10px] font-bold text-[#fbbf24] hover:bg-[#f59e0b]/20"
+                    className="cursor-pointer rounded border border-warn/40 bg-warn/10 px-2 py-0.5 font-mono text-[10px] font-bold text-warn-fg hover:bg-warn/20"
                   >
                     → {portConflict}
                   </button>
@@ -258,11 +265,11 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
             {/* RAM Slider */}
             <div>
               <div className="flex justify-between items-center mb-1.5">
-                <label className="text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono flex items-center gap-1">
+                <label className="text-[10px] font-bold text-muted uppercase tracking-wider font-mono flex items-center gap-1">
                   <HardDrive className="w-3 h-3" />
                   Memory Limit
                 </label>
-                <span className="text-xs font-bold font-mono text-[#6366f1]">
+                <span className="text-xs font-bold font-mono text-accent">
                   {config.memoryMB} MB
                 </span>
               </div>
@@ -273,9 +280,9 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
                 step={128}
                 value={config.memoryMB}
                 onChange={(e) => update({ memoryMB: parseInt(e.target.value) })}
-                className="w-full h-1.5 bg-[#1f2937] rounded-lg appearance-none cursor-pointer accent-[#6366f1]"
+                className="w-full h-1.5 bg-line rounded-lg appearance-none cursor-pointer accent-accent"
               />
-              <div className="flex justify-between text-[9px] text-[#4b5563] font-mono mt-1">
+              <div className="flex justify-between text-[9px] text-faint font-mono mt-1">
                 <span>128 MB</span>
                 <span>{Math.min(systemRAM, 8192)} MB</span>
               </div>
@@ -283,7 +290,7 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
 
             {/* CPU Cores */}
             <div>
-              <label className="block text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono mb-1.5 flex items-center gap-1">
+              <label className="block text-[10px] font-bold text-muted uppercase tracking-wider font-mono mb-1.5 flex items-center gap-1">
                 <Cpu className="w-3 h-3" />
                 CPU Cores
               </label>
@@ -296,8 +303,8 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
                       onClick={() => update({ cpuCores: cores })}
                       className={`flex-1 py-2 text-xs font-mono rounded-lg border font-bold transition-all cursor-pointer ${
                         config.cpuCores === cores
-                          ? "bg-[#6366f1]/10 text-[#6366f1] border-[#6366f1]/40"
-                          : "bg-[#111827] text-[#6b7280] border-[#1f2937] hover:border-[#374151]"
+                          ? "bg-accent/10 text-accent border-accent/40"
+                          : "bg-surface text-faint border-line hover:border-line-strong"
                       }`}
                     >
                       {cores}
@@ -312,19 +319,19 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
           <div className="space-y-4">
             {/* Tunnel Mode */}
             <div>
-              <label className="block text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono mb-1.5 flex items-center gap-1">
+              <label className="block text-[10px] font-bold text-muted uppercase tracking-wider font-mono mb-1.5 flex items-center gap-1">
                 <Globe className="w-3 h-3" />
                 Tunnel Mode
               </label>
               <select
                 value={config.tunnelMode}
                 onChange={(e) => update({ tunnelMode: e.target.value as "ephemeral" | "permanent" })}
-                className="w-full bg-[#111827] border border-[#1f2937] rounded-lg px-3 py-2 text-sm font-mono text-[#f3f4f6] outline-none focus:border-[#6366f1] transition-colors"
+                className="w-full bg-surface border border-line rounded-lg px-3 py-2 text-sm font-mono text-fg outline-none focus:border-accent transition-colors"
               >
-                <option value="ephemeral" className="bg-[#111827]">
+                <option value="ephemeral" className="bg-surface">
                   {t.freeTempUrl}
                 </option>
-                <option value="permanent" className="bg-[#111827]">
+                <option value="permanent" className="bg-surface">
                   {t.customDomain}
                 </option>
               </select>
@@ -364,15 +371,15 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
             </AnimatePresence>
 
             {/* Vercel Sync */}
-            <div className="border border-[#1f2937] rounded-xl p-3 bg-[#111827]/40">
+            <div className="border border-line rounded-xl p-3 bg-surface/40">
               <div className="flex items-center justify-between">
-                <label className="text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono flex items-center gap-1.5">
+                <label className="text-[10px] font-bold text-muted uppercase tracking-wider font-mono flex items-center gap-1.5">
                   <Database className="w-3.5 h-3.5" />
                   {t.vercelSync}
                 </label>
                 <input
                   type="checkbox"
-                  className="h-3.5 w-3.5 accent-[#6366f1] cursor-pointer"
+                  className="h-3.5 w-3.5 accent-accent cursor-pointer"
                   checked={config.vercelSync}
                   onChange={(e) => update({ vercelSync: e.target.checked })}
                 />
@@ -424,15 +431,15 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
           title={cfIncomplete ? t.fillCfFields : undefined}
           className={`w-full py-3 rounded-xl text-sm font-bold font-mono tracking-wide text-white transition-all flex items-center justify-center gap-2 border ${
             goLiveDisabled
-              ? "bg-[#10b981]/30 border-[#10b981]/10 cursor-not-allowed opacity-60"
-              : "bg-[#10b981] hover:bg-[#059669] border-[#10b981]/20 cursor-pointer"
+              ? "bg-ok/30 border-ok/10 cursor-not-allowed opacity-60"
+              : "bg-ok hover:bg-ok/80 border-ok/20 cursor-pointer"
           }`}
         >
           <Play className="w-4 h-4 fill-current" />
           GO LIVE
         </motion.button>
         {cfIncomplete && (
-          <p className="mt-2 text-center text-[10px] font-mono text-[#f59e0b]" role="alert">
+          <p className="mt-2 text-center text-[10px] font-mono text-warn" role="alert">
             {t.fillCfFields}: Token · Account ID · Domain · {t.tunnelNamePh}.
           </p>
         )}
@@ -457,7 +464,7 @@ function InputField({
       placeholder={placeholder}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="w-full bg-[#111827] border border-[#1f2937] rounded-lg px-3 py-1.5 text-xs font-mono text-[#f3f4f6] placeholder-[#4b5563] outline-none focus:border-[#6366f1] transition-colors"
+      className="w-full bg-surface border border-line rounded-lg px-3 py-1.5 text-xs font-mono text-fg placeholder-faint outline-none focus:border-accent transition-colors"
     />
   );
 }

@@ -1,17 +1,32 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, HardDrive, Cpu, Globe, Save } from "lucide-react";
+import { X, HardDrive, Cpu, Globe, Save, Sun, Moon, Monitor, Bell, Box, Info } from "lucide-react";
 import { GetSystemInfo, LoadConfig, SaveConfig } from "../../wailsjs/go/main/App";
+import { BrowserOpenURL } from "../../wailsjs/runtime/runtime";
 import { useLang, useT } from "../i18n";
+import { useTheme, type Theme } from "../theme";
 
 interface SettingsPanelProps {
   open: boolean;
   onClose: () => void;
 }
 
+const APP_VERSION = "0.1.0-dev";
+const REPO_URL = "https://github.com/MawanRequiem/PoorCloud";
+
+function SectionTitle({ icon: Icon, children }: { icon: typeof Globe; children: React.ReactNode }) {
+  return (
+    <h3 className="mb-3 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider font-mono text-faint">
+      <Icon className="h-3 w-3" aria-hidden />
+      {children}
+    </h3>
+  );
+}
+
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) => {
   const t = useT();
   const { lang, setLang } = useLang();
+  const { theme, setTheme } = useTheme();
   const [systemRAM, setSystemRAM] = useState(4096);
   const [cpuMax, setCpuMax] = useState(4);
 
@@ -19,7 +34,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
   const [defaultCPU, setDefaultCPU] = useState(2);
   const [defaultTunnelMode, setDefaultTunnelMode] = useState<"ephemeral" | "permanent">("ephemeral");
   const [cloudflaredPath, setCloudflaredPath] = useState("");
+  const [defaultRuntime, setDefaultRuntime] = useState<"auto" | "node" | "bun">(
+    () => (localStorage.getItem("lc-default-runtime") as "auto" | "node" | "bun") || "auto",
+  );
+  const [notifyTunnel, setNotifyTunnel] = useState(() => localStorage.getItem("lc-notify-tunnel") !== "false");
+  const [notifyCrash, setNotifyCrash] = useState(() => localStorage.getItem("lc-notify-crash") !== "false");
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    // Esc closes the drawer.
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -40,6 +68,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
       }
     }).catch(() => {});
   }, [open]);
+
+  useEffect(() => {
+    localStorage.setItem("lc-default-runtime", defaultRuntime);
+  }, [defaultRuntime]);
+
+  useEffect(() => {
+    localStorage.setItem("lc-notify-tunnel", String(notifyTunnel));
+  }, [notifyTunnel]);
+
+  useEffect(() => {
+    localStorage.setItem("lc-notify-crash", String(notifyCrash));
+  }, [notifyCrash]);
 
   const handleSave = async () => {
     try {
@@ -68,6 +108,42 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
     }
   };
 
+  const THEMES: { value: Theme; label: string; icon: typeof Sun }[] = [
+    { value: "dark", label: t.themeDark, icon: Moon },
+    { value: "light", label: t.themeLight, icon: Sun },
+    { value: "system", label: t.themeSystem, icon: Monitor },
+  ];
+
+  const Toggle = ({
+    checked,
+    onChange,
+    label,
+  }: {
+    checked: boolean;
+    onChange: (v: boolean) => void;
+    label: string;
+  }) => (
+    <label className="flex cursor-pointer items-center justify-between gap-3 py-1">
+      <span className="text-xs text-fg">{label}</span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        onClick={() => onChange(!checked)}
+        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+          checked ? "bg-accent" : "bg-line-strong"
+        }`}
+      >
+        <span
+          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${
+            checked ? "left-[18px]" : "left-0.5"
+          }`}
+        />
+      </button>
+    </label>
+  );
+
   return (
     <AnimatePresence>
       {open && (
@@ -75,7 +151,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-300 flex justify-end bg-[#0b0f17]/80 backdrop-blur-sm"
+          className="fixed inset-0 z-40 flex justify-end bg-bg/80 backdrop-blur-sm"
           onClick={(e) => e.target === e.currentTarget && onClose()}
         >
           <motion.div
@@ -83,24 +159,54 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
             animate={{ x: 0, opacity: 1 }}
             exit={{ x: 80, opacity: 0 }}
             transition={{ duration: 0.2, ease: "easeOut" }}
-            className="w-full max-w-sm bg-[#111827] border-l border-[#1f2937] h-full overflow-y-auto p-6"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t.settings}
+            className="w-full max-w-sm overflow-y-auto border-l border-line bg-surface p-6"
           >
             <div className="flex items-center justify-between mb-6">
-              <h2 className="text-base font-bold text-[#f3f4f6] tracking-tight">
+              <h2 className="text-base font-bold text-fg tracking-tight">
                 {t.settings}
               </h2>
               <button
                 onClick={onClose}
-                className="p-1.5 rounded-lg hover:bg-[#1f2937] text-[#9ca3af] hover:text-[#f3f4f6] transition-all cursor-pointer"
+                aria-label={t.close}
+                className="cursor-pointer rounded-lg p-1.5 text-muted hover:bg-line hover:text-fg transition-all"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden />
               </button>
             </div>
 
-            <div className="space-y-5">
-              {/* Language */}
-              <div>
-                <label className="block text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono mb-2">
+            <div className="space-y-7">
+              {/* Appearance */}
+              <section>
+                <SectionTitle icon={Sun}>{t.appearance}</SectionTitle>
+
+                {/* Theme */}
+                <label className="mb-2 block text-[10px] font-bold uppercase tracking-wider font-mono text-muted">
+                  {t.theme}
+                </label>
+                <div className="mb-4 flex gap-2" role="group" aria-label={t.theme}>
+                  {THEMES.map(({ value, label, icon: Icon }) => (
+                    <button
+                      key={value}
+                      onClick={() => setTheme(value)}
+                      aria-pressed={theme === value}
+                      title={label}
+                      className={`flex flex-1 cursor-pointer flex-col items-center gap-1 rounded-lg border py-2 font-mono text-[10px] font-bold transition-all ${
+                        theme === value
+                          ? "border-accent/40 bg-accent/10 text-accent"
+                          : "border-line bg-bg text-faint hover:border-line-strong"
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" aria-hidden />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Language */}
+                <label className="mb-2 block text-[10px] font-bold uppercase tracking-wider font-mono text-muted">
                   {t.language}
                 </label>
                 <div className="flex gap-2" role="group" aria-label={t.language}>
@@ -111,40 +217,35 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
                       aria-pressed={lang === code}
                       className={`flex-1 cursor-pointer rounded-lg border py-2 font-mono text-xs font-bold uppercase transition-all ${
                         lang === code
-                          ? "border-[#6366f1]/40 bg-[#6366f1]/10 text-[#6366f1]"
-                          : "border-[#1f2937] bg-[#0b0f17] text-[#6b7280] hover:border-[#374151]"
+                          ? "border-accent/40 bg-accent/10 text-accent"
+                          : "border-line bg-bg text-faint hover:border-line-strong"
                       }`}
                     >
                       {code === "id" ? "Indonesia" : "English"}
                     </button>
                   ))}
                 </div>
-              </div>
+              </section>
 
-              {/* Default Tunnel Mode */}
-              <div>
-                <label className="block text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono mb-2 flex items-center gap-1.5">
-                  <Globe className="w-3 h-3" />
-                  {t.defaultTunnelMode}
-                </label>
+              {/* Defaults */}
+              <section>
+                <SectionTitle icon={Globe}>{t.defaultTunnelMode}</SectionTitle>
                 <select
                   value={defaultTunnelMode}
                   onChange={(e) => setDefaultTunnelMode(e.target.value as "ephemeral" | "permanent")}
-                  className="w-full bg-[#0b0f17] border border-[#1f2937] rounded-lg px-3 py-2 text-sm font-mono text-[#f3f4f6] outline-none focus:border-[#6366f1] transition-colors"
+                  aria-label={t.defaultTunnelMode}
+                  className="w-full cursor-pointer rounded-lg border border-line bg-bg px-3 py-2 font-mono text-sm text-fg outline-none transition-colors focus:border-accent"
                 >
                   <option value="ephemeral">{t.freeTempUrl}</option>
                   <option value="permanent">{t.customDomain}</option>
                 </select>
-              </div>
 
-              {/* Default RAM */}
-              <div>
-                <div className="flex justify-between items-center mb-2">
-                  <label className="text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono flex items-center gap-1">
-                    <HardDrive className="w-3 h-3" />
+                <div className="mt-4 flex justify-between items-center mb-2">
+                  <label className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider font-mono text-muted">
+                    <HardDrive className="w-3 h-3" aria-hidden />
                     {t.defaultRam}
                   </label>
-                  <span className="text-xs font-bold font-mono text-[#6366f1]">
+                  <span className="text-xs font-bold font-mono text-accent">
                     {defaultMem} MB
                   </span>
                 </div>
@@ -155,14 +256,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
                   step={128}
                   value={defaultMem}
                   onChange={(e) => setDefaultMem(parseInt(e.target.value))}
-                  className="w-full h-1.5 bg-[#1f2937] rounded-lg appearance-none cursor-pointer accent-[#6366f1]"
+                  aria-label={t.defaultRam}
+                  className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-line accent-accent"
                 />
-              </div>
 
-              {/* Default CPU */}
-              <div>
-                <label className="block text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono mb-2 flex items-center gap-1">
-                  <Cpu className="w-3 h-3" />
+                <label className="mt-4 mb-2 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider font-mono text-muted">
+                  <Cpu className="w-3 h-3" aria-hidden />
                   {t.defaultCpu}
                 </label>
                 <div className="flex gap-2">
@@ -172,22 +271,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
                         key={cores}
                         type="button"
                         onClick={() => setDefaultCPU(cores)}
-                        className={`flex-1 py-2 text-xs font-mono rounded-lg border font-bold transition-all cursor-pointer ${
+                        aria-pressed={defaultCPU === cores}
+                        className={`flex-1 cursor-pointer rounded-lg border py-2 font-mono text-xs font-bold transition-all ${
                           defaultCPU === cores
-                            ? "bg-[#6366f1]/10 text-[#6366f1] border-[#6366f1]/40"
-                            : "bg-[#0b0f17] text-[#6b7280] border-[#1f2937] hover:border-[#374151]"
+                            ? "border-accent/40 bg-accent/10 text-accent"
+                            : "border-line bg-bg text-faint hover:border-line-strong"
                         }`}
                       >
                         {cores}
                       </button>
-                    )
+                    ),
                   )}
                 </div>
-              </div>
 
-              {/* cloudflared Path */}
-              <div>
-                <label className="block text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono mb-2">
+                <label className="mt-4 mb-2 block text-[10px] font-bold uppercase tracking-wider font-mono text-muted">
                   {t.cloudflaredPath}
                 </label>
                 <input
@@ -195,22 +292,67 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
                   value={cloudflaredPath}
                   onChange={(e) => setCloudflaredPath(e.target.value)}
                   placeholder={t.cloudflaredPathPh}
-                  className="w-full bg-[#0b0f17] border border-[#1f2937] rounded-lg px-3 py-2 text-xs font-mono text-[#f3f4f6] placeholder-[#4b5563] outline-none focus:border-[#6366f1] transition-colors"
+                  className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs text-fg outline-none transition-colors focus:border-accent"
                 />
-              </div>
+              </section>
+
+              {/* Default runtime */}
+              <section>
+                <SectionTitle icon={Box}>{t.defaultRuntime}</SectionTitle>
+                <div className="flex gap-2" role="group" aria-label={t.defaultRuntime}>
+                  {(["auto", "node", "bun"] as const).map((r) => (
+                    <button
+                      key={r}
+                      onClick={() => setDefaultRuntime(r)}
+                      aria-pressed={defaultRuntime === r}
+                      className={`flex-1 cursor-pointer rounded-lg border py-2 font-mono text-xs font-bold lowercase transition-all ${
+                        defaultRuntime === r
+                          ? "border-accent/40 bg-accent/10 text-accent"
+                          : "border-line bg-bg text-faint hover:border-line-strong"
+                      }`}
+                    >
+                      {r === "auto" ? t.runtimeAuto : r}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {/* Notifications */}
+              <section>
+                <SectionTitle icon={Bell}>{t.notifications}</SectionTitle>
+                <Toggle checked={notifyTunnel} onChange={setNotifyTunnel} label={t.notifyTunnel} />
+                <Toggle checked={notifyCrash} onChange={setNotifyCrash} label={t.notifyCrash} />
+              </section>
+
+              {/* About */}
+              <section>
+                <SectionTitle icon={Info}>{t.about}</SectionTitle>
+                <div className="rounded-xl border border-line bg-bg/50 p-3 space-y-1.5">
+                  <p className="font-mono text-[11px] text-muted">
+                    {t.versionLabel}: <span className="text-fg font-bold">{APP_VERSION}</span>
+                  </p>
+                  <p className="font-mono text-[10px] text-faint">{t.madeWith}</p>
+                  <button
+                    onClick={() => BrowserOpenURL(REPO_URL)}
+                    className="cursor-pointer font-mono text-[10px] text-accent hover:text-accent-strong underline-offset-2 hover:underline"
+                  >
+                    {t.repoLabel} ↗
+                  </button>
+                </div>
+              </section>
             </div>
 
             {/* Save */}
             <div className="mt-8">
               <button
                 onClick={handleSave}
-                className={`w-full py-2.5 rounded-xl text-xs font-bold font-mono text-white transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border py-2.5 font-mono text-xs font-bold text-white transition-all ${
                   saved
-                    ? "bg-[#10b981] border border-[#10b981]/20"
-                    : "bg-[#6366f1] hover:bg-[#4f46e5] border border-[#6366f1]/20"
+                    ? "border-ok/20 bg-ok"
+                    : "border-accent/20 bg-accent hover:bg-accent-strong"
                 }`}
               >
-                <Save className="w-3.5 h-3.5" aria-hidden />
+                <Save className="h-3.5 w-3.5" aria-hidden />
                 {saved ? t.saved : t.save}
               </button>
             </div>

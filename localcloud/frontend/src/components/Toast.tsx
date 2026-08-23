@@ -14,9 +14,9 @@ const ICONS = {
 } as const;
 
 const ACCENT = {
-  success: "text-emerald-400",
-  error: "text-rose-400",
-  info: "text-indigo-400",
+  success: "text-ok-fg",
+  error: "text-bad-fg",
+  info: "text-accent",
 } as const;
 
 export function Toasts() {
@@ -33,13 +33,13 @@ export function Toasts() {
           <div
             key={toast.id}
             role={toast.kind === "error" ? "alert" : "status"}
-            className="pointer-events-auto flex items-start gap-2.5 rounded-xl border border-[#1f2937] bg-[#111827] p-3 shadow-lg"
+            className="pointer-events-auto flex items-start gap-2.5 rounded-xl border border-line bg-surface p-3 shadow-lg"
           >
             <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${ACCENT[toast.kind]}`} aria-hidden />
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-[#f3f4f6]">{toast.message}</p>
+              <p className="text-xs font-semibold text-fg">{toast.message}</p>
               {toast.detail && (
-                <p className="mt-0.5 break-words text-[10px] leading-relaxed text-[#9ca3af]">
+                <p className="mt-0.5 break-words text-[10px] leading-relaxed text-muted">
                   {toast.detail}
                 </p>
               )}
@@ -49,7 +49,7 @@ export function Toasts() {
                     toast.action!.run();
                     dismissToast(toast.id);
                   }}
-                  className="mt-1.5 cursor-pointer rounded-md border border-[#6366f1]/40 bg-[#6366f1]/10 px-2 py-1 font-mono text-[10px] font-bold text-indigo-300 transition-colors hover:bg-[#6366f1]/20"
+                  className="mt-1.5 cursor-pointer rounded-md border border-accent/40 bg-accent/10 px-2 py-1 font-mono text-[10px] font-bold text-accent transition-colors hover:bg-accent/20"
                 >
                   {toast.action.label}
                 </button>
@@ -58,7 +58,7 @@ export function Toasts() {
             <button
               onClick={() => dismissToast(toast.id)}
               aria-label="Dismiss notification"
-              className="shrink-0 cursor-pointer rounded p-0.5 text-[#6b7280] transition-colors hover:text-[#f3f4f6]"
+              className="shrink-0 cursor-pointer rounded p-0.5 text-faint transition-colors hover:text-fg"
             >
               <X className="h-3.5 w-3.5" aria-hidden />
             </button>
