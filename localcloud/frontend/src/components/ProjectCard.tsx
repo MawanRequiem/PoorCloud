@@ -158,7 +158,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       <div className="flex items-start justify-between mb-3">
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-bold text-[#f3f4f6] truncate">
-            {project.name || "Untitled Project"}
+            {project.name || t.untitled}
           </h3>
           <div className="flex items-center flex-wrap gap-x-3 gap-y-1 mt-1.5">
             {project.framework !== "unknown" && (
@@ -236,9 +236,9 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
 
       {/* Status bar */}
       <div className="flex items-center justify-between text-[9px] font-mono text-[#6b7280] mb-3">
-        <span>PORT :{project.port}</span>
+        <span>{t.portLabel} :{project.port}</span>
         <span className="text-[#6366f1]">
-          {isRunning ? `${project.ramMB}MB / ${project.cpuPercent.toFixed(0)}% CPU` : "STOPPED"}
+          {isRunning ? `${project.ramMB}MB / ${project.cpuPercent.toFixed(0)}% CPU` : t.statusStopped}
         </span>
       </div>
 

@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { X, Save, Cpu, HardDrive } from "lucide-react";
 import { UpdateProjectConfig } from "../../wailsjs/go/main/App";
 import type { ProjectState } from "../types";
+import { useT } from "../i18n";
 
 interface EditRunModalProps {
   project: ProjectState;
@@ -12,6 +13,7 @@ interface EditRunModalProps {
 }
 
 export function EditRunModal({ project, open, onClose, onSaved }: EditRunModalProps) {
+  const t = useT();
   const [port, setPort] = useState(String(project.port));
   const [memoryMB, setMemoryMB] = useState(project.memoryLimitMB || 1024);
   const [cpuCores, setCpuCores] = useState(2);
@@ -25,7 +27,7 @@ export function EditRunModal({ project, open, onClose, onSaved }: EditRunModalPr
   const handleSave = async () => {
     setError("");
     if (isNaN(parsedPort) || parsedPort < 1025 || parsedPort > 65535) {
-      setError("Port harus 1025–65535.");
+      setError(t.portRangeError);
       return;
     }
     setSaving(true);
@@ -69,7 +71,7 @@ export function EditRunModal({ project, open, onClose, onSaved }: EditRunModalPr
             <div className="mb-4 flex items-start justify-between">
               <div>
                 <h2 className="text-sm font-bold text-[#f3f4f6]">
-                  Ubah Pengaturan Proyek
+                  {t.editProjectSettings}
                 </h2>
                 <p className="mt-0.5 truncate font-mono text-[10px] text-[#6b7280]">
                   {project.name}
@@ -86,7 +88,7 @@ export function EditRunModal({ project, open, onClose, onSaved }: EditRunModalPr
 
             {isRunning && (
               <p className="mb-3 rounded-lg border border-[#f59e0b]/30 bg-[#f59e0b]/10 px-3 py-2 font-mono text-[10px] text-[#fbbf24]" role="alert">
-                Proyek sedang berjalan. Hentikan dulu sebelum mengubah pengaturan.
+                {t.stopBeforeEdit}
               </p>
             )}
 

@@ -4,6 +4,7 @@ import { FolderOpen, FolderPlus, AlertCircle, Download, Loader2 } from "lucide-r
 import { ScanProject, DownloadBunPortable, PickDirectory } from "../../wailsjs/go/main/App";
 import { EventsOn, OnFileDrop, OnFileDropOff } from "../../wailsjs/runtime/runtime";
 import logo from "../assets/images/logo-universal.png";
+import { useT } from "../i18n";
 
 interface ScanResult {
   name: string;
@@ -22,6 +23,7 @@ interface DropZoneProps {
 }
 
 export function DropZone({ onScanned }: DropZoneProps) {
+  const t = useT();
   const [path, setPath] = useState("");
   const [error, setError] = useState("");
   const [shaking, setShaking] = useState(false);
@@ -44,14 +46,14 @@ export function DropZone({ onScanned }: DropZoneProps) {
         handleScan(dir);
       }
     } catch (err) {
-      setError(String(err));
+      setError(`${t.scanFailPrefix} ${err}`);
       triggerShake();
     }
   };
 
   const handleScan = useCallback(async (folderPath: string) => {
     if (!folderPath.trim()) {
-      setError("Tentukan direktori project valid");
+      setError(t.scanEmptyPath);
       triggerShake();
       return;
     }
@@ -65,7 +67,7 @@ export function DropZone({ onScanned }: DropZoneProps) {
       setLastScan(scanned);
       onScanned(scanned);
     } catch (err) {
-      setError(String(err));
+      setError(`${t.scanFailPrefix} ${err}`);
       triggerShake();
     } finally {
       setScanning(false);
@@ -105,7 +107,7 @@ export function DropZone({ onScanned }: DropZoneProps) {
         }
       }
     } catch (err) {
-      setError(`Gagal mengunduh Bun: ${err}`);
+      setError(`${t.bunDownloadFail} ${err}`);
     } finally {
       unsub();
       setDownloadingBun(false);
@@ -143,10 +145,10 @@ export function DropZone({ onScanned }: DropZoneProps) {
 
         <div className="text-center">
           <p className="text-sm font-medium text-[#f3f4f6]">
-            Letakkan folder project Anda di sini
+            {t.dropHere}
           </p>
           <p className="text-[11px] text-[#9ca3af] mt-1 font-mono">
-            atau masukkan path direktori di bawah
+            {t.orTypePath}
           </p>
         </div>
 
@@ -156,7 +158,7 @@ export function DropZone({ onScanned }: DropZoneProps) {
             value={path}
             onChange={(e) => setPath(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleScan(path)}
-            placeholder="/home/user/my-project or C:/Projects/my-app"
+            placeholder={t.pathPlaceholder}
             aria-label="Project folder path"
             className="flex-1 bg-[#111827] border border-[#1f2937] rounded-lg px-4 py-2.5 text-xs font-mono text-[#f3f4f6] placeholder-[#4b5563] outline-none focus:border-[#6366f1] transition-colors"
           />
@@ -174,14 +176,14 @@ export function DropZone({ onScanned }: DropZoneProps) {
             disabled={scanning}
             className="px-5 py-2.5 bg-[#6366f1] hover:bg-[#4f46e5] active:scale-[0.98] rounded-lg text-xs font-bold font-mono tracking-wide text-white transition-all cursor-pointer disabled:opacity-50"
           >
-            {scanning ? "SCANNING..." : "SCAN"}
+            {scanning ? t.scanning : t.scanBtn}
           </button>
         </div>
 
         {scanning && (
           <div className="flex items-center gap-2 text-xs text-[#9ca3af] font-mono">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-[#6366f1]" />
-            Memindai project...
+            {t.scanning}
           </div>
         )}
 
@@ -207,10 +209,10 @@ export function DropZone({ onScanned }: DropZoneProps) {
           <AlertCircle className="w-5 h-5 text-[#f59e0b] shrink-0 mt-0.5" />
           <div className="flex-1 min-w-0">
             <p className="text-sm font-semibold text-[#fbbf24]">
-              Runtime Tidak Terdeteksi
+              {t.runtimeMissing}
             </p>
             <p className="text-[11px] text-[#f59e0b]/80 mt-1 font-mono">
-              Klik di bawah untuk mengunduh Bun portabel otomatis ke dalam aplikasi.
+              {t.runtimeMissingBody}
             </p>
             <button
               onClick={handleDownloadBun}
@@ -220,12 +222,12 @@ export function DropZone({ onScanned }: DropZoneProps) {
               {downloadingBun ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Mengunduh... {bunProgress}%
+                  {t.downloading} {bunProgress}%
                 </>
               ) : (
                 <>
                   <Download className="w-3.5 h-3.5" />
-                  Unduh Bun Portable
+                  {t.downloadBun}
                 </>
               )}
             </button>

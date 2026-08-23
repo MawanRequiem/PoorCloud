@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { FixedSizeList } from "react-window";
 import { EventsOn } from "../../wailsjs/runtime/runtime";
+import { useT } from "../i18n";
 
 interface LogEntry {
   raw: string;
@@ -47,7 +48,9 @@ interface LogTerminalProps {
 }
 
 export const LogTerminal: React.FC<LogTerminalProps> = ({ projectID }) => {
+  const t = useT();
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [query, setQuery] = useState("");
   const listRef = useRef<FixedSizeList>(null);
   const [autoScroll, setAutoScroll] = useState(true);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -79,12 +82,30 @@ export const LogTerminal: React.FC<LogTerminalProps> = ({ projectID }) => {
   }, [projectID]);
 
   useEffect(() => {
-    if (autoScroll && listRef.current && logs.length > 0) {
-      listRef.current.scrollToItem(logs.length - 1, "end");
+    if (autoScroll && listRef.current && visible.length > 0) {
+      listRef.current.scrollToItem(visible.length - 1, "end");
     }
-  }, [logs, autoScroll]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [logs, autoScroll, query]);
 
   const handleClear = () => setLogs([]);
+
+  const handleExport = () => {
+    if (logs.length === 0) return;
+    const body = logs.map((l) => `[${l.timestamp}] ${l.raw}`).join("\n");
+    const blob = new Blob([body], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `localcloud-${projectID || "logs"}-${new Date().toISOString().slice(0, 10)}.log`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Search filters what is rendered; the buffer itself stays intact.
+  const visible = query.trim()
+    ? logs.filter((l) => l.raw.toLowerCase().includes(query.trim().toLowerCase()))
+    : logs;
 
   return (
     <div
@@ -93,7 +114,7 @@ export const LogTerminal: React.FC<LogTerminalProps> = ({ projectID }) => {
     >
       <div className="flex justify-between items-center px-4 py-2 border-b border-gray-900 bg-gray-950/90 select-none">
         <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider font-mono">
-          Terminal Console Output
+          {t.terminalTitle}
         </span>
         <div className="flex gap-2">
           <button
@@ -104,13 +125,28 @@ export const LogTerminal: React.FC<LogTerminalProps> = ({ projectID }) => {
             }`}
             onClick={() => setAutoScroll((prev) => !prev)}
           >
-            {autoScroll ? "Auto-Scroll ON" : "Auto-Scroll OFF"}
+            {autoScroll ? t.autoScrollOn : t.autoScrollOff}
           </button>
           <button
             className="text-[10px] font-semibold font-mono px-2 py-0.5 rounded bg-gray-900 text-rose-400 hover:bg-rose-950/20 hover:text-rose-300 border border-gray-800 hover:border-rose-900/30 transition-all cursor-pointer"
             onClick={handleClear}
           >
-            Clear
+            {t.clear}
+          </button>
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t.searchLogs}
+            aria-label={t.searchLogs}
+            className="w-32 rounded border border-gray-800 bg-gray-900 px-2 py-0.5 font-mono text-[10px] text-gray-300 placeholder-gray-600 outline-none focus:border-indigo-600/50"
+          />
+          <button
+            className="rounded border border-gray-800 bg-gray-900 px-2 py-0.5 font-mono text-[10px] font-semibold text-gray-400 transition-all hover:border-indigo-900/30 hover:text-indigo-300 cursor-pointer"
+            onClick={handleExport}
+            aria-label={t.exportLogs}
+          >
+            .log
           </button>
         </div>
       </div>
@@ -118,24 +154,24 @@ export const LogTerminal: React.FC<LogTerminalProps> = ({ projectID }) => {
       <div className="flex-1 w-full bg-gray-950/40 p-1">
         {logs.length === 0 ? (
           <div className="h-full flex items-center justify-center text-xs text-gray-600 font-mono italic">
-            Waiting for server logs...
+            {visible.length === 0 && logs.length > 0 ? "∅" : t.waitingLogs}
           </div>
         ) : (
           <FixedSizeList
             ref={listRef}
             height={height}
             width="100%"
-            itemCount={logs.length}
+            itemCount={visible.length}
             itemSize={24}
             onScroll={({ scrollOffset, scrollUpdateWasRequested }) => {
               if (!scrollUpdateWasRequested) {
-                const totalHeight = logs.length * 24;
+                const totalHeight = visible.length * 24;
                 const isAtBottom = scrollOffset >= totalHeight - height - 48;
                 setAutoScroll(isAtBottom);
               }
             }}
           >
-            {({ index, style }) => <LogLine style={style} entry={logs[index]} />}
+            {({ index, style }) => <LogLine style={style} entry={visible[index]} />}
           </FixedSizeList>
         )}
       </div>

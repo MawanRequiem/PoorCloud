@@ -9,6 +9,7 @@ import {
   HardDrive,
 } from "lucide-react";
 import { GetSystemInfo, LoadConfig, SaveConfig, StoreCredential, IsPortBusy, ListProjects } from "../../wailsjs/go/main/App";
+import { useT } from "../i18n";
 
 interface ScanResult {
   name: string;
@@ -47,6 +48,7 @@ interface ControlPanelProps {
 }
 
 export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
+  const t = useT();
   const [systemRAM, setSystemRAM] = useState(4096);
   const [cpuMax, setCpuMax] = useState(4);
   const [portInvalid, setPortInvalid] = useState(false);
@@ -195,7 +197,7 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
             <div>
               <label className="block text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono mb-1.5">
                 <ChevronDown className="w-3 h-3 inline mr-1" />
-                Dev Script
+                {t.devScript}
               </label>
               <select
                 value={config.scriptName}
@@ -213,7 +215,7 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
             {/* Port Input */}
             <div>
               <label className="block text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono mb-1.5">
-                Port
+                {t.portLabel}
               </label>
               <input
                 type="number"
@@ -230,13 +232,13 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
               />
               {portInvalid && (
                 <p className="mt-1 text-[10px] font-mono text-[#ef4444]" role="alert">
-                  Port harus 1025–65535.
+                  {t.portRangeError}
                 </p>
               )}
               {!portInvalid && portConflict !== null && (
                 <div className="mt-1 flex items-center gap-2" role="alert">
                   <p className="text-[10px] font-mono text-[#f59e0b]">
-                    Port {config.port} dipakai proses lain.
+                    {t.portInUseSuggest(config.port, portConflict)}
                   </p>
                   <button
                     type="button"
@@ -247,7 +249,7 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
                     }}
                     className="cursor-pointer rounded border border-[#f59e0b]/40 bg-[#f59e0b]/10 px-2 py-0.5 font-mono text-[10px] font-bold text-[#fbbf24] hover:bg-[#f59e0b]/20"
                   >
-                    Pakai {portConflict}
+                    → {portConflict}
                   </button>
                 </div>
               )}
@@ -320,10 +322,10 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
                 className="w-full bg-[#111827] border border-[#1f2937] rounded-lg px-3 py-2 text-sm font-mono text-[#f3f4f6] outline-none focus:border-[#6366f1] transition-colors"
               >
                 <option value="ephemeral" className="bg-[#111827]">
-                  Free Domain (Ephemeral)
+                  {t.freeTempUrl}
                 </option>
                 <option value="permanent" className="bg-[#111827]">
-                  Custom CNAME (Permanent)
+                  {t.customDomain}
                 </option>
               </select>
             </div>
@@ -338,22 +340,22 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
                 >
                   <InputField
                     type="password"
-                    placeholder="Cloudflare API Token"
+                    placeholder={t.cfTokenPh}
                     value={config.cfToken}
                     onChange={(v) => update({ cfToken: v })}
                   />
                   <InputField
-                    placeholder="Account ID"
+                    placeholder={t.accountPh}
                     value={config.cfAccount}
                     onChange={(v) => update({ cfAccount: v })}
                   />
                   <InputField
-                    placeholder="Tunnel Name (e.g. local-server)"
+                    placeholder={t.tunnelNamePh}
                     value={config.cfTunnelName}
                     onChange={(v) => update({ cfTunnelName: v })}
                   />
                   <InputField
-                    placeholder="CNAME Domain (e.g. dev.mysite.com)"
+                    placeholder={t.domainPh}
                     value={config.cfDomain}
                     onChange={(v) => update({ cfDomain: v })}
                   />
@@ -366,7 +368,7 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
               <div className="flex items-center justify-between">
                 <label className="text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono flex items-center gap-1.5">
                   <Database className="w-3.5 h-3.5" />
-                  Sync Vercel
+                  {t.vercelSync}
                 </label>
                 <input
                   type="checkbox"
@@ -386,22 +388,22 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
                   >
                     <InputField
                       type="password"
-                      placeholder="Vercel Access Token"
+                      placeholder={t.vercelTokenPh}
                       value={config.vercelToken}
                       onChange={(v) => update({ vercelToken: v })}
                     />
                     <InputField
-                      placeholder="Project ID"
+                      placeholder={t.projectIdPh}
                       value={config.vercelProject}
                       onChange={(v) => update({ vercelProject: v })}
                     />
                     <InputField
-                      placeholder="Team ID (optional)"
+                      placeholder={t.teamIdPh}
                       value={config.vercelTeam}
                       onChange={(v) => update({ vercelTeam: v })}
                     />
                     <InputField
-                      placeholder="Env Key (default: NEXT_PUBLIC_API_URL)"
+                      placeholder={t.envKeyPh}
                       value={config.vercelEnvKey}
                       onChange={(v) => update({ vercelEnvKey: v })}
                     />
@@ -419,7 +421,7 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
           whileHover={goLiveDisabled ? undefined : { scale: 1.005 }}
           whileTap={goLiveDisabled ? undefined : { scale: 0.98 }}
           aria-disabled={goLiveDisabled}
-          title={cfIncomplete ? "Lengkapi data Cloudflare dulu" : undefined}
+          title={cfIncomplete ? t.fillCfFields : undefined}
           className={`w-full py-3 rounded-xl text-sm font-bold font-mono tracking-wide text-white transition-all flex items-center justify-center gap-2 border ${
             goLiveDisabled
               ? "bg-[#10b981]/30 border-[#10b981]/10 cursor-not-allowed opacity-60"
@@ -431,7 +433,7 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
         </motion.button>
         {cfIncomplete && (
           <p className="mt-2 text-center text-[10px] font-mono text-[#f59e0b]" role="alert">
-            Lengkapi Token, Account ID, Domain, dan Nama Tunnel untuk mode domain sendiri.
+            {t.fillCfFields}: Token · Account ID · Domain · {t.tunnelNamePh}.
           </p>
         )}
     </div>

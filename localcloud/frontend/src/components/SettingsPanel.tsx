@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, HardDrive, Cpu, Globe, Save } from "lucide-react";
 import { GetSystemInfo, LoadConfig, SaveConfig } from "../../wailsjs/go/main/App";
+import { useLang, useT } from "../i18n";
 
 interface SettingsPanelProps {
   open: boolean;
@@ -9,6 +10,8 @@ interface SettingsPanelProps {
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) => {
+  const t = useT();
+  const { lang, setLang } = useLang();
   const [systemRAM, setSystemRAM] = useState(4096);
   const [cpuMax, setCpuMax] = useState(4);
 
@@ -84,7 +87,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
           >
             <div className="flex items-center justify-between mb-6">
               <h2 className="text-base font-bold text-[#f3f4f6] tracking-tight">
-                Settings
+                {t.settings}
               </h2>
               <button
                 onClick={onClose}
@@ -95,19 +98,42 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
             </div>
 
             <div className="space-y-5">
+              {/* Language */}
+              <div>
+                <label className="block text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono mb-2">
+                  {t.language}
+                </label>
+                <div className="flex gap-2" role="group" aria-label={t.language}>
+                  {(["id", "en"] as const).map((code) => (
+                    <button
+                      key={code}
+                      onClick={() => setLang(code)}
+                      aria-pressed={lang === code}
+                      className={`flex-1 cursor-pointer rounded-lg border py-2 font-mono text-xs font-bold uppercase transition-all ${
+                        lang === code
+                          ? "border-[#6366f1]/40 bg-[#6366f1]/10 text-[#6366f1]"
+                          : "border-[#1f2937] bg-[#0b0f17] text-[#6b7280] hover:border-[#374151]"
+                      }`}
+                    >
+                      {code === "id" ? "Indonesia" : "English"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Default Tunnel Mode */}
               <div>
                 <label className="block text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono mb-2 flex items-center gap-1.5">
                   <Globe className="w-3 h-3" />
-                  Default Tunnel Mode
+                  {t.defaultTunnelMode}
                 </label>
                 <select
                   value={defaultTunnelMode}
                   onChange={(e) => setDefaultTunnelMode(e.target.value as "ephemeral" | "permanent")}
                   className="w-full bg-[#0b0f17] border border-[#1f2937] rounded-lg px-3 py-2 text-sm font-mono text-[#f3f4f6] outline-none focus:border-[#6366f1] transition-colors"
                 >
-                  <option value="ephemeral">Free Domain (Ephemeral)</option>
-                  <option value="permanent">Custom CNAME (Permanent)</option>
+                  <option value="ephemeral">{t.freeTempUrl}</option>
+                  <option value="permanent">{t.customDomain}</option>
                 </select>
               </div>
 
@@ -116,7 +142,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
                 <div className="flex justify-between items-center mb-2">
                   <label className="text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono flex items-center gap-1">
                     <HardDrive className="w-3 h-3" />
-                    Default RAM Limit
+                    {t.defaultRam}
                   </label>
                   <span className="text-xs font-bold font-mono text-[#6366f1]">
                     {defaultMem} MB
@@ -137,7 +163,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
               <div>
                 <label className="block text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono mb-2 flex items-center gap-1">
                   <Cpu className="w-3 h-3" />
-                  Default CPU Cores
+                  {t.defaultCpu}
                 </label>
                 <div className="flex gap-2">
                   {Array.from({ length: Math.min(cpuMax, 8) }, (_, i) => i + 1).map(
@@ -162,13 +188,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
               {/* cloudflared Path */}
               <div>
                 <label className="block text-[10px] font-bold text-[#9ca3af] uppercase tracking-wider font-mono mb-2">
-                  cloudflared Binary Path
+                  {t.cloudflaredPath}
                 </label>
                 <input
                   type="text"
                   value={cloudflaredPath}
                   onChange={(e) => setCloudflaredPath(e.target.value)}
-                  placeholder="Auto-detected from PATH"
+                  placeholder={t.cloudflaredPathPh}
                   className="w-full bg-[#0b0f17] border border-[#1f2937] rounded-lg px-3 py-2 text-xs font-mono text-[#f3f4f6] placeholder-[#4b5563] outline-none focus:border-[#6366f1] transition-colors"
                 />
               </div>
@@ -184,8 +210,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
                     : "bg-[#6366f1] hover:bg-[#4f46e5] border border-[#6366f1]/20"
                 }`}
               >
-                <Save className="w-3.5 h-3.5" />
-                {saved ? "Saved" : "Save Defaults"}
+                <Save className="w-3.5 h-3.5" aria-hidden />
+                {saved ? t.saved : t.save}
               </button>
             </div>
           </motion.div>

@@ -121,6 +121,12 @@ const id = {
   oomBadge: "OOM",
   disconnectedBadge: "PUTUS",
   publicUrlLabel: "Alamat Publik",
+  untitled: "Proyek tanpa nama",
+  portRangeError: "Port harus 1025–65535.",
+  editProjectSettings: "Ubah Pengaturan Proyek",
+  stopBeforeEdit: "Proyek sedang berjalan. Hentikan dulu sebelum mengubah pengaturan.",
+  confirmRemoveHint: "Klik lagi untuk konfirmasi",
+  removeProject: "Hapus proyek",
 };
 
 const en: typeof id = {
@@ -241,6 +247,12 @@ const en: typeof id = {
   oomBadge: "OOM",
   disconnectedBadge: "DOWN",
   publicUrlLabel: "Public URL",
+  untitled: "Untitled project",
+  portRangeError: "Port must be 1025–65535.",
+  editProjectSettings: "Edit Project Settings",
+  stopBeforeEdit: "This project is running. Stop it before changing settings.",
+  confirmRemoveHint: "Click again to confirm",
+  removeProject: "Remove project",
 };
 
 export const STRINGS = { id, en };

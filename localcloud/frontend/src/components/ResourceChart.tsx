@@ -19,6 +19,8 @@ interface ResourceChartProps {
   type: "ram" | "cpu";
   limit: number;
   projectID?: string;
+  title: string;
+  limitLabel: string;
 }
 
 interface ResourceEvent {
@@ -29,7 +31,7 @@ interface ResourceEvent {
   timestamp: number;
 }
 
-export const ResourceChart: React.FC<ResourceChartProps> = ({ type, limit, projectID }) => {
+export const ResourceChart: React.FC<ResourceChartProps> = ({ type, limit, projectID, title, limitLabel }) => {
   const [data, setData] = useState<DataPoint[]>([]);
 
   useEffect(() => {
@@ -61,18 +63,20 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({ type, limit, proje
   const isRAM = type === "ram";
   const strokeColor = isRAM ? "#6366f1" : "#10b981";
   const gradientId = `gradient-${type}-${projectID || "global"}`;
-  const limitLabel = isRAM ? `Limit: ${limit}MB` : `Limit: ${limit}%`;
+  const latest = data.length > 0 ? data[data.length - 1].value.toFixed(1) : "0";
 
   return (
     <div
-      className="flex-1 min-w-[280px] bg-gray-950/60 border border-gray-900 rounded-xl p-4 flex flex-col shadow-lg backdrop-blur-md"
+      className="flex-1 min-w-[280px] bg-gray-950/60 border border-gray-900 rounded-xl p-4 flex flex-col"
+      role="img"
+      aria-label={`${title}: ${latest} ${isRAM ? "MB" : "%"}, ${limitLabel}`}
     >
       <div className="flex justify-between items-baseline mb-2">
         <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider font-mono">
-          {isRAM ? "Memory Profile" : "Processor Profile"}
+          {title}
         </h3>
         <span className="text-[10px] font-semibold text-gray-500 font-mono">
-          {data.length > 0 ? `${data[data.length - 1].value.toFixed(1)} ${isRAM ? "MB" : "%"}` : "0"}
+          {latest} {isRAM ? "MB" : "%"}
         </span>
       </div>
 
@@ -93,13 +97,13 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({ type, limit, proje
               dataKey="time"
               tickLine={false}
               axisLine={false}
-              tick={{ fontSize: 9, fill: "#4b5563", fontFamily: "monospace" }}
+              tick={{ fontSize: 9, fill: "#6b7280", fontFamily: "monospace" }}
             />
             <YAxis
               tickLine={false}
               axisLine={false}
               domain={[0, (dataMax: number) => Math.max(limit * 1.2, dataMax, 10)]}
-              tick={{ fontSize: 9, fill: "#4b5563", fontFamily: "monospace" }}
+              tick={{ fontSize: 9, fill: "#6b7280", fontFamily: "monospace" }}
             />
             <Tooltip
               contentStyle={{

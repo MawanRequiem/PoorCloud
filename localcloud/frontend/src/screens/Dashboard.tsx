@@ -1,12 +1,12 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Plus, Box } from "lucide-react";
+import { Plus, Box, Copy, Check, ExternalLink } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
 import { ProjectCard } from "../components/ProjectCard";
 import { ResourceChart } from "../components/ResourceChart";
 import { LogTerminal } from "../components/LogTerminal";
-import { StatusDot } from "../components/StatusDot";
-import { Copy, Check, ExternalLink } from "lucide-react";
 import { BrowserOpenURL } from "../../wailsjs/runtime/runtime";
+import { useT } from "../i18n";
 import type { ProjectState } from "../types";
 
 interface DashboardProps {
@@ -30,6 +30,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onUpdated,
   onAddProject,
 }) => {
+  const t = useT();
   const selectedProject = projects.find((p) => p.projectID === selectedProjectID);
   const [copied, setCopied] = useState(false);
 
@@ -51,15 +52,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
             LocalCloud
           </h1>
           <p className="text-[10px] text-[#9ca3af] font-mono">
-            {projects.length} project{projects.length !== 1 ? "s" : ""} managed
+            {t.projectsManaged(projects.length)}
           </p>
         </div>
         <button
           onClick={onAddProject}
           className="flex items-center gap-2 px-4 py-2.5 bg-[#6366f1] hover:bg-[#4f46e5] active:scale-[0.98] rounded-xl text-xs font-bold font-mono text-white transition-all cursor-pointer border border-[#6366f1]/20"
         >
-          <Plus className="w-3.5 h-3.5" />
-          Add Project
+          <Plus className="w-3.5 h-3.5" aria-hidden />
+          {t.addProject}
         </button>
       </div>
 
@@ -71,20 +72,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
             animate={{ opacity: 1, y: 0 }}
             className="flex flex-col items-center justify-center py-24 text-center"
           >
-            <div className="w-16 h-16 rounded-2xl bg-[#6366f1]/10 border border-[#6366f1]/20 flex items-center justify-center mb-6">
-              <Box className="w-8 h-8 text-[#6366f1]" />
+            <div className="w-16 h-16 rounded-xl bg-[#6366f1]/10 border border-[#6366f1]/20 flex items-center justify-center mb-6">
+              <Box className="w-8 h-8 text-[#6366f1]" aria-hidden />
             </div>
             <h2 className="text-lg font-bold text-[#f3f4f6] mb-2">
-              Belum ada project.
+              {t.noProjectsTitle}
             </h2>
             <p className="text-sm text-[#9ca3af] font-mono mb-6 max-w-sm">
-              Klik 'Add Project' untuk memulai server lokal dan mendapatkan URL publik dalam hitungan detik.
+              {t.noProjectsBody}
             </p>
             <button
               onClick={onAddProject}
               className="px-6 py-3 bg-[#6366f1] hover:bg-[#4f46e5] active:scale-[0.98] rounded-xl text-sm font-bold font-mono text-white transition-all cursor-pointer"
             >
-              + Tambah Project Pertama
+              {t.addFirstProject}
             </button>
           </motion.div>
         )}
@@ -118,11 +119,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
             >
               {/* URL Card */}
               {selectedProject.tunnelURL && (
-                <div className="relative bg-gray-900/30 border border-emerald-500/30 rounded-xl p-5 backdrop-blur-lg shadow-[0_0_15px_rgba(16,185,129,0.1)]">
-                  <div className="flex justify-between items-center gap-4">
+                <div className="relative bg-gray-900/30 border border-emerald-500/30 rounded-xl p-5 backdrop-blur-lg">
+                  <div className="flex justify-between items-start gap-4 flex-wrap">
                     <div className="flex-1 min-w-0">
                       <span className="text-[9px] font-bold text-emerald-400 uppercase tracking-widest font-mono">
-                        Public Forwarding Address
+                        {t.publicUrlLabel}
                       </span>
                       <div className="mt-1">
                         <span className="text-base font-semibold text-white font-mono break-all">
@@ -130,20 +131,31 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         </span>
                       </div>
                     </div>
-                    <div className="flex gap-2">
+                    <QRCodeSVG
+                      value={selectedProject.tunnelURL}
+                      size={96}
+                      bgColor="#ffffff"
+                      fgColor="#0b0f17"
+                      level="L"
+                      aria-label={`QR code for ${selectedProject.tunnelURL}`}
+                      className="rounded-lg shrink-0"
+                    />
+                    <div className="flex flex-col gap-2 shrink-0 self-center">
                       <button
                         onClick={() => handleCopy(selectedProject.tunnelURL)}
+                        aria-label={copied ? t.copied : t.copy}
                         className="flex items-center gap-1.5 bg-gray-950 hover:bg-gray-900 border border-gray-800 hover:border-gray-700 active:scale-98 text-xs font-semibold px-3 py-2 rounded-lg cursor-pointer transition-all"
                       >
-                        {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-gray-400" />}
-                        <span className="font-mono">{copied ? "Copied" : "Copy"}</span>
+                        {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden /> : <Copy className="w-3.5 h-3.5 text-gray-400" aria-hidden />}
+                        <span className="font-mono">{copied ? t.copied : t.copy}</span>
                       </button>
                       <button
                         onClick={() => BrowserOpenURL(selectedProject.tunnelURL)}
+                        aria-label={`${t.open} ${selectedProject.tunnelURL}`}
                         className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 active:scale-98 text-xs font-semibold px-3 py-2 rounded-lg cursor-pointer transition-all"
                       >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span className="font-mono">Open</span>
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden />
+                        <span className="font-mono">{t.open}</span>
                       </button>
                     </div>
                   </div>
@@ -152,8 +164,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
               {/* Resource Charts */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <ResourceChart type="ram" limit={selectedProject.memoryLimitMB || 1024} projectID={selectedProject.projectID} />
-                <ResourceChart type="cpu" limit={100} projectID={selectedProject.projectID} />
+                <ResourceChart
+                  type="ram"
+                  limit={selectedProject.memoryLimitMB || 1024}
+                  projectID={selectedProject.projectID}
+                  title={t.memoryChart}
+                  limitLabel={t.limitLabelMb(selectedProject.memoryLimitMB || 1024)}
+                />
+                <ResourceChart
+                  type="cpu"
+                  limit={100}
+                  projectID={selectedProject.projectID}
+                  title={t.cpuChart}
+                  limitLabel={t.limitLabelPct(100)}
+                />
               </div>
 
               {/* Log Terminal */}

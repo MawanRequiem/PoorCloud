@@ -1,5 +1,6 @@
 import { motion, AnimatePresence } from "framer-motion";
 import { AlertTriangle, RotateCcw, Settings } from "lucide-react";
+import { useT } from "../i18n";
 
 interface OOMModalProps {
   open: boolean;
@@ -9,6 +10,7 @@ interface OOMModalProps {
 }
 
 export function OOMModal({ open, memoryLimit, onRestart, onChangeSettings }: OOMModalProps) {
+  const t = useT();
   return (
     <AnimatePresence>
       {open && (
@@ -32,17 +34,17 @@ export function OOMModal({ open, memoryLimit, onRestart, onChangeSettings }: OOM
               </div>
               <div className="flex-1 min-w-0">
                 <h2 className="text-base font-bold text-[#f3f4f6] tracking-tight">
-                  Server Berhenti
+                  {t.oomTitle}
                 </h2>
                 <p className="text-sm text-[#9ca3af] mt-2 leading-relaxed">
-                  Server Lokal Terhenti: Penggunaan memori melewati batas yang Anda tentukan.
+                  {t.oomBody}
                 </p>
                 <div className="mt-3 bg-[#0b0f17] border border-[#1f2937] rounded-lg px-3 py-2 font-mono text-xs text-[#9ca3af]">
-                  Memory limit:{" "}
+                  {t.oomLimitLabel}:{" "}
                   <span className="text-[#ef4444] font-bold">{memoryLimit} MB</span>
                 </div>
                 <p className="text-xs text-[#6b7280] mt-3 leading-relaxed">
-                  Naikkan limit slider Anda atau periksa memory leak pada kode Anda.
+                  {t.oomHint}
                 </p>
               </div>
             </div>
@@ -52,15 +54,15 @@ export function OOMModal({ open, memoryLimit, onRestart, onChangeSettings }: OOM
                 onClick={onRestart}
                 className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-[#6366f1] hover:bg-[#4f46e5] active:scale-[0.98] rounded-lg text-xs font-bold font-mono text-white transition-all cursor-pointer"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Restart
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden />
+                {t.restart}
               </button>
               <button
                 onClick={onChangeSettings}
                 className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-[#111827] hover:bg-[#1f2937] border border-[#1f2937] rounded-lg text-xs font-bold font-mono text-[#9ca3af] transition-all cursor-pointer"
               >
-                <Settings className="w-3.5 h-3.5" />
-                Ubah Pengaturan
+                <Settings className="w-3.5 h-3.5" aria-hidden />
+                {t.changeSettings}
               </button>
             </div>
           </motion.div>

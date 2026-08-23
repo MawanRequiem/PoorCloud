@@ -1,5 +1,6 @@
 import React from 'react'
 import {createRoot} from 'react-dom/client'
+import {MotionConfig} from 'framer-motion'
 import './index.css'
 import App from './App'
 import { LangProvider } from './i18n'
@@ -10,8 +11,10 @@ const root = createRoot(container!)
 
 root.render(
     <React.StrictMode>
-        <LangProvider>
-            <App/>
-        </LangProvider>
+        <MotionConfig reducedMotion="user">
+            <LangProvider>
+                <App/>
+            </LangProvider>
+        </MotionConfig>
     </React.StrictMode>
 )
