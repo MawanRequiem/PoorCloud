@@ -1,10 +1,11 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { AddProjectModal } from "./components/AddProjectModal";
 import { Toasts } from "./components/Toast";
 import { Dashboard } from "./screens/Dashboard";
 import { ProjectDetail } from "./screens/ProjectDetail";
+import { ConfirmModal } from "./components/ConfirmModal";
 import { OOMModal } from "./components/OOMModal";
 import type { ProjectState, ScanResult, RunConfig } from "./types";
 import {
@@ -34,6 +35,7 @@ function App() {
   const [addProjectOpen, setAddProjectOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
+  const [confirmStopID, setConfirmStopID] = useState<string | null>(null);
   const selectedProject = projects.find((p) => p.projectID === selectedProjectID);
   // Pinned-open by default; the chevron collapses it. Choice persists.
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(
@@ -155,6 +157,11 @@ function App() {
     }
   };
 
+  // STOP always asks first so a misclick never kills a live server.
+  const handleStopRequest = useCallback((projectID: string) => {
+    setConfirmStopID(projectID);
+  }, []);
+
   const handleStop = async (projectID: string) => {
     try {
       await StopProject(projectID);
@@ -204,7 +211,7 @@ function App() {
           sidebarOpen={sidebarOpen}
           onBack={() => setDetailOpen(false)}
           onStart={handleStart}
-          onStop={handleStop}
+          onStop={handleStopRequest}
         />
       )}
 
@@ -214,12 +221,23 @@ function App() {
         projects={projects}
         onSelectProject={handleSelectProject}
         onStart={handleStart}
-        onStop={handleStop}
+        onStop={handleStopRequest}
         onRemove={handleRemove}
         onUpdated={refreshProjects}
         onAddProject={handleAddProject}
       />
       )}
+
+      <ConfirmModal
+        open={confirmStopID !== null}
+        title={t.confirmStopTitle(selectedProject?.name || t.untitled)}
+        body={t.confirmStopBody}
+        onConfirm={() => {
+          if (confirmStopID) handleStop(confirmStopID);
+          setConfirmStopID(null);
+        }}
+        onClose={() => setConfirmStopID(null)}
+      />
 
       <AddProjectModal
         open={addProjectOpen}

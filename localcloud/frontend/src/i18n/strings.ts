@@ -129,6 +129,8 @@ const id = {
   removeProject: "Hapus proyek",
   browseFailToast: "Dialog folder gagal dibuka",
 
+  confirmStopTitle: (name: string) => `Hentikan ${name}?`,
+  confirmStopBody: "Dev server dan tunnel untuk proyek ini akan dimatikan.",
   back: "Kembali",
   pathLabel: "Path",
   runtimeLabel: "Runtime",
@@ -275,6 +277,8 @@ const en: typeof id = {
   removeProject: "Remove project",
   browseFailToast: "Folder dialog failed to open",
 
+  confirmStopTitle: (name: string) => `Stop ${name}?`,
+  confirmStopBody: "Its dev server and tunnel will shut down.",
   back: "Back",
   pathLabel: "Path",
   runtimeLabel: "Runtime",
