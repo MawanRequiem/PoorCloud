@@ -34,7 +34,13 @@ func main() {
 			CSSDropProperty:    "--wails-drop-target",
 			CSSDropValue:       "drop",
 		},
-		OnStartup: app.startup,
+		OnStartup: func(ctx context.Context) {
+			app.startup(ctx)
+			// Restore projects registered in a previous run as stopped.
+			if err := projects.LoadPersisted(); err != nil {
+				println("[projects] load:", err.Error())
+			}
+		},
 		OnShutdown: func(ctx context.Context) {
 			process.CleanupZombies()
 			// Stop all running projects on shutdown

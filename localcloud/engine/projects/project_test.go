@@ -2,6 +2,10 @@ package projects
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 
@@ -158,5 +162,37 @@ func TestUpdateProjectConfig(t *testing.T) {
 	SetProjectRunning(id, nil)
 	if err := UpdateProjectConfig(id, testConfig(3303, 512)); err == nil {
 		t.Fatal("editing a running project must be rejected")
+	}
+}
+
+// Projects must survive an app restart: saved on change, removed on delete.
+func TestPersistenceRoundTrip(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("XDG_CONFIG_HOME isolation is Linux-specific")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	id, err := RegisterProject(testScan("persist"), testConfig(3401, 768))
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetProjectRunning(id, nil)
+	applyProcessExit(id, 0)
+
+	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "localcloud", "projects.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("projects.json missing after register: %v", err)
+	}
+	if !strings.Contains(string(raw), id) {
+		t.Fatal("saved file does not contain the project ID")
+	}
+	if !strings.Contains(string(raw), "\"memoryMB\": 768") {
+		t.Fatalf("saved config wrong: %s", raw)
+	}
+
+	RemoveProject(id)
+	if raw, err := os.ReadFile(path); err == nil && strings.Contains(string(raw), id) {
+		t.Fatal("removed project still present on disk")
 	}
 }

@@ -69,7 +69,6 @@ var registry = &ProjectRegistry{
 
 func RegisterProject(scan *scanner.ScanResult, cfg process.RunConfig) (string, error) {
 	registry.mu.Lock()
-	defer registry.mu.Unlock()
 
 	id := uuid.New().String()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -83,21 +82,26 @@ func RegisterProject(scan *scanner.ScanResult, cfg process.RunConfig) (string, e
 		Cancel:     cancel,
 		CreatedAt:  time.Now(),
 	}
+	registry.mu.Unlock()
+
+	// Synchronous on purpose: tiny file, keeps disk state deterministic.
+	savePersisted()
 
 	return id, nil
 }
 
 func UnregisterProject(projectID string) error {
 	registry.mu.Lock()
-	defer registry.mu.Unlock()
-
 	project, ok := registry.projects[projectID]
 	if !ok {
+		registry.mu.Unlock()
 		return fmt.Errorf("project %s not found", projectID)
 	}
 
 	project.Cancel()
 	delete(registry.projects, projectID)
+	registry.mu.Unlock()
+	savePersisted()
 	return nil
 }
 
@@ -370,15 +374,18 @@ func RemoveProject(projectID string) error {
 // silently disagree with the UI.
 func UpdateProjectConfig(projectID string, cfg process.RunConfig) error {
 	registry.mu.Lock()
-	defer registry.mu.Unlock()
 
 	p, ok := registry.projects[projectID]
 	if !ok {
+		registry.mu.Unlock()
 		return fmt.Errorf("project %s not found", projectID)
 	}
 	if p.Status == StatusRunning || p.Status == StatusLaunching {
+		registry.mu.Unlock()
 		return fmt.Errorf("stop the project before changing its settings")
 	}
 	p.RunConfig = cfg
+	registry.mu.Unlock()
+	savePersisted()
 	return nil
 }
