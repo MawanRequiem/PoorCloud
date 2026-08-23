@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { FolderOpen, FolderPlus, AlertCircle, Download, Loader2 } from "lucide-react";
 import { ScanProject, DownloadBunPortable, PickDirectory } from "../../wailsjs/go/main/App";
 import { EventsOn, OnFileDrop, OnFileDropOff } from "../../wailsjs/runtime/runtime";
+import { pushToast } from "../lib/toast";
 import logo from "../assets/images/logo-universal.png";
 import { useT } from "../i18n";
 
@@ -133,21 +134,21 @@ export function DropZone({ onScanned }: DropZoneProps) {
         style={{ "--wails-drop-target": "drop" } as React.CSSProperties}
         className={`w-full border-2 border-dashed rounded-xl p-8 transition-colors duration-200 flex flex-col items-center gap-4 ${
           error
-            ? "border-[#ef4444] bg-[#ef4444]/5"
+            ? "border-bad bg-bad/5"
             : dragActive
-            ? "border-[#6366f1] bg-[#6366f1]/10"
-            : "border-[#1f2937] hover:border-[#6366f1]/50 bg-[#111827]/40"
+            ? "border-accent bg-accent/10"
+            : "border-line hover:border-accent/50 bg-surface/40"
         }`}
       >
-        <div className="w-12 h-12 rounded-xl bg-[#6366f1]/10 border border-[#6366f1]/20 flex items-center justify-center">
-          <FolderOpen className="w-6 h-6 text-[#6366f1]" />
+        <div className="w-12 h-12 rounded-xl bg-accent/10 border border-accent/20 flex items-center justify-center">
+          <FolderOpen className="w-6 h-6 text-accent" />
         </div>
 
         <div className="text-center">
-          <p className="text-sm font-medium text-[#f3f4f6]">
+          <p className="text-sm font-medium text-fg">
             {t.dropHere}
           </p>
-          <p className="text-[11px] text-[#9ca3af] mt-1 font-mono">
+          <p className="text-[11px] text-muted mt-1 font-mono">
             {t.orTypePath}
           </p>
         </div>
@@ -160,29 +161,29 @@ export function DropZone({ onScanned }: DropZoneProps) {
             onKeyDown={(e) => e.key === "Enter" && handleScan(path)}
             placeholder={t.pathPlaceholder}
             aria-label="Project folder path"
-            className="flex-1 bg-[#111827] border border-[#1f2937] rounded-lg px-4 py-2.5 text-xs font-mono text-[#f3f4f6] placeholder-[#4b5563] outline-none focus:border-[#6366f1] transition-colors"
+            className="flex-1 bg-surface border border-line rounded-lg px-4 py-2.5 text-xs font-mono text-fg placeholder-faint outline-none focus:border-accent transition-colors"
           />
           <button
             onClick={handleBrowse}
             disabled={scanning}
             aria-label="Browse for folder"
             title="Browse for folder"
-            className="px-3 py-2.5 bg-transparent hover:bg-[#6366f1]/10 border border-[#1f2937] hover:border-[#6366f1]/50 active:scale-[0.98] rounded-lg text-[#9ca3af] transition-all cursor-pointer disabled:opacity-50 min-w-[44px]"
+            className="px-3 py-2.5 bg-transparent hover:bg-accent/10 border border-line hover:border-accent/50 active:scale-[0.98] rounded-lg text-muted transition-all cursor-pointer disabled:opacity-50 min-w-[44px]"
           >
             <FolderPlus className="w-4 h-4" />
           </button>
           <button
             onClick={() => handleScan(path)}
             disabled={scanning}
-            className="px-5 py-2.5 bg-[#6366f1] hover:bg-[#4f46e5] active:scale-[0.98] rounded-lg text-xs font-bold font-mono tracking-wide text-white transition-all cursor-pointer disabled:opacity-50"
+            className="px-5 py-2.5 bg-accent hover:bg-accent-strong active:scale-[0.98] rounded-lg text-xs font-bold font-mono tracking-wide text-white transition-all cursor-pointer disabled:opacity-50"
           >
             {scanning ? t.scanning : t.scanBtn}
           </button>
         </div>
 
         {scanning && (
-          <div className="flex items-center gap-2 text-xs text-[#9ca3af] font-mono">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#6366f1]" />
+          <div className="flex items-center gap-2 text-xs text-muted font-mono">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
             {t.scanning}
           </div>
         )}
@@ -191,7 +192,7 @@ export function DropZone({ onScanned }: DropZoneProps) {
           <motion.p
             initial={{ opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0 }}
-            className="text-xs text-[#ef4444] font-mono flex items-center gap-1.5"
+            className="text-xs text-bad font-mono flex items-center gap-1.5"
           >
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             {error}
@@ -204,20 +205,20 @@ export function DropZone({ onScanned }: DropZoneProps) {
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          className="w-full bg-[#f59e0b]/10 border border-[#f59e0b]/30 rounded-xl p-4 flex items-start gap-3"
+          className="w-full bg-warn/10 border border-warn/30 rounded-xl p-4 flex items-start gap-3"
         >
-          <AlertCircle className="w-5 h-5 text-[#f59e0b] shrink-0 mt-0.5" />
+          <AlertCircle className="w-5 h-5 text-warn shrink-0 mt-0.5" />
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-[#fbbf24]">
+            <p className="text-sm font-semibold text-warn-fg">
               {t.runtimeMissing}
             </p>
-            <p className="text-[11px] text-[#f59e0b]/80 mt-1 font-mono">
+            <p className="text-[11px] text-warn/80 mt-1 font-mono">
               {t.runtimeMissingBody}
             </p>
             <button
               onClick={handleDownloadBun}
               disabled={downloadingBun}
-              className="mt-3 flex items-center gap-2 px-4 py-2 bg-[#f59e0b]/20 hover:bg-[#f59e0b]/30 border border-[#f59e0b]/40 rounded-lg text-xs font-bold text-[#fbbf24] transition-all cursor-pointer disabled:opacity-50"
+              className="mt-3 flex items-center gap-2 px-4 py-2 bg-warn/20 hover:bg-warn/30 border border-warn/40 rounded-lg text-xs font-bold text-warn-fg transition-all cursor-pointer disabled:opacity-50"
             >
               {downloadingBun ? (
                 <>

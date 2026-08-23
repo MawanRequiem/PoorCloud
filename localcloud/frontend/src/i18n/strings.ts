@@ -127,6 +127,22 @@ const id = {
   stopBeforeEdit: "Proyek sedang berjalan. Hentikan dulu sebelum mengubah pengaturan.",
   confirmRemoveHint: "Klik lagi untuk konfirmasi",
   removeProject: "Hapus proyek",
+  browseFailToast: "Dialog folder gagal dibuka",
+
+  appearance: "Tampilan",
+  theme: "Tema",
+  themeDark: "Gelap",
+  themeLight: "Terang",
+  themeSystem: "Sistem",
+  defaultRuntime: "Runtime Bawaan",
+  runtimeAuto: "Otomatis (deteksi)",
+  notifications: "Notifikasi",
+  notifyTunnel: "Status tunnel",
+  notifyCrash: "Server crash/error",
+  about: "Tentang",
+  versionLabel: "Versi",
+  repoLabel: "Repo GitHub",
+  madeWith: "Dibuat dengan Wails · Go · React",
 };
 
 const en: typeof id = {
@@ -253,6 +269,22 @@ const en: typeof id = {
   stopBeforeEdit: "This project is running. Stop it before changing settings.",
   confirmRemoveHint: "Click again to confirm",
   removeProject: "Remove project",
+  browseFailToast: "Folder dialog failed to open",
+
+  appearance: "Appearance",
+  theme: "Theme",
+  themeDark: "Dark",
+  themeLight: "Light",
+  themeSystem: "System",
+  defaultRuntime: "Default Runtime",
+  runtimeAuto: "Auto (detect)",
+  notifications: "Notifications",
+  notifyTunnel: "Tunnel status",
+  notifyCrash: "Server crash/error",
+  about: "About",
+  versionLabel: "Version",
+  repoLabel: "GitHub repo",
+  madeWith: "Built with Wails · Go · React",
 };
 
 export const STRINGS = { id, en };
