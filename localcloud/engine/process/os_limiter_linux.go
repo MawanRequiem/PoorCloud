@@ -50,22 +50,37 @@ func detectLinuxLimiter() string {
 }
 
 // applyCgroupsV2 sets memory.max and cpu.max for cgroups v2, with POSIX fallback.
+// Any failed write falls back loudly: silently reporting success would leave
+// the dev server completely unbounded while the UI shows a limit.
 func applyCgroupsV2(pid int, memMB int64, cpuCores float64) error {
 	uid := os.Getuid()
 	userCgroup := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/localcloud-%d", uid, pid)
 	if err := os.MkdirAll(userCgroup, 0755); err == nil {
-		_ = os.WriteFile(filepath.Join(userCgroup, "memory.max"), []byte(fmt.Sprintf("%dM", memMB)), 0644)
-		period := 100000
-		quota := int(float64(period) * cpuCores)
-		_ = os.WriteFile(filepath.Join(userCgroup, "cpu.max"), []byte(fmt.Sprintf("%d %d", quota, period)), 0644)
-		if err := os.WriteFile(filepath.Join(userCgroup, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0644); err == nil {
+		if err := writeCgroupV2Limits(userCgroup, pid, memMB, cpuCores); err == nil {
 			fmt.Printf("[OS Limiter] Linux (cgroups v2 native): Restricted PID %d to %d MB RAM, %0.1f CPU\n", pid, memMB, cpuCores)
 			return nil
+		} else {
+			fmt.Printf("[OS Limiter] cgroups v2 unavailable (%v), falling back to POSIX limits\n", err)
 		}
 	}
 
 	// Fallback to POSIX prlimit + taskset
 	return applyPosixLimits(pid, memMB, cpuCores)
+}
+
+func writeCgroupV2Limits(dir string, pid int, memMB int64, cpuCores float64) error {
+	if err := os.WriteFile(filepath.Join(dir, "memory.max"), []byte(fmt.Sprintf("%dM", memMB)), 0644); err != nil {
+		return fmt.Errorf("write memory.max: %w", err)
+	}
+	period := 100000
+	quota := int(float64(period) * cpuCores)
+	if err := os.WriteFile(filepath.Join(dir, "cpu.max"), []byte(fmt.Sprintf("%d %d", quota, period)), 0644); err != nil {
+		return fmt.Errorf("write cpu.max: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0644); err != nil {
+		return fmt.Errorf("attach pid to cgroup: %w", err)
+	}
+	return nil
 }
 
 // applyCgroupsV1 writes directly to cgroup control files for old systemd.

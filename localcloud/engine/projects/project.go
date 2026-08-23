@@ -39,20 +39,21 @@ type Project struct {
 }
 
 type ProjectState struct {
-	ProjectID    string        `json:"projectID"`
-	Name         string        `json:"name"`
-	Version      string        `json:"version"`
-	Framework    string        `json:"framework"`
-	Port         int           `json:"port"`
-	TunnelURL    string        `json:"tunnelURL"`
-	TunnelStatus string        `json:"tunnelStatus"`
-	Status       string        `json:"status"`
-	RamMB        int64         `json:"ramMB"`
-	CpuPercent   float64       `json:"cpuPercent"`
-	ProjectPath  string        `json:"projectPath"`
-	DevCommand   string        `json:"devCommand"`
-	HasNode      bool          `json:"hasNode"`
-	HasBun       bool          `json:"hasBun"`
+	ProjectID     string        `json:"projectID"`
+	Name          string        `json:"name"`
+	Version       string        `json:"version"`
+	Framework     string        `json:"framework"`
+	Port          int           `json:"port"`
+	TunnelURL     string        `json:"tunnelURL"`
+	TunnelStatus  string        `json:"tunnelStatus"`
+	Status        string        `json:"status"`
+	RamMB         int64         `json:"ramMB"`
+	CpuPercent    float64       `json:"cpuPercent"`
+	MemoryLimitMB int64         `json:"memoryLimitMB"`
+	ProjectPath   string        `json:"projectPath"`
+	DevCommand    string        `json:"devCommand"`
+	HasNode       bool          `json:"hasNode"`
+	HasBun        bool          `json:"hasBun"`
 }
 
 type ProjectRegistry struct {
@@ -116,20 +117,21 @@ func ListProjects() []ProjectState {
 	result := make([]ProjectState, 0, len(registry.projects))
 	for _, p := range registry.projects {
 		state := ProjectState{
-			ProjectID:    p.ProjectID,
-			Name:         p.ScanResult.Name,
-			Version:      p.ScanResult.Version,
-			Framework:    p.ScanResult.Framework,
-			Port:         p.RunConfig.Port,
-			TunnelURL:    p.TunnelURL,
-			TunnelStatus: p.TunnelStatus,
-			Status:       string(p.Status),
-			RamMB:        p.RamMB,
-			CpuPercent:   p.CpuPercent,
-			ProjectPath:  p.ScanResult.ProjectPath,
-			DevCommand:   p.ScanResult.DevCommand,
-			HasNode:      p.ScanResult.HasNode,
-			HasBun:       p.ScanResult.HasBun,
+			ProjectID:     p.ProjectID,
+			Name:          p.ScanResult.Name,
+			Version:       p.ScanResult.Version,
+			Framework:     p.ScanResult.Framework,
+			Port:          p.RunConfig.Port,
+			TunnelURL:     p.TunnelURL,
+			TunnelStatus:  p.TunnelStatus,
+			Status:        string(p.Status),
+			RamMB:         p.RamMB,
+			CpuPercent:    p.CpuPercent,
+			MemoryLimitMB: p.RunConfig.MemoryMB,
+			ProjectPath:   p.ScanResult.ProjectPath,
+			DevCommand:    p.ScanResult.DevCommand,
+			HasNode:       p.ScanResult.HasNode,
+			HasBun:        p.ScanResult.HasBun,
 		}
 		result = append(result, state)
 	}
@@ -182,6 +184,28 @@ func MarkProjectOOM(projectID string) {
 	project.LastOOMAt = &now
 }
 
+// applyProcessExit transitions a project after its dev server process ends.
+// A clean exit (code 0) returns the project to stopped; any other code is an
+// error. The dead process handle is dropped so it can never be stopped twice.
+func applyProcessExit(projectID string, exitCode int) {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+
+	project, ok := registry.projects[projectID]
+	if !ok {
+		return
+	}
+	if exitCode == 0 {
+		project.Status = StatusStopped
+	} else {
+		project.Status = StatusError
+	}
+	project.Running = nil
+	project.TunnelStatus = "DISCONNECTED"
+	project.TunnelURL = ""
+	project.StartedAt = nil
+}
+
 func SetProjectRunning(projectID string, rp *process.RunningProcess) {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
@@ -196,7 +220,7 @@ func SetProjectRunning(projectID string, rp *process.RunningProcess) {
 	project.StartedAt = &now
 }
 
-func StartProject(projectID string, onLog func(projectID string, lines []string), onResource func(projectID string, ramMB int64, cpuPercent float64, timestamp int64), onOOM func(projectID string, memoryLimit int64), onTunnelStatus func(projectID, status, url string, err error)) error {
+func StartProject(projectID string, onLog func(projectID string, lines []string), onResource func(projectID string, ramMB int64, cpuPercent float64, timestamp int64), onOOM func(projectID string, memoryLimit int64), onTunnelStatus func(projectID, status, url string, err error), onLifecycle func(projectID, event string, data map[string]interface{})) error {
 	registry.mu.Lock()
 	project, ok := registry.projects[projectID]
 	if !ok {
@@ -209,10 +233,13 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 		project.Cancel()
 	}
 	project.Ctx, project.Cancel = context.WithCancel(context.Background())
+	runCtx := project.Ctx
 	project.Status = StatusLaunching
+	project.RamMB = 0
+	project.CpuPercent = 0
 	registry.mu.Unlock()
 
-	rp, err := process.RunDevServer(project.Ctx, project.RunConfig, func(event string, data interface{}) {
+	rp, err := process.RunDevServer(runCtx, project.RunConfig, func(event string, data interface{}) {
 		switch event {
 		case "process-log":
 			if logLines, ok := data.([]string); ok {
@@ -224,6 +251,28 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 					MarkProjectOOM(projectID)
 					onOOM(projectID, limit)
 				}
+			}
+		case "process-exit":
+			code := 0
+			if d, ok := data.(map[string]interface{}); ok {
+				if c, ok := d["code"].(int); ok {
+					code = c
+				}
+			}
+			applyProcessExit(projectID, code)
+			// Tear down this run's tunnel/monitor/log pipe, but only if no
+			// restart has replaced the context in the meantime.
+			registry.mu.Lock()
+			if p, ok := registry.projects[projectID]; ok && p.Ctx == runCtx && p.Cancel != nil {
+				p.Cancel()
+			}
+			registry.mu.Unlock()
+			if d, ok := data.(map[string]interface{}); ok {
+				onLifecycle(projectID, event, d)
+			}
+		case "process-started", "process-warn":
+			if d, ok := data.(map[string]interface{}); ok {
+				onLifecycle(projectID, event, d)
 			}
 		}
 	})
@@ -238,7 +287,7 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 
 	SetProjectRunning(projectID, rp)
 
-	go process.StartLogPipeForProject(projectID, project.Ctx, rp.LogChan, func(eventName string, data interface{}) {
+	go process.StartLogPipeForProject(projectID, runCtx, rp.LogChan, func(eventName string, data interface{}) {
 		if d, ok := data.(map[string]interface{}); ok {
 			if lines, ok := d["lines"].([]string); ok {
 				onLog(projectID, lines)
@@ -246,7 +295,7 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 		}
 	})
 
-	go process.StartResourceMonitorForProject(projectID, project.Ctx, rp.PID, project.RunConfig.MemoryMB, func(eventName string, data interface{}) {
+	go process.StartResourceMonitorForProject(projectID, runCtx, rp.PID, project.RunConfig.MemoryMB, int(project.RunConfig.CPUCores*100), func(eventName string, data interface{}) {
 		if d, ok := data.(map[string]interface{}); ok {
 			if ramMB, ok := d["ramMB"].(int64); ok {
 				if cpuPercent, ok := d["cpuPercent"].(float64); ok {
@@ -260,7 +309,7 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 	})
 
 	go func() {
-		if err := tunnel.StartEphemeralTunnelForProject(projectID, project.Ctx, project.RunConfig.Port, func(status, url string, err error) {
+		if err := tunnel.StartEphemeralTunnelForProject(projectID, runCtx, project.RunConfig.Port, func(status, url string, err error) {
 			UpdateProjectTunnel(projectID, status, url)
 			onTunnelStatus(projectID, status, url, err)
 		}); err != nil {
@@ -272,20 +321,26 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 }
 
 func StopProject(projectID string) error {
-	project, err := GetProject(projectID)
-	if err != nil {
-		return err
+	registry.mu.RLock()
+	project, ok := registry.projects[projectID]
+	if !ok {
+		registry.mu.RUnlock()
+		return fmt.Errorf("project %s not found", projectID)
 	}
+	running := project.Running
+	cancel := project.Cancel
+	registry.mu.RUnlock()
 
 	tunnel.StopTunnelForProject(projectID)
 	process.StopMonitorForProject(projectID)
+	process.StopLogPipeForProject(projectID)
 
-	if project.Running != nil {
-		process.StopDevServer(project.Running)
+	if running != nil {
+		process.StopDevServer(running)
 	}
 
-	if project.Cancel != nil {
-		project.Cancel()
+	if cancel != nil {
+		cancel()
 	}
 
 	registry.mu.Lock()

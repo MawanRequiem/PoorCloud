@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"sync"
 	"time"
+
 	"localcloud/engine/core"
 )
 
@@ -47,9 +48,17 @@ func RunDevServer(ctx context.Context, cfg RunConfig, onEvent func(event string,
 		return nil, err
 	}
 
-	runtimePath, err := exec.LookPath(cfg.Runtime)
+	// The frontend reports the detected JS runtime ("bun" or "node"). Node
+	// itself cannot execute package.json scripts (`node run dev` fails with
+	// "Cannot find module 'run'"), so route it through npm.
+	binary := cfg.Runtime
+	if binary == "node" {
+		binary = "npm"
+	}
+
+	runtimePath, err := exec.LookPath(binary)
 	if err != nil {
-		return nil, fmt.Errorf("runtime '%s' not found in PATH: %w", cfg.Runtime, err)
+		return nil, fmt.Errorf("runtime '%s' not found in PATH: %w", binary, err)
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
@@ -72,7 +81,7 @@ func RunDevServer(ctx context.Context, cfg RunConfig, onEvent func(event string,
 		return nil, fmt.Errorf("stderr pipe: %w", err)
 	}
 
-	merged := io.MultiReader(stdout, stderr)
+	merged := mergeLogStreams(stdout, stderr)
 	logChan := make(chan string, logChanBuffer)
 
 	if err := cmd.Start(); err != nil {
@@ -83,6 +92,7 @@ func RunDevServer(ctx context.Context, cfg RunConfig, onEvent func(event string,
 	rp := &RunningProcess{
 		Cmd:       cmd,
 		PID:       cmd.Process.Pid,
+		PGID:      cmd.Process.Pid, // Setpgid makes the child its own group leader
 		LogChan:   logChan,
 		Cancel:    cancel,
 		StartedAt: time.Now(),
@@ -99,10 +109,7 @@ func RunDevServer(ctx context.Context, cfg RunConfig, onEvent func(event string,
 
 	// Log pipe goroutine
 	go func() {
-		scanner := bufio.NewScanner(merged)
-		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-		for scanner.Scan() {
-			line := scanner.Text()
+		for line := range merged {
 			select {
 			case logChan <- line:
 			default:
@@ -136,7 +143,7 @@ func RunDevServer(ctx context.Context, cfg RunConfig, onEvent func(event string,
 				"code":   0,
 				"reason": "clean exit",
 			})
-		case exitCode == 137 || exitCode == 139:
+		case classifyExit(exitCode) == "process-oom":
 			msg := "Server Lokal Terhenti: Penggunaan memori melewati batas yang Anda tentukan."
 			onEvent("process-oom", map[string]interface{}{
 				"memoryLimit": cfg.MemoryMB,
@@ -175,6 +182,9 @@ func StopDevServer(rp *RunningProcess) {
 		return
 	}
 	rp.Cancel()
+	// Kill the entire process group: context cancellation only signals the
+	// direct child, which would orphan the dev server's whole subtree.
+	killProcessGroup(rp.PGID)
 
 	select {
 	case <-rp.done:
@@ -230,4 +240,39 @@ func StartLogBatcher(ctx context.Context, logChan <-chan string, emitFn func(eve
 			batch = batch[:0]
 		}
 	}
+}
+
+// mergeLogStreams pumps stdout and stderr concurrently into one line channel.
+// The channel closes after both streams reach EOF.
+// ponytail: io.MultiReader is sequential (stderr only read after stdout EOF),
+// which hangs live servers once the 64KB stderr pipe buffer fills.
+func mergeLogStreams(stdout, stderr io.Reader) <-chan string {
+	lines := make(chan string, logChanBuffer)
+	var wg sync.WaitGroup
+	pump := func(r io.Reader) {
+		defer wg.Done()
+		scanner := bufio.NewScanner(r)
+		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+	}
+	wg.Add(2)
+	go pump(stdout)
+	go pump(stderr)
+	go func() {
+		wg.Wait()
+		close(lines)
+	}()
+	return lines
+}
+
+// classifyExit maps a process exit code to the frontend event name.
+// 137 = 128 + SIGKILL: forced kill, the cgroup OOM signature.
+// 139 = 128 + SIGSEGV is a crash and must NOT be reported as OOM.
+func classifyExit(code int) string {
+	if code == 137 {
+		return "process-oom"
+	}
+	return "process-exit"
 }

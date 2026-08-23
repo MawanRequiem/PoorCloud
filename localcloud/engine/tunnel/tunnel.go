@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
+
 	"localcloud/engine/core"
 )
 
@@ -36,6 +38,26 @@ var (
 )
 
 func findCloudflared() (string, error) {
+	configured := ""
+	if cfg, err := core.LoadConfig(); err == nil {
+		configured = cfg.CloudflaredPath
+	}
+	return resolveCloudflared(configured)
+}
+
+// resolveCloudflared picks the cloudflared binary: the user-configured path
+// (Settings panel) wins, then PATH, then the app-local bin folder.
+// A configured path that does not exist is an error, not a silent fallback,
+// so a typo in settings fails loudly instead of being ignored.
+func resolveCloudflared(configured string) (string, error) {
+	configured = strings.TrimSpace(configured)
+	if configured != "" {
+		if _, err := os.Stat(configured); err != nil {
+			return "", fmt.Errorf("configured cloudflared path not found: %s", configured)
+		}
+		return configured, nil
+	}
+
 	if path, err := exec.LookPath("cloudflared"); err == nil {
 		return path, nil
 	}
@@ -129,7 +151,7 @@ func startCloudflaredProcess(ctx context.Context, instance *TunnelInstance, loca
 		return err
 	}
 
-	args := []string{"tunnel", "--url", fmt.Sprintf("http://localhost:%d", localPort)}
+	args := []string{"tunnel", "--no-autoupdate", "--url", fmt.Sprintf("http://localhost:%d", localPort)}
 	cmd := exec.CommandContext(ctx, binPath, args...)
 	core.SetPlatformSysProcAttr(cmd)
 
@@ -145,6 +167,11 @@ func startCloudflaredProcess(ctx context.Context, instance *TunnelInstance, loca
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+
+	// Single goroutine owns cmd.Wait so the child is always reaped
+	// (no zombies) no matter which select branch we take.
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
 
 	urlChan := make(chan string, 1)
 	errChan := make(chan error, 1)
@@ -170,6 +197,10 @@ func startCloudflaredProcess(ctx context.Context, instance *TunnelInstance, loca
 
 	select {
 	case <-ctx.Done():
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		<-waitCh
 		return nil
 	case url := <-urlChan:
 		instance.mu.Lock()
@@ -181,15 +212,17 @@ func startCloudflaredProcess(ctx context.Context, instance *TunnelInstance, loca
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
+		<-waitCh
 		return fmt.Errorf("failed scanning cloudflared logs: %w", err)
 	case <-time.After(20 * time.Second):
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
+		<-waitCh
 		return fmt.Errorf("timeout waiting for cloudflared public URL")
 	}
 
-	err = cmd.Wait()
+	err = <-waitCh
 	if ctx.Err() != nil {
 		return nil
 	}

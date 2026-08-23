@@ -1,0 +1,136 @@
+package projects
+
+import (
+	"fmt"
+	"sync"
+	"testing"
+
+	"localcloud/engine/process"
+	"localcloud/engine/scanner"
+)
+
+func testScan(name string) *scanner.ScanResult {
+	return &scanner.ScanResult{
+		Name:        name,
+		Framework:   "vite",
+		ProjectPath: "/tmp/" + name,
+	}
+}
+
+func testConfig(port int, memMB int64) process.RunConfig {
+	return process.RunConfig{
+		ProjectPath: "/tmp/p",
+		Runtime:     "node",
+		ScriptName:  "dev",
+		Port:        port,
+		MemoryMB:    memMB,
+		CPUCores:    1,
+	}
+}
+
+// Regression: when a dev server exited, nothing updated the registry, so the
+// project stayed "running" forever and the frontend never learned of the exit.
+func TestApplyProcessExitTransitionsStatus(t *testing.T) {
+	id, err := RegisterProject(testScan("exit-clean"), testConfig(3101, 256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer RemoveProject(id)
+
+	SetProjectRunning(id, nil)
+
+	applyProcessExit(id, 0)
+	p, err := GetProject(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Status != StatusStopped {
+		t.Fatalf("clean exit: status = %q, want %q", p.Status, StatusStopped)
+	}
+
+	SetProjectRunning(id, nil)
+	applyProcessExit(id, 1)
+	if p.Status != StatusError {
+		t.Fatalf("crash exit: status = %q, want %q", p.Status, StatusError)
+	}
+	if p.Running != nil {
+		t.Fatal("dead process must be cleared from Running")
+	}
+}
+
+// Regression: the frontend chart limit was bound to live RAM usage
+// (ProjectState.RamMB) instead of the configured memory limit.
+func TestListProjectsIncludesMemoryLimit(t *testing.T) {
+	id, err := RegisterProject(testScan("limit"), testConfig(3102, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer RemoveProject(id)
+
+	for _, state := range ListProjects() {
+		if state.ProjectID == id {
+			if state.MemoryLimitMB != 512 {
+				t.Fatalf("MemoryLimitMB = %d, want 512", state.MemoryLimitMB)
+			}
+			return
+		}
+	}
+	t.Fatal("registered project missing from ListProjects")
+}
+
+// KB gap: concurrency test for ProjectRegistry (run with -race).
+func TestRegistryConcurrentAccess(t *testing.T) {
+	ids := make(chan string, 32)
+	var prodWG sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		prodWG.Add(1)
+		go func(i int) {
+			defer prodWG.Done()
+			id, err := RegisterProject(testScan(fmt.Sprintf("c%d", i)), testConfig(3200+i, 256))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			ids <- id
+		}(i)
+	}
+	go func() {
+		prodWG.Wait()
+		close(ids)
+	}()
+
+	stop := make(chan struct{})
+	var listWG sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		listWG.Add(1)
+		go func() {
+			defer listWG.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					ListProjects()
+				}
+			}
+		}()
+	}
+
+	var consWG sync.WaitGroup
+	consWG.Add(1)
+	go func() {
+		defer consWG.Done()
+		for id := range ids {
+			SetProjectRunning(id, nil)
+			UpdateProjectStats(id, 100, 12.5)
+			UpdateProjectTunnel(id, "CONNECTED", "https://x.trycloudflare.com")
+			applyProcessExit(id, 0)
+			GetProject(id)
+		}
+	}()
+
+	prodWG.Wait()
+	consWG.Wait()
+	close(stop)
+	listWG.Wait()
+}

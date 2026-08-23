@@ -41,16 +41,19 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ open, onClose }) =
   const handleSave = async () => {
     try {
       const current = await LoadConfig().catch(() => ({} as any));
+      const prevDefaults = current?.defaultRunConfig ?? {};
       await SaveConfig({
         ...current,
         cloudflaredPath: cloudflaredPath.trim(),
         defaultRunConfig: {
-          scriptName: "",
-          port: 3000,
+          // Preserve fields the user cannot edit here instead of
+          // overwriting them with placeholder values.
+          scriptName: prevDefaults.scriptName ?? "",
+          port: prevDefaults.port ?? 3000,
           memoryMB: defaultMem,
           cpuCores: defaultCPU,
-          vercelSync: false,
-          vercelEnvKey: "NEXT_PUBLIC_API_URL",
+          vercelSync: prevDefaults.vercelSync ?? false,
+          vercelEnvKey: prevDefaults.vercelEnvKey ?? "NEXT_PUBLIC_API_URL",
           tunnelMode: defaultTunnelMode,
           cloudflaredPath: cloudflaredPath.trim(),
         },

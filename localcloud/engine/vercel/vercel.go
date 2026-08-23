@@ -64,7 +64,7 @@ func SyncVercelEnv(ctx context.Context, token, projectID, teamID, envKey, value 
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 
-	fmt.Printf("[Vercel Sync] Updating env var %s to %s for project %s...\n", envKey, value, projectID)
+	fmt.Printf("[Vercel Sync] Updating env var %s for project %s...\n", envKey, projectID)
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to make upsert request: %w", err)

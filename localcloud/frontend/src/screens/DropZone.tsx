@@ -1,8 +1,8 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { motion } from "framer-motion";
 import { FolderOpen, AlertCircle, Download, Loader2 } from "lucide-react";
 import { ScanProject, DownloadBunPortable } from "../../wailsjs/go/main/App";
-import { EventsOn } from "../../wailsjs/runtime/runtime";
+import { EventsOn, OnFileDrop, OnFileDropOff } from "../../wailsjs/runtime/runtime";
 import logo from "../assets/images/logo-universal.png";
 
 interface ScanResult {
@@ -59,20 +59,19 @@ export function DropZone({ onScanned }: DropZoneProps) {
     }
   }, [onScanned]);
 
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(false);
-
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const file = e.dataTransfer.files[0];
-      const droppedPath = (file as any).path || file.name;
-      if (droppedPath) {
-        setPath(droppedPath);
-        handleScan(droppedPath);
+  // Wails delivers dropped files' absolute paths via its own drag-and-drop
+  // pipeline (Electron-style `file.path` does not exist in the WebView).
+  useEffect(() => {
+    OnFileDrop((_x: number, _y: number, paths: string[]) => {
+      const first = paths && paths[0];
+      if (first) {
+        setPath(first);
+        handleScan(first);
       }
-    }
-  };
+    }, true);
+    return () => OnFileDropOff();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleDownloadBun = async () => {
     setDownloadingBun(true);
@@ -116,7 +115,7 @@ export function DropZone({ onScanned }: DropZoneProps) {
           e.stopPropagation();
           setDragActive(false);
         }}
-        onDrop={handleDrop}
+        style={{ "--wails-drop-target": "drop" } as React.CSSProperties}
         className={`w-full border-2 border-dashed rounded-xl p-8 transition-colors duration-200 flex flex-col items-center gap-4 ${
           error
             ? "border-[#ef4444] bg-[#ef4444]/5"

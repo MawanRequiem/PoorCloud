@@ -233,7 +233,20 @@ func StartPermanentTunnel(ctx context.Context, cfg TunnelConfig, onStatus func(s
 		return err
 	}
 
-	credsFile := filepath.Join(os.TempDir(), fmt.Sprintf("localcloud-cf-%s.json", tunnelID))
+	// ponytail: keep credentials under the user config dir (0700), never in
+	// world-listable /tmp.
+	appDir, dirErr := os.UserConfigDir()
+	if dirErr != nil {
+		appDir = os.TempDir()
+	}
+	credsDir := filepath.Join(appDir, "localcloud", "tunnels")
+	if err := os.MkdirAll(credsDir, 0700); err != nil {
+		_ = deleteDNSRecordAPI(zoneID, cfg.APIToken, recordID)
+		_ = deleteTunnelAPI(cfg.AccountID, cfg.APIToken, tunnelID)
+		permReset()
+		return fmt.Errorf("create credentials dir: %w", err)
+	}
+	credsFile := filepath.Join(credsDir, fmt.Sprintf("cf-%s.json", tunnelID))
 	if err := os.WriteFile(credsFile, credsBytes, 0600); err != nil {
 		_ = deleteDNSRecordAPI(zoneID, cfg.APIToken, recordID)
 		_ = deleteTunnelAPI(cfg.AccountID, cfg.APIToken, tunnelID)
@@ -254,7 +267,7 @@ func StartPermanentTunnel(ctx context.Context, cfg TunnelConfig, onStatus func(s
 		return err
 	}
 
-	cmdArgs := []string{"tunnel", "run", "--credentials-file", credsFile, cfg.TunnelName}
+	cmdArgs := []string{"tunnel", "--no-autoupdate", "run", "--credentials-file", credsFile, cfg.TunnelName}
 	cmd := exec.CommandContext(runCtx, binPath, cmdArgs...)
 	core.SetPlatformSysProcAttr(cmd)
 
@@ -269,6 +282,9 @@ func StartPermanentTunnel(ctx context.Context, cfg TunnelConfig, onStatus func(s
 		permReset()
 		return err
 	}
+
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
 
 	// Goroutine to monitor execution
 	go func() {
@@ -297,23 +313,24 @@ func StartPermanentTunnel(ctx context.Context, cfg TunnelConfig, onStatus func(s
 				_ = deleteTunnelAPI(tAcc, tToken, tID)
 			}
 
-			permMu.Lock()
 			permReset()
-			permMu.Unlock()
-
 			onStatus("DISCONNECTED", "", nil)
 		}()
 
-		// Wait 3 seconds to confirm it didn't crash instantly
+		// Wait 3 seconds to confirm it didn't crash instantly. ProcessState is
+		// nil until Wait runs, so checking it here was always a no-op; the
+		// wait channel tells the truth.
 		time.Sleep(3 * time.Second)
-		if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
+		select {
+		case <-waitCh:
 			return
+		default:
 		}
 
 		onStatus("CONNECTED", fmt.Sprintf("https://%s", cfg.Domain), nil)
 
 		// Block until process exits or is killed by cancelFunc
-		_ = cmd.Wait()
+		<-waitCh
 	}()
 
 	return nil
@@ -331,7 +348,11 @@ func StopPermanentTunnel() {
 	}
 }
 
+// permReset clears permanent-tunnel state. It takes permMu itself so every
+// caller shares one locking discipline.
 func permReset() {
+	permMu.Lock()
+	defer permMu.Unlock()
 	permCancel = nil
 	permCmd = nil
 	permCredsFile = ""

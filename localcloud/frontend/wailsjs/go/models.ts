@@ -26,6 +26,7 @@ export namespace core {
 	    vercelSync: boolean;
 	    vercelEnvKey: string;
 	    tunnelMode: string;
+	    cloudflaredPath?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new RunConfigSave(source);
@@ -40,12 +41,14 @@ export namespace core {
 	        this.vercelSync = source["vercelSync"];
 	        this.vercelEnvKey = source["vercelEnvKey"];
 	        this.tunnelMode = source["tunnelMode"];
+	        this.cloudflaredPath = source["cloudflaredPath"];
 	    }
 	}
 	export class AppConfig {
 	    lastProjectPath: string;
 	    lastRunConfig?: RunConfigSave;
 	    defaultRunConfig?: RunConfigSave;
+	    cloudflaredPath?: string;
 	    windowBounds?: WindowBounds;
 	
 	    static createFrom(source: any = {}) {
@@ -57,6 +60,7 @@ export namespace core {
 	        this.lastProjectPath = source["lastProjectPath"];
 	        this.lastRunConfig = this.convertValues(source["lastRunConfig"], RunConfigSave);
 	        this.defaultRunConfig = this.convertValues(source["defaultRunConfig"], RunConfigSave);
+	        this.cloudflaredPath = source["cloudflaredPath"];
 	        this.windowBounds = this.convertValues(source["windowBounds"], WindowBounds);
 	    }
 	
@@ -140,6 +144,7 @@ export namespace projects {
 	    status: string;
 	    ramMB: number;
 	    cpuPercent: number;
+	    memoryLimitMB: number;
 	    projectPath: string;
 	    devCommand: string;
 	    hasNode: boolean;
@@ -161,6 +166,7 @@ export namespace projects {
 	        this.status = source["status"];
 	        this.ramMB = source["ramMB"];
 	        this.cpuPercent = source["cpuPercent"];
+	        this.memoryLimitMB = source["memoryLimitMB"];
 	        this.projectPath = source["projectPath"];
 	        this.devCommand = source["devCommand"];
 	        this.hasNode = source["hasNode"];

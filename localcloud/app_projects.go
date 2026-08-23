@@ -46,6 +46,13 @@ func (a *App) StartProject(projectID string) error {
 				"error":     errMsg,
 			})
 		},
+		func(projectID, event string, data map[string]interface{}) {
+			payload := map[string]interface{}{"projectID": projectID}
+			for k, v := range data {
+				payload[k] = v
+			}
+			wailsRuntime.EventsEmit(a.ctx, event, payload)
+		},
 	)
 }
 
@@ -64,7 +71,15 @@ func (a *App) RegisterAndStartProject(scanResult *scanner.ScanResult, cfg proces
 	}
 
 	go func() {
-		_ = a.StartProject(projectID)
+		if err := a.StartProject(projectID); err != nil {
+			// Surface launch failures to the UI; otherwise the card would be
+			// stuck in "launching" with no feedback.
+			wailsRuntime.EventsEmit(a.ctx, "process-exit", map[string]interface{}{
+				"projectID": projectID,
+				"code":      -1,
+				"reason":    err.Error(),
+			})
+		}
 	}()
 
 	return projectID, nil

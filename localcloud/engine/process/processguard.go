@@ -2,7 +2,6 @@ package process
 
 import (
 	"context"
-	"os"
 	"sync"
 )
 
@@ -23,11 +22,15 @@ func UntrackProcess(pid int) {
 	trackedCancel.Delete(pid)
 }
 
-// KillAllProcesses cancels all tracked process contexts.
+// KillAllProcesses cancels all tracked process contexts and kills their
+// process groups so no orphaned children survive (anti-zombie guard).
 func KillAllProcesses() {
 	trackedCancel.Range(func(key, value interface{}) bool {
 		if cancel, ok := value.(context.CancelFunc); ok {
 			cancel()
+		}
+		if pid, ok := key.(int); ok {
+			killProcessGroup(pid)
 		}
 		return true
 	})
@@ -48,14 +51,4 @@ func KillProcessByPID(pid int) {
 // This is called during Wails OnShutdown.
 func CleanupZombies() {
 	KillAllProcesses()
-}
-
-// IsProcessRunning checks if a PID is still alive.
-func IsProcessRunning(pid int) bool {
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	// On Unix, FindProcess always succeeds. Send signal 0 to check.
-	return process.Signal(os.Signal(nil)) == nil
 }

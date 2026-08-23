@@ -149,7 +149,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
               {/* Resource Charts */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <ResourceChart type="ram" limit={selectedProject.ramMB || 1024} projectID={selectedProject.projectID} />
+                <ResourceChart type="ram" limit={selectedProject.memoryLimitMB || 1024} projectID={selectedProject.projectID} />
                 <ResourceChart type="cpu" limit={100} projectID={selectedProject.projectID} />
               </div>
 

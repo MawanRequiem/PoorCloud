@@ -13,12 +13,19 @@ type MonitorManager struct {
 var monitorManager = &MonitorManager{}
 
 func StartResourceMonitor(ctx context.Context, pid int, limitMB int64, emitFn func(string, interface{})) {
-	StartResourceMonitorForProject("", ctx, pid, limitMB, emitFn)
+	StartResourceMonitorForProject("", ctx, pid, limitMB, 0, emitFn)
 }
 
-func StartResourceMonitorForProject(projectID string, parentCtx context.Context, pid int, limitMB int64, emitFn func(string, interface{})) {
+func StartResourceMonitorForProject(projectID string, parentCtx context.Context, pid int, limitMB int64, cpuLimitPercent int, emitFn func(string, interface{})) {
 	ctx, cancel := context.WithCancel(parentCtx)
 	monitorManager.monitors.Store(projectID, cancel)
+
+	// A process may legitimately use several cores; only clamp at the
+	// configured CPU ceiling (never below 100% = one full core).
+	cpuCap := float64(cpuLimitPercent)
+	if cpuCap < 100 {
+		cpuCap = 100
+	}
 
 	go func() {
 		defer func() {
@@ -52,8 +59,8 @@ func StartResourceMonitorForProject(projectID string, parentCtx context.Context,
 						if cpuPercent < 0 {
 							cpuPercent = 0
 						}
-						if cpuPercent > 100.0 {
-							cpuPercent = 100.0
+						if cpuPercent > cpuCap {
+							cpuPercent = cpuCap
 						}
 					}
 				}

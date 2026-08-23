@@ -9,6 +9,7 @@ export interface ProjectState {
   status: string;
   ramMB: number;
   cpuPercent: number;
+  memoryLimitMB?: number;
   projectPath: string;
   devCommand: string;
   hasNode: boolean;
