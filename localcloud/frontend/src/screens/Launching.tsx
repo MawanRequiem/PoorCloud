@@ -48,7 +48,7 @@ export const Launching: React.FC<LaunchingProps> = ({
       />
       <span
         className={
-          done ? "text-white" : active ? "text-white" : "text-faint"
+          done ? "text-fg" : active ? "text-fg" : "text-faint"
         }
       >
         {done ? labelDone : labelRunning}
@@ -61,7 +61,7 @@ export const Launching: React.FC<LaunchingProps> = ({
 
   return (
     <div className="mx-auto flex w-full max-w-md flex-col py-4">
-      <h2 className="mb-5 flex items-center gap-2 text-base font-bold tracking-tight text-white">
+      <h2 className="mb-5 flex items-center gap-2 text-base font-bold tracking-tight text-fg">
         <Settings
           className={`h-4 w-4 text-accent ${anyActive ? "animate-spin" : ""}`}
           aria-hidden
@@ -108,7 +108,7 @@ export const Launching: React.FC<LaunchingProps> = ({
           <div className="mt-6 flex justify-end">
             <button
               onClick={onCancel}
-              className="cursor-pointer rounded-xl border border-line bg-bg px-4 py-2 text-xs font-semibold text-muted transition-all hover:border-line-strong hover:bg-surface hover:text-white"
+              className="cursor-pointer rounded-xl border border-line bg-bg px-4 py-2 text-xs font-semibold text-muted transition-all hover:border-line-strong hover:bg-surface hover:text-fg"
             >
               {t.close}
             </button>

@@ -14,7 +14,7 @@ interface ProjectCardProps {
   onStop: (projectID: string) => void;
   onRemove: (projectID: string) => void;
   onUpdated: () => void;
-  isSelected: boolean;
+  isSelected?: boolean;
   onSelect: (projectID: string) => void;
 }
 
@@ -24,7 +24,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   onStop,
   onRemove,
   onUpdated,
-  isSelected,
+  isSelected = false,
   onSelect,
 }) => {
   const t = useT();

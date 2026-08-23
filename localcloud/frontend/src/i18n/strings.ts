@@ -129,6 +129,10 @@ const id = {
   removeProject: "Hapus proyek",
   browseFailToast: "Dialog folder gagal dibuka",
 
+  back: "Kembali",
+  pathLabel: "Path",
+  runtimeLabel: "Runtime",
+  startToSeeStats: "Jalankan proyek untuk melihat statistik dan log.",
   appearance: "Tampilan",
   theme: "Tema",
   themeDark: "Gelap",
@@ -271,6 +275,10 @@ const en: typeof id = {
   removeProject: "Remove project",
   browseFailToast: "Folder dialog failed to open",
 
+  back: "Back",
+  pathLabel: "Path",
+  runtimeLabel: "Runtime",
+  startToSeeStats: "Start the project to see stats and logs.",
   appearance: "Appearance",
   theme: "Theme",
   themeDark: "Dark",
