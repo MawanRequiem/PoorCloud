@@ -4,6 +4,7 @@ import { SettingsPanel } from "./components/SettingsPanel";
 import { AddProjectModal } from "./components/AddProjectModal";
 import { Toasts } from "./components/Toast";
 import { Dashboard } from "./screens/Dashboard";
+import { ProjectDetail } from "./screens/ProjectDetail";
 import { OOMModal } from "./components/OOMModal";
 import type { ProjectState, ScanResult, RunConfig } from "./types";
 import {
@@ -32,6 +33,8 @@ function App() {
   const [selectedProjectID, setSelectedProjectID] = useState<string | null>(null);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const selectedProject = projects.find((p) => p.projectID === selectedProjectID);
   // Pinned-open by default; the chevron collapses it. Choice persists.
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(
     () => localStorage.getItem("lc-sidebar-open") !== "false",
@@ -166,6 +169,7 @@ function App() {
       await RemoveProject(projectID);
       if (selectedProjectID === projectID) {
         setSelectedProjectID(null);
+        setDetailOpen(false);
       }
       await refreshProjects();
     } catch (err) {
@@ -174,7 +178,12 @@ function App() {
   };
 
   const handleSelectProject = (projectID: string) => {
-    setSelectedProjectID(selectedProjectID === projectID ? null : projectID);
+    if (selectedProjectID === projectID && detailOpen) {
+      setDetailOpen(false);
+      return;
+    }
+    setSelectedProjectID(projectID);
+    setDetailOpen(true);
   };
 
   return (
@@ -189,10 +198,20 @@ function App() {
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
+      {detailOpen && selectedProject && (
+        <ProjectDetail
+          project={selectedProject}
+          sidebarOpen={sidebarOpen}
+          onBack={() => setDetailOpen(false)}
+          onStart={handleStart}
+          onStop={handleStop}
+        />
+      )}
+
+      {!detailOpen && (
       <Dashboard
         sidebarOpen={sidebarOpen}
         projects={projects}
-        selectedProjectID={selectedProjectID}
         onSelectProject={handleSelectProject}
         onStart={handleStart}
         onStop={handleStop}
@@ -200,6 +219,7 @@ function App() {
         onUpdated={refreshProjects}
         onAddProject={handleAddProject}
       />
+      )}
 
       <AddProjectModal
         open={addProjectOpen}
