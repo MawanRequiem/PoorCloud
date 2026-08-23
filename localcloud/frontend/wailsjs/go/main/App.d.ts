@@ -15,11 +15,15 @@ export function GetSystemInfo():Promise<core.SystemInfo>;
 
 export function HasCredential(arg1:string,arg2:string):Promise<boolean>;
 
+export function IsPortBusy(arg1:number):Promise<boolean>;
+
 export function LimitResources(arg1:number,arg2:number,arg3:number):Promise<void>;
 
 export function ListProjects():Promise<Array<projects.ProjectState>>;
 
 export function LoadConfig():Promise<core.AppConfig>;
+
+export function PickDirectory():Promise<string>;
 
 export function RegisterAndStartProject(arg1:scanner.ScanResult,arg2:process.RunConfig):Promise<string>;
 
@@ -44,3 +48,5 @@ export function StopTunnel():Promise<void>;
 export function StoreCredential(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function SyncVercel(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<void>;
+
+export function UpdateProjectConfig(arg1:string,arg2:process.RunConfig):Promise<void>;

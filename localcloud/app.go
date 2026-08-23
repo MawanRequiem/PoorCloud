@@ -4,6 +4,8 @@ import (
 	"context"
 	"localcloud/engine/scanner"
 	"localcloud/engine/process"
+
+	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // App struct
@@ -20,6 +22,13 @@ func NewApp() *App {
 // so we can call the runtime methods
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+}
+
+// PickDirectory opens a native folder picker and returns the chosen path.
+func (a *App) PickDirectory() (string, error) {
+	return wailsRuntime.OpenDirectoryDialog(a.ctx, wailsRuntime.OpenDialogOptions{
+		Title: "Pilih folder proyek",
+	})
 }
 
 // ScanProject delegates to the engine scanner for framework/port/runtime detection.

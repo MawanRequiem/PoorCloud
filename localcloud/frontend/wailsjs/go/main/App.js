@@ -22,6 +22,10 @@ export function HasCredential(arg1, arg2) {
   return window['go']['main']['App']['HasCredential'](arg1, arg2);
 }
 
+export function IsPortBusy(arg1) {
+  return window['go']['main']['App']['IsPortBusy'](arg1);
+}
+
 export function LimitResources(arg1, arg2, arg3) {
   return window['go']['main']['App']['LimitResources'](arg1, arg2, arg3);
 }
@@ -32,6 +36,10 @@ export function ListProjects() {
 
 export function LoadConfig() {
   return window['go']['main']['App']['LoadConfig']();
+}
+
+export function PickDirectory() {
+  return window['go']['main']['App']['PickDirectory']();
 }
 
 export function RegisterAndStartProject(arg1, arg2) {
@@ -80,4 +88,8 @@ export function StoreCredential(arg1, arg2, arg3) {
 
 export function SyncVercel(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['SyncVercel'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function UpdateProjectConfig(arg1, arg2) {
+  return window['go']['main']['App']['UpdateProjectConfig'](arg1, arg2);
 }

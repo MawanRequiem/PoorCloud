@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { Copy, ExternalLink, Play, Square, Trash2, AlertTriangle, WifiOff } from "lucide-react";
+import { Copy, ExternalLink, Play, Square, Trash2, AlertTriangle, WifiOff, Pencil } from "lucide-react";
 import { AreaChart, Area, ResponsiveContainer } from "recharts";
 import { EventsOn, BrowserOpenURL } from "../../wailsjs/runtime/runtime";
 import { StatusDot } from "./StatusDot";
+import { EditRunModal } from "./EditRunModal";
 import { useT } from "../i18n";
 import type { ProjectState, ResourceUsageEvent, TunnelStatusEvent, ProcessOOMEvent } from "../types";
 
@@ -12,6 +13,7 @@ interface ProjectCardProps {
   onStart: (projectID: string) => void;
   onStop: (projectID: string) => void;
   onRemove: (projectID: string) => void;
+  onUpdated: () => void;
   isSelected: boolean;
   onSelect: (projectID: string) => void;
 }
@@ -21,10 +23,12 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   onStart,
   onStop,
   onRemove,
+  onUpdated,
   isSelected,
   onSelect,
 }) => {
   const t = useT();
+  const [editing, setEditing] = useState(false);
   const [ramHistory, setRamHistory] = useState<{ v: number; t: number }[]>([]);
   const [cpuHistory, setCpuHistory] = useState<{ v: number; t: number }[]>([]);
   const [tunnelData, setTunnelData] = useState({
@@ -239,6 +243,17 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
         <button
           onClick={(e) => {
             e.stopPropagation();
+            setEditing(true);
+          }}
+          aria-label={`Edit settings for ${project.name || "project"}`}
+          title="Edit settings"
+          className="min-w-[44px] cursor-pointer rounded-lg border border-[#1f2937] bg-transparent px-3 py-2 font-mono text-[10px] font-bold text-[#6b7280] transition-all hover:border-[#374151] hover:text-[#9ca3af]"
+        >
+          <Pencil className="h-3 w-3" aria-hidden />
+        </button>
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
             if (showRemove) {
               onRemove(project.projectID);
             } else {
@@ -246,15 +261,24 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
               setTimeout(() => setShowRemove(false), 3000);
             }
           }}
-          className={`px-3 py-2 border rounded-lg text-[10px] font-bold font-mono transition-all cursor-pointer ${
+          aria-label={showRemove ? `Confirm remove ${project.name || "project"}` : `Remove ${project.name || "project"}`}
+          title={showRemove ? "Klik lagi untuk konfirmasi" : "Hapus proyek"}
+          className={`min-w-[44px] cursor-pointer rounded-lg border px-3 py-2 font-mono text-[10px] font-bold transition-all ${
             showRemove
-              ? "bg-[#ef4444]/20 border-[#ef4444]/40 text-[#ef4444]"
-              : "bg-transparent border-[#1f2937] text-[#6b7280] hover:border-[#374151] hover:text-[#9ca3af]"
+              ? "border-[#ef4444]/40 bg-[#ef4444]/20 text-[#ef4444]"
+              : "border-[#1f2937] bg-transparent text-[#6b7280] hover:border-[#374151] hover:text-[#9ca3af]"
           }`}
         >
-          {showRemove ? <Trash2 className="w-3 h-3" /> : <Trash2 className="w-3 h-3" />}
+          <Trash2 className="h-3 w-3" aria-hidden />
         </button>
       </div>
+
+      <EditRunModal
+        project={project}
+        open={editing}
+        onClose={() => setEditing(false)}
+        onSaved={onUpdated}
+      />
     </motion.div>
   );
 };

@@ -50,6 +50,8 @@ type ProjectState struct {
 	RamMB         int64         `json:"ramMB"`
 	CpuPercent    float64       `json:"cpuPercent"`
 	MemoryLimitMB int64         `json:"memoryLimitMB"`
+	Runtime       string        `json:"runtime"`
+	ScriptName    string        `json:"scriptName"`
 	ProjectPath   string        `json:"projectPath"`
 	DevCommand    string        `json:"devCommand"`
 	HasNode       bool          `json:"hasNode"`
@@ -128,6 +130,8 @@ func ListProjects() []ProjectState {
 			RamMB:         p.RamMB,
 			CpuPercent:    p.CpuPercent,
 			MemoryLimitMB: p.RunConfig.MemoryMB,
+			Runtime:       p.RunConfig.Runtime,
+			ScriptName:    p.RunConfig.ScriptName,
 			ProjectPath:   p.ScanResult.ProjectPath,
 			DevCommand:    p.ScanResult.DevCommand,
 			HasNode:       p.ScanResult.HasNode,
@@ -359,4 +363,22 @@ func StopProject(projectID string) error {
 func RemoveProject(projectID string) error {
 	_ = StopProject(projectID)
 	return UnregisterProject(projectID)
+}
+
+// UpdateProjectConfig edits run settings for a stopped project. Editing a
+// running project is rejected: the live process and its limits would
+// silently disagree with the UI.
+func UpdateProjectConfig(projectID string, cfg process.RunConfig) error {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+
+	p, ok := registry.projects[projectID]
+	if !ok {
+		return fmt.Errorf("project %s not found", projectID)
+	}
+	if p.Status == StatusRunning || p.Status == StatusLaunching {
+		return fmt.Errorf("stop the project before changing its settings")
+	}
+	p.RunConfig = cfg
+	return nil
 }

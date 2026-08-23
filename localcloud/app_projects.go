@@ -64,6 +64,11 @@ func (a *App) RemoveProject(projectID string) error {
 	return projects.RemoveProject(projectID)
 }
 
+// UpdateProjectConfig edits run settings for a stopped project.
+func (a *App) UpdateProjectConfig(projectID string, cfg process.RunConfig) error {
+	return projects.UpdateProjectConfig(projectID, cfg)
+}
+
 func (a *App) RegisterAndStartProject(scanResult *scanner.ScanResult, cfg process.RunConfig) (string, error) {
 	projectID, err := projects.RegisterProject(scanResult, cfg)
 	if err != nil {

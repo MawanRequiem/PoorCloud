@@ -145,6 +145,8 @@ export namespace projects {
 	    ramMB: number;
 	    cpuPercent: number;
 	    memoryLimitMB: number;
+	    runtime: string;
+	    scriptName: string;
 	    projectPath: string;
 	    devCommand: string;
 	    hasNode: boolean;
@@ -167,6 +169,8 @@ export namespace projects {
 	        this.ramMB = source["ramMB"];
 	        this.cpuPercent = source["cpuPercent"];
 	        this.memoryLimitMB = source["memoryLimitMB"];
+	        this.runtime = source["runtime"];
+	        this.scriptName = source["scriptName"];
 	        this.projectPath = source["projectPath"];
 	        this.devCommand = source["devCommand"];
 	        this.hasNode = source["hasNode"];

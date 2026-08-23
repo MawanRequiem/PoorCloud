@@ -149,6 +149,7 @@ function App() {
         onStart={handleStart}
         onStop={handleStop}
         onRemove={handleRemove}
+        onUpdated={refreshProjects}
         onAddProject={handleAddProject}
       />
 

@@ -29,3 +29,13 @@ func (a *App) GetEngineStatus() map[string]interface{} {
 		"tunnelURL":    url,
 	}
 }
+
+// IsPortBusy reports whether something already listens on localhost:port.
+func (a *App) IsPortBusy(port int) bool {
+	free, err := core.CheckPort(port)
+	if err != nil {
+		// Invalid port values count as busy so the UI blocks them.
+		return true
+	}
+	return !free
+}

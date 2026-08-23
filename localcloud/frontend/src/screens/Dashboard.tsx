@@ -16,6 +16,7 @@ interface DashboardProps {
   onStart: (projectID: string) => void;
   onStop: (projectID: string) => void;
   onRemove: (projectID: string) => void;
+  onUpdated: () => void;
   onAddProject: () => void;
 }
 
@@ -26,6 +27,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onStart,
   onStop,
   onRemove,
+  onUpdated,
   onAddProject,
 }) => {
   const selectedProject = projects.find((p) => p.projectID === selectedProjectID);
@@ -97,6 +99,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 onStart={onStart}
                 onStop={onStop}
                 onRemove={onRemove}
+                onUpdated={onUpdated}
                 isSelected={project.projectID === selectedProjectID}
                 onSelect={onSelectProject}
               />

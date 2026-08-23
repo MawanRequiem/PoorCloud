@@ -8,7 +8,7 @@ import {
   Cpu,
   HardDrive,
 } from "lucide-react";
-import { GetSystemInfo, LoadConfig, SaveConfig, StoreCredential } from "../../wailsjs/go/main/App";
+import { GetSystemInfo, LoadConfig, SaveConfig, StoreCredential, IsPortBusy, ListProjects } from "../../wailsjs/go/main/App";
 
 interface ScanResult {
   name: string;
@@ -49,6 +49,8 @@ interface ControlPanelProps {
 export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
   const [systemRAM, setSystemRAM] = useState(4096);
   const [cpuMax, setCpuMax] = useState(4);
+  const [portInvalid, setPortInvalid] = useState(false);
+  const [portConflict, setPortConflict] = useState<number | null>(null);
 
   const [config, setConfig] = useState<RunConfig>({
     projectPath: scan.projectPath,
@@ -91,6 +93,59 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
   const update = (partial: Partial<RunConfig>) => {
     setConfig((prev) => ({ ...prev, ...partial }));
   };
+
+  // Loud port validation: never silently rewrite what the user typed.
+  const handlePortChange = (raw: string) => {
+    const val = parseInt(raw, 10);
+    if (isNaN(val) || val < 1025 || val > 65535) {
+      setPortInvalid(true);
+      return;
+    }
+    setPortInvalid(false);
+    setPortConflict(null);
+    update({ port: val });
+  };
+
+  // Collision check against running projects and the OS, debounced.
+  useEffect(() => {
+    if (portInvalid || config.port < 1025 || config.port > 65535) return;
+    const timer = setTimeout(async () => {
+      try {
+        const list = await ListProjects();
+        const takenByProject = list.some(
+          (p) =>
+            p.port === config.port &&
+            p.projectID !== scan.projectPath &&
+            (p.status === "running" || p.status === "launching"),
+        );
+        const busyOS = await IsPortBusy(config.port);
+        if (!takenByProject && !busyOS) {
+          setPortConflict(null);
+          return;
+        }
+        // Suggest the next free port above the conflicted one.
+        for (let cand = config.port + 1; cand <= config.port + 20; cand++) {
+          const stillTaken =
+            list.some((p) => p.port === cand && (p.status === "running" || p.status === "launching")) ||
+            (await IsPortBusy(cand));
+          if (!stillTaken) {
+            setPortConflict(cand);
+            return;
+          }
+        }
+        setPortConflict(config.port + 1);
+      } catch {
+        setPortConflict(null);
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config.port, portInvalid]);
+
+  const cfIncomplete =
+    config.tunnelMode === "permanent" &&
+    (!config.cfToken.trim() || !config.cfAccount.trim() || !config.cfDomain.trim() || !config.cfTunnelName.trim());
+  const goLiveDisabled = portInvalid || cfIncomplete;
 
   const handleGoLive = async () => {
     // Persist credentials
@@ -165,12 +220,37 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
                 min={1025}
                 max={65535}
                 value={config.port}
-                onChange={(e) => {
-                  const val = parseInt(e.target.value);
-                  update({ port: !isNaN(val) && val > 0 ? val : 3000 });
-                }}
-                className="w-full bg-[#111827] border border-[#1f2937] rounded-lg px-3 py-2 text-sm font-mono text-[#f3f4f6] outline-none focus:border-[#6366f1] transition-colors"
+                onChange={(e) => handlePortChange(e.target.value)}
+                aria-invalid={portInvalid || portConflict !== null}
+                className={`w-full bg-[#111827] border rounded-lg px-3 py-2 text-sm font-mono text-[#f3f4f6] outline-none transition-colors ${
+                  portInvalid || portConflict !== null
+                    ? "border-[#ef4444]"
+                    : "border-[#1f2937] focus:border-[#6366f1]"
+                }`}
               />
+              {portInvalid && (
+                <p className="mt-1 text-[10px] font-mono text-[#ef4444]" role="alert">
+                  Port harus 1025–65535.
+                </p>
+              )}
+              {!portInvalid && portConflict !== null && (
+                <div className="mt-1 flex items-center gap-2" role="alert">
+                  <p className="text-[10px] font-mono text-[#f59e0b]">
+                    Port {config.port} dipakai proses lain.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPortInvalid(false);
+                      update({ port: portConflict });
+                      setPortConflict(null);
+                    }}
+                    className="cursor-pointer rounded border border-[#f59e0b]/40 bg-[#f59e0b]/10 px-2 py-0.5 font-mono text-[10px] font-bold text-[#fbbf24] hover:bg-[#f59e0b]/20"
+                  >
+                    Pakai {portConflict}
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* RAM Slider */}
@@ -335,13 +415,25 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
         {/* GO LIVE */}
         <motion.button
           onClick={handleGoLive}
-          whileHover={{ scale: 1.005 }}
-          whileTap={{ scale: 0.98 }}
-          className="w-full py-3 bg-[#10b981] hover:bg-[#059669] rounded-xl text-sm font-bold font-mono tracking-wide text-white transition-all cursor-pointer flex items-center justify-center gap-2 border border-[#10b981]/20"
+          disabled={goLiveDisabled}
+          whileHover={goLiveDisabled ? undefined : { scale: 1.005 }}
+          whileTap={goLiveDisabled ? undefined : { scale: 0.98 }}
+          aria-disabled={goLiveDisabled}
+          title={cfIncomplete ? "Lengkapi data Cloudflare dulu" : undefined}
+          className={`w-full py-3 rounded-xl text-sm font-bold font-mono tracking-wide text-white transition-all flex items-center justify-center gap-2 border ${
+            goLiveDisabled
+              ? "bg-[#10b981]/30 border-[#10b981]/10 cursor-not-allowed opacity-60"
+              : "bg-[#10b981] hover:bg-[#059669] border-[#10b981]/20 cursor-pointer"
+          }`}
         >
           <Play className="w-4 h-4 fill-current" />
           GO LIVE
         </motion.button>
+        {cfIncomplete && (
+          <p className="mt-2 text-center text-[10px] font-mono text-[#f59e0b]" role="alert">
+            Lengkapi Token, Account ID, Domain, dan Nama Tunnel untuk mode domain sendiri.
+          </p>
+        )}
     </div>
   );
 }

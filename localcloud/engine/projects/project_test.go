@@ -134,3 +134,29 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 	close(stop)
 	listWG.Wait()
 }
+
+// Editing is only allowed while the project is stopped; otherwise the
+// running process and its limits would silently disagree with the UI.
+func TestUpdateProjectConfig(t *testing.T) {
+	id, err := RegisterProject(testScan("edit"), testConfig(3301, 256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer RemoveProject(id)
+
+	if err := UpdateProjectConfig(id, testConfig(3302, 1024)); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range ListProjects() {
+		if s.ProjectID == id {
+			if s.Port != 3302 || s.MemoryLimitMB != 1024 {
+				t.Fatalf("after edit: port=%d mem=%d, want 3302/1024", s.Port, s.MemoryLimitMB)
+			}
+		}
+	}
+
+	SetProjectRunning(id, nil)
+	if err := UpdateProjectConfig(id, testConfig(3303, 512)); err == nil {
+		t.Fatal("editing a running project must be rejected")
+	}
+}

@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from "react";
 import { motion } from "framer-motion";
-import { FolderOpen, AlertCircle, Download, Loader2 } from "lucide-react";
-import { ScanProject, DownloadBunPortable } from "../../wailsjs/go/main/App";
+import { FolderOpen, FolderPlus, AlertCircle, Download, Loader2 } from "lucide-react";
+import { ScanProject, DownloadBunPortable, PickDirectory } from "../../wailsjs/go/main/App";
 import { EventsOn, OnFileDrop, OnFileDropOff } from "../../wailsjs/runtime/runtime";
 import logo from "../assets/images/logo-universal.png";
 
@@ -34,6 +34,19 @@ export function DropZone({ onScanned }: DropZoneProps) {
   const triggerShake = () => {
     setShaking(true);
     setTimeout(() => setShaking(false), 400);
+  };
+
+  const handleBrowse = async () => {
+    try {
+      const dir = await PickDirectory();
+      if (dir) {
+        setPath(dir);
+        handleScan(dir);
+      }
+    } catch (err) {
+      setError(String(err));
+      triggerShake();
+    }
   };
 
   const handleScan = useCallback(async (folderPath: string) => {
@@ -144,8 +157,18 @@ export function DropZone({ onScanned }: DropZoneProps) {
             onChange={(e) => setPath(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleScan(path)}
             placeholder="/home/user/my-project or C:/Projects/my-app"
+            aria-label="Project folder path"
             className="flex-1 bg-[#111827] border border-[#1f2937] rounded-lg px-4 py-2.5 text-xs font-mono text-[#f3f4f6] placeholder-[#4b5563] outline-none focus:border-[#6366f1] transition-colors"
           />
+          <button
+            onClick={handleBrowse}
+            disabled={scanning}
+            aria-label="Browse for folder"
+            title="Browse for folder"
+            className="px-3 py-2.5 bg-transparent hover:bg-[#6366f1]/10 border border-[#1f2937] hover:border-[#6366f1]/50 active:scale-[0.98] rounded-lg text-[#9ca3af] transition-all cursor-pointer disabled:opacity-50 min-w-[44px]"
+          >
+            <FolderPlus className="w-4 h-4" />
+          </button>
           <button
             onClick={() => handleScan(path)}
             disabled={scanning}
