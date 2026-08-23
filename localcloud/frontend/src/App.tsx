@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { AddProjectModal } from "./components/AddProjectModal";
+import { Toasts } from "./components/Toast";
 import { Dashboard } from "./screens/Dashboard";
 import { OOMModal } from "./components/OOMModal";
 import type { ProjectState, ScanResult, RunConfig } from "./types";
@@ -13,8 +14,11 @@ import {
   RegisterAndStartProject,
 } from "../wailsjs/go/main/App";
 import { EventsOn } from "../wailsjs/runtime/runtime";
+import { pushToast } from "./lib/toast";
+import { useT } from "./i18n";
 
 function App() {
+  const t = useT();
   const [projects, setProjects] = useState<ProjectState[]>([]);
   const [selectedProjectID, setSelectedProjectID] = useState<string | null>(null);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
@@ -29,15 +33,26 @@ function App() {
   }, []);
 
   useEffect(() => {
-    const unsubTunnel = EventsOn("tunnel-status", () => {
+    const unsubTunnel = EventsOn("tunnel-status", (data: { projectID?: string; status: string; url?: string; error?: string }) => {
+      if (data.status === "CONNECTED") {
+        pushToast("success", t.tunnelReadyToast, data.url ? { detail: data.url } : undefined);
+      } else if (data.status === "FAILED") {
+        pushToast("error", t.tunnelFailedToast, data.error ? { detail: data.error } : undefined);
+      }
       refreshProjects();
     });
 
-    const unsubExit = EventsOn("process-exit", () => {
+    const unsubExit = EventsOn("process-exit", (data: { projectID: string; code: number; reason?: string }) => {
+      if (data.code === 0) {
+        pushToast("info", t.serverStoppedToast);
+      } else {
+        pushToast("error", t.serverCrashedToast, data.reason ? { detail: data.reason } : undefined);
+      }
       refreshProjects();
     });
 
-    const unsubStarted = EventsOn("process-started", () => {
+    const unsubStarted = EventsOn("process-started", (data: { pid: number; port: number }) => {
+      if (data?.port) pushToast("success", t.serverStartedToast(data.port));
       refreshProjects();
     });
 
@@ -53,7 +68,7 @@ function App() {
       unsubStarted();
       unsubOOM();
     };
-  }, []);
+  }, [t]);
 
   const refreshProjects = async () => {
     try {
@@ -69,14 +84,18 @@ function App() {
     setAddProjectOpen(true);
   };
 
-  const handleAddProjectComplete = async (scan: ScanResult, config: RunConfig) => {
+  const handleAddProjectComplete = async (
+    scan: ScanResult,
+    config: RunConfig,
+  ): Promise<string | null> => {
     try {
-      await RegisterAndStartProject(scan as any, config);
+      const id = await RegisterAndStartProject(scan as any, config);
       await refreshProjects();
+      return id;
     } catch (err) {
-      console.error("Failed to register project:", err);
+      pushToast("error", t.startFailToast, { detail: String(err) });
+      return null;
     }
-    setAddProjectOpen(false);
   };
 
   const handleStart = async (projectID: string) => {
@@ -84,7 +103,7 @@ function App() {
       await StartProject(projectID);
       await refreshProjects();
     } catch (err) {
-      console.error("Failed to start project:", err);
+      pushToast("error", t.startFailToast, { detail: String(err) });
     }
   };
 
@@ -93,7 +112,7 @@ function App() {
       await StopProject(projectID);
       await refreshProjects();
     } catch (err) {
-      console.error("Failed to stop project:", err);
+      pushToast("error", t.stopFailToast, { detail: String(err) });
     }
   };
 
@@ -105,7 +124,7 @@ function App() {
       }
       await refreshProjects();
     } catch (err) {
-      console.error("Failed to remove project:", err);
+      pushToast("error", t.removeFailToast, { detail: String(err) });
     }
   };
 
@@ -156,6 +175,8 @@ function App() {
           setSettingsOpen(true);
         }}
       />
+
+      <Toasts />
     </>
   );
 }

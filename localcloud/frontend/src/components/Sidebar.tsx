@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Settings, Plus, LayoutDashboard } from "lucide-react";
 import type { ProjectState } from "../types";
 import { StatusDot } from "./StatusDot";
+import { useT } from "../i18n";
 import logo from "../assets/images/logo-universal.png";
 
 interface SidebarProps {
@@ -73,6 +74,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {projects.map((project) => {
           const isActive = project.projectID === selectedProjectID;
+          // Truthful: the dot reflects the real tunnel status, not "running == green".
+          const dotStatus =
+            project.status === "running"
+              ? project.tunnelStatus || "CONNECTING"
+              : "DISCONNECTED";
           return (
             <button
               key={project.projectID}
@@ -84,13 +90,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }`}
             >
               <StatusDot
-                status={
-                  project.status === "running"
-                    ? "CONNECTED"
-                    : project.status === "error"
-                    ? "FAILED"
-                    : "DISCONNECTED"
-                }
+                status={dotStatus}
+                showLabel={expanded}
               />
               <AnimatePresence>
                 {expanded && (

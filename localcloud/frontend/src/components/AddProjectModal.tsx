@@ -1,16 +1,27 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X } from "lucide-react";
 import { DropZone } from "../screens/DropZone";
 import { ControlPanel } from "../screens/ControlPanel";
 import { Launching } from "../screens/Launching";
 import type { ScanResult, RunConfig } from "../types";
+import { StartProject } from "../../wailsjs/go/main/App";
+import { waitForEvent, waitForPort } from "../lib/probe";
+import { useT } from "../i18n";
 
 type Step = "dropzone" | "control" | "launching";
 
+type LaunchState =
+  | { kind: "starting" }
+  | { kind: "server-up"; port: number }
+  | { kind: "tunnel-wait"; port: number }
+  | { kind: "done"; port: number }
+  | { kind: "failed"; reason: string };
+
 interface AddProjectModalProps {
   open: boolean;
-  onComplete: (scan: ScanResult, config: RunConfig) => void;
+  /** Registers + starts the project. Returns the projectID, or null on failure. */
+  onComplete: (scan: ScanResult, config: RunConfig) => Promise<string | null>;
   onClose: () => void;
 }
 
@@ -19,19 +30,21 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
   onComplete,
   onClose,
 }) => {
+  const t = useT();
   const [step, setStep] = useState<Step>("dropzone");
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [runConfig, setRunConfig] = useState<RunConfig | null>(null);
-  const [launchStep, setLaunchStep] = useState(1);
-  const [launchError, setLaunchError] = useState("");
+  const [launch, setLaunch] = useState<LaunchState>({ kind: "starting" });
+  const projectIDRef = useRef<string | null>(null);
+  const launchSeqRef = useRef(0);
 
   useEffect(() => {
     if (!open) {
       setStep("dropzone");
       setScanResult(null);
       setRunConfig(null);
-      setLaunchStep(1);
-      setLaunchError("");
+      setLaunch({ kind: "starting" });
+      projectIDRef.current = null;
     }
   }, [open]);
 
@@ -40,23 +53,96 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
     setStep("control");
   };
 
+  const view = {
+    serverStarting: launch.kind === "starting",
+    serverReady:
+      launch.kind === "server-up" ||
+      launch.kind === "tunnel-wait" ||
+      launch.kind === "done",
+    tunnelConnecting: launch.kind === "tunnel-wait",
+    tunnelReady: launch.kind === "done",
+  };
+  const failedReason = launch.kind === "failed" ? launch.reason : "";
+  // Block accidental dismissal while a launch is in flight.
+  const launchInFlight =
+    step === "launching" &&
+    (launch.kind === "starting" ||
+      launch.kind === "server-up" ||
+      launch.kind === "tunnel-wait");
+
+  /** Drives one launch attempt end-to-end against an already-known projectID. */
+  async function driveLaunch(projectID: string, config: RunConfig) {
+    const seq = ++launchSeqRef.current;
+    const stale = () => seq !== launchSeqRef.current;
+    projectIDRef.current = projectID;
+
+    try {
+      setLaunch({ kind: "starting" });
+
+      await waitForEvent<{ projectID: string }>(
+        "process-started",
+        (d) => d.projectID === projectID,
+        20000,
+      );
+      if (stale()) return;
+      setLaunch({ kind: "server-up", port: config.port });
+
+      await waitForPort(config.port);
+      if (stale()) return;
+      setLaunch({ kind: "tunnel-wait", port: config.port });
+
+      await waitForEvent<{ projectID: string; status: string; error: string }>(
+        "tunnel-status",
+        (d) =>
+          d.projectID === projectID &&
+          (d.status === "CONNECTED" || d.status === "FAILED"),
+        90000,
+      ).then((d) => {
+        if (d.status === "FAILED") throw new Error(d.error || "tunnel FAILED");
+      });
+
+      if (stale()) return;
+      setLaunch({ kind: "done", port: config.port });
+      setTimeout(() => {
+        if (seq === launchSeqRef.current) onClose();
+      }, 1200);
+    } catch (err) {
+      if (stale()) return;
+      const raw = err instanceof Error ? err.message : String(err);
+      setLaunch({ kind: "failed", reason: raw === "timeout" ? "timeout" : raw });
+    }
+  }
+
   const handleGoLive = (config: RunConfig) => {
+    if (!scanResult) return;
     setRunConfig(config);
-    setLaunchStep(1);
-    setLaunchError("");
     setStep("launching");
 
-    setTimeout(() => setLaunchStep(2), 400);
-    setTimeout(() => setLaunchStep(3), 800);
-    setTimeout(() => {
-      if (scanResult) {
-        onComplete(scanResult, config);
+    const seqAtStart = launchSeqRef.current;
+    onComplete(scanResult, config).then((projectID) => {
+      if (seqAtStart !== launchSeqRef.current) return;
+      if (!projectID) {
+        setLaunch({
+          kind: "failed",
+          reason: t.startFailToast,
+        });
+        return;
       }
-    }, 1200);
+      driveLaunch(projectID, config);
+    });
+  };
+
+  const handleRetry = () => {
+    const id = projectIDRef.current;
+    if (!id || !runConfig) return;
+    // The project is already registered; start it again.
+    StartProject(id)
+      .then(() => driveLaunch(id, runConfig))
+      .catch((err) => setLaunch({ kind: "failed", reason: String(err) }));
   };
 
   const handleBackdropClick = (e: React.MouseEvent) => {
-    if (e.target === e.currentTarget) {
+    if (e.target === e.currentTarget && !launchInFlight) {
       onClose();
     }
   };
@@ -68,7 +154,7 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-300 flex items-center justify-center bg-[#0b0f17]/80 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0b0f17]/80 p-4 backdrop-blur-sm"
           onClick={handleBackdropClick}
         >
           <motion.div
@@ -76,32 +162,40 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 20 }}
             transition={{ duration: 0.2, ease: "easeOut" }}
-            className="w-full max-w-3xl max-h-[90vh] overflow-y-auto"
+            className="max-h-[90vh] w-full max-w-3xl overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
           >
-            <div className="relative bg-[#111827]/60 border border-[#1f2937] rounded-xl backdrop-blur-md p-6">
-              <button
-                onClick={onClose}
-                className="absolute top-4 right-4 p-1.5 rounded-lg hover:bg-[#1f2937] text-[#9ca3af] hover:text-[#f3f4f6] transition-all cursor-pointer z-10"
-              >
-                <X className="w-4 h-4" />
-              </button>
+            <div className="relative rounded-xl border border-[#1f2937] bg-[#111827]/60 p-6 backdrop-blur-md">
+              {!launchInFlight && (
+                <button
+                  onClick={onClose}
+                  aria-label={t.close}
+                  className="absolute right-4 top-4 z-10 cursor-pointer rounded-lg p-1.5 text-[#9ca3af] transition-all hover:bg-[#1f2937] hover:text-[#f3f4f6]"
+                >
+                  <X className="h-4 w-4" aria-hidden />
+                </button>
+              )}
 
               {/* Step indicator */}
-              <div className="flex items-center justify-center gap-2 mb-6">
+              <div className="mb-6 flex items-center justify-center gap-2">
                 {["dropzone", "control", "launching"].map((s, i) => (
                   <div key={s} className="flex items-center gap-2">
                     <div
-                      className={`w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold font-mono transition-all ${
+                      className={`flex h-5 w-5 items-center justify-center rounded-full font-mono text-[9px] font-bold transition-all ${
                         step === s
                           ? "bg-[#6366f1] text-white"
                           : step > s || (step === "launching" && s === "dropzone")
-                          ? "bg-[#10b981] text-white"
-                          : "bg-[#1f2937] text-[#6b7280]"
+                            ? "bg-[#10b981] text-white"
+                            : "bg-[#1f2937] text-[#6b7280]"
                       }`}
+                      aria-current={step === s ? "step" : undefined}
                     >
-                      {step > s || (step === "launching" && s === "dropzone") ? "✓" : i + 1}
+                      {step > s || (step === "launching" && s === "dropzone")
+                        ? "✓"
+                        : i + 1}
                     </div>
-                    {i < 2 && <div className="w-8 h-px bg-[#1f2937]" />}
+                    {i < 2 && <div className="h-px w-8 bg-[#1f2937]" />}
                   </div>
                 ))}
               </div>
@@ -115,9 +209,6 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
                     exit={{ opacity: 0, x: -20 }}
                     transition={{ duration: 0.15 }}
                   >
-                    <p className="text-center text-xs text-[#9ca3af] font-mono mb-4">
-                      Select a project folder to begin
-                    </p>
                     <DropZone onScanned={handleScanned} />
                   </motion.div>
                 )}
@@ -143,9 +234,9 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
                     transition={{ duration: 0.15 }}
                   >
                     <Launching
-                      launchStep={launchStep}
-                      launchError={launchError}
-                      runConfig={runConfig as any}
+                      view={view}
+                      failedReason={failedReason}
+                      onRetry={handleRetry}
                       onCancel={onClose}
                     />
                   </motion.div>

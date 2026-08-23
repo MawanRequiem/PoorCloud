@@ -4,6 +4,7 @@ import { Copy, ExternalLink, Play, Square, Trash2, AlertTriangle, WifiOff } from
 import { AreaChart, Area, ResponsiveContainer } from "recharts";
 import { EventsOn, BrowserOpenURL } from "../../wailsjs/runtime/runtime";
 import { StatusDot } from "./StatusDot";
+import { useT } from "../i18n";
 import type { ProjectState, ResourceUsageEvent, TunnelStatusEvent, ProcessOOMEvent } from "../types";
 
 interface ProjectCardProps {
@@ -23,9 +24,14 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   isSelected,
   onSelect,
 }) => {
+  const t = useT();
   const [ramHistory, setRamHistory] = useState<{ v: number; t: number }[]>([]);
   const [cpuHistory, setCpuHistory] = useState<{ v: number; t: number }[]>([]);
-  const [tunnelData, setTunnelData] = useState({ status: project.tunnelStatus, url: project.tunnelURL });
+  const [tunnelData, setTunnelData] = useState({
+    status: project.tunnelStatus,
+    url: project.tunnelURL,
+    error: "",
+  });
   const [hasOOM, setHasOOM] = useState(false);
   const [hasTunnelError, setHasTunnelError] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -34,14 +40,18 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   useEffect(() => {
     const unsub1 = EventsOn("resource-usage", (data: ResourceUsageEvent) => {
       if (data.projectID !== project.projectID) return;
-      const t = data.timestamp || Date.now();
-      setRamHistory((prev) => [...prev, { v: data.ramMB, t }].slice(-60));
-      setCpuHistory((prev) => [...prev, { v: data.cpuPercent, t }].slice(-60));
+      const ts = data.timestamp || Date.now();
+      setRamHistory((prev) => [...prev, { v: data.ramMB, t: ts }].slice(-60));
+      setCpuHistory((prev) => [...prev, { v: data.cpuPercent, t: ts }].slice(-60));
     });
 
     const unsub2 = EventsOn("tunnel-status", (data: TunnelStatusEvent) => {
       if (data.projectID !== project.projectID) return;
-      setTunnelData({ status: data.status, url: data.url || tunnelData.url });
+      setTunnelData({
+        status: data.status,
+        url: data.url || tunnelData.url,
+        error: data.error || "",
+      });
       if (data.status === "FAILED" || data.status === "DISCONNECTED") {
         setHasTunnelError(true);
       }
@@ -57,6 +67,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       unsub2();
       unsub3();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.projectID]);
 
   const handleCopy = async () => {
@@ -74,7 +85,18 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   };
 
   const isRunning = project.status === "running";
-  const tunnelStatus = isRunning ? tunnelData.status || "CONNECTED" : "DISCONNECTED";
+  // Truthful default: a started process is CONNECTING until an event proves otherwise.
+  const tunnelStatus = isRunning
+    ? tunnelData.status || "CONNECTING"
+    : "DISCONNECTED";
+  const tunnelLabel =
+    tunnelStatus === "CONNECTED"
+      ? t.tunnelConnected
+      : tunnelStatus === "CONNECTING" || tunnelStatus === "RECONNECTING"
+        ? t.tunnelConnecting
+        : tunnelStatus === "FAILED"
+          ? t.tunnelFailed
+          : t.tunnelDisconnected;
 
   return (
     <motion.div
@@ -113,14 +135,28 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           <h3 className="text-sm font-bold text-[#f3f4f6] truncate">
             {project.name || "Untitled Project"}
           </h3>
-          <div className="flex items-center gap-1.5 mt-0.5">
+          <div className="flex items-center flex-wrap gap-x-3 gap-y-1 mt-1.5">
             {project.framework !== "unknown" && (
               <span className="text-[9px] font-bold font-mono uppercase px-1.5 py-0.5 rounded bg-[#6366f1]/10 text-[#6366f1] border border-[#6366f1]/20">
                 {project.framework}
               </span>
             )}
-            <StatusDot status={tunnelStatus} />
+            {/* Two honest indicators: process vs tunnel. */}
+            <StatusDot
+              status={isRunning ? "CONNECTED" : "DISCONNECTED"}
+              label={isRunning ? t.serverUp : t.serverDown}
+              showLabel={false}
+            />
+            <StatusDot status={tunnelStatus} label={tunnelLabel} showLabel={false} />
+            <span className="font-mono text-[9px] text-[#9ca3af]">
+              {isRunning ? t.serverUp : t.serverDown} · {tunnelLabel}
+            </span>
           </div>
+          {tunnelStatus === "FAILED" && tunnelData.error && (
+            <p className="mt-1 truncate text-[9px] font-mono text-red-400" title={tunnelData.error}>
+              {tunnelData.error}
+            </p>
+          )}
         </div>
       </div>
 
@@ -146,12 +182,14 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={ramHistory}>
                 <defs>
-                  <linearGradient id="ramGrad" x1="0" y1="0" x2="0" y2="1">
+                  {/* Unique gradient id per card: duplicate SVG ids across
+                      cards resolve to the first one in the DOM. */}
+                  <linearGradient id={`ramGrad-${project.projectID}`} x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#6366f1" stopOpacity={0.4} />
                     <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <Area type="monotone" dataKey="v" stroke="#6366f1" fill="url(#ramGrad)" strokeWidth={1} isAnimationActive={false} dot={false} />
+                <Area type="monotone" dataKey="v" stroke="#6366f1" fill={`url(#ramGrad-${project.projectID})`} strokeWidth={1} isAnimationActive={false} dot={false} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -159,12 +197,12 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={cpuHistory}>
                 <defs>
-                  <linearGradient id="cpuGrad" x1="0" y1="0" x2="0" y2="1">
+                  <linearGradient id={`cpuGrad-${project.projectID}`} x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
                     <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <Area type="monotone" dataKey="v" stroke="#10b981" fill="url(#cpuGrad)" strokeWidth={1} isAnimationActive={false} dot={false} />
+                <Area type="monotone" dataKey="v" stroke="#10b981" fill={`url(#cpuGrad-${project.projectID})`} strokeWidth={1} isAnimationActive={false} dot={false} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
