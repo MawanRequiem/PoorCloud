@@ -72,3 +72,8 @@ export interface ProcessOOMEvent {
   projectID: string;
   memoryLimit: number;
 }
+
+export interface ServerHealthEvent {
+  projectID: string;
+  alive: boolean;
+}

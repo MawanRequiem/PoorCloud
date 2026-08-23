@@ -6,7 +6,7 @@ import { EventsOn, BrowserOpenURL } from "../../wailsjs/runtime/runtime";
 import { StatusDot } from "./StatusDot";
 import { EditRunModal } from "./EditRunModal";
 import { useT } from "../i18n";
-import type { ProjectState, ResourceUsageEvent, TunnelStatusEvent, ProcessOOMEvent } from "../types";
+import type { ProjectState, ResourceUsageEvent, TunnelStatusEvent, ProcessOOMEvent, ServerHealthEvent } from "../types";
 
 interface ProjectCardProps {
   project: ProjectState;
@@ -38,6 +38,8 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   });
   const [hasOOM, setHasOOM] = useState(false);
   const [hasTunnelError, setHasTunnelError] = useState(false);
+  // nil = unknown (probe not reported yet)
+  const [alive, setAlive] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
   const [showRemove, setShowRemove] = useState(false);
 
@@ -66,10 +68,16 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       setHasOOM(true);
     });
 
+    const unsub4 = EventsOn("server-health", (data: ServerHealthEvent) => {
+      if (data.projectID !== project.projectID) return;
+      setAlive(data.alive);
+    });
+
     return () => {
       unsub1();
       unsub2();
       unsub3();
+      unsub4();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.projectID]);
@@ -101,6 +109,19 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
         : tunnelStatus === "FAILED"
           ? t.tunnelFailed
           : t.tunnelDisconnected;
+
+  // Process indicator: alive per the port probe, not just "process exists".
+  const serverAlive = isRunning && alive !== false;
+  const serverLabel = !isRunning
+    ? t.serverDown
+    : alive === false
+      ? t.serverNoResponse
+      : t.serverUp;
+  const serverDot = !isRunning
+    ? "DISCONNECTED"
+    : alive === false
+      ? "CONNECTING" // amber: process up, port silent — distinct from tunnel failure
+      : "CONNECTED";
 
   return (
     <motion.div
@@ -147,13 +168,13 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
             )}
             {/* Two honest indicators: process vs tunnel. */}
             <StatusDot
-              status={isRunning ? "CONNECTED" : "DISCONNECTED"}
-              label={isRunning ? t.serverUp : t.serverDown}
+              status={serverDot}
+              label={serverLabel}
               showLabel={false}
             />
             <StatusDot status={tunnelStatus} label={tunnelLabel} showLabel={false} />
             <span className="font-mono text-[9px] text-[#9ca3af]">
-              {isRunning ? t.serverUp : t.serverDown} · {tunnelLabel}
+              {serverLabel} · {tunnelLabel}
             </span>
           </div>
           {tunnelStatus === "FAILED" && tunnelData.error && (

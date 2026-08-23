@@ -28,6 +28,7 @@ const id = {
   statusError: "Error",
   serverUp: "Server hidup",
   serverDown: "Server mati",
+  serverNoResponse: "Server tak merespons",
   tunnelConnected: "Tunnel tersambung",
   tunnelConnecting: "Tunnel menyambung…",
   tunnelDisconnected: "Tunnel putus",
@@ -145,6 +146,7 @@ const en: typeof id = {
   statusError: "Error",
   serverUp: "Server up",
   serverDown: "Server down",
+  serverNoResponse: "Server not responding",
   tunnelConnected: "Tunnel connected",
   tunnelConnecting: "Tunnel connecting…",
   tunnelDisconnected: "Tunnel disconnected",
@@ -237,3 +239,5 @@ const en: typeof id = {
 
 export const STRINGS = { id, en };
 export type Strings = typeof id;
+
+// Appended keys (health probe)

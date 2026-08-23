@@ -316,6 +316,11 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 		}
 	})
 
+	// Local health: a live tunnel says nothing about the app behind it.
+	go process.StartHealthProbeForProject(projectID, runCtx, project.RunConfig.Port, 5*time.Second, func(alive bool) {
+		onLifecycle(projectID, "server-health", map[string]interface{}{"alive": alive})
+	})
+
 	go func() {
 		if err := tunnel.StartEphemeralTunnelForProject(projectID, runCtx, project.RunConfig.Port, func(status, url string, err error) {
 			UpdateProjectTunnel(projectID, status, url)
