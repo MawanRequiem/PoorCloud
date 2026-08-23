@@ -18,6 +18,9 @@ import { EventsOn } from "../wailsjs/runtime/runtime";
 import { pushToast, dismissToast, type ToastAction } from "./lib/toast";
 import { useT } from "./i18n";
 
+// Device-local notification prefs (Settings > Notifications).
+const notifyEnabled = (key: string) => localStorage.getItem(key) !== "false";
+
 function isCloudflaredMissing(err?: string): boolean {
   if (!err) return false;
   return /cloudflared (binary )?not found/i.test(err);
@@ -29,6 +32,16 @@ function App() {
   const [selectedProjectID, setSelectedProjectID] = useState<string | null>(null);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Pinned-open by default; the chevron collapses it. Choice persists.
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(
+    () => localStorage.getItem("lc-sidebar-open") !== "false",
+  );
+  const toggleSidebar = () => {
+    setSidebarOpen((prev) => {
+      localStorage.setItem("lc-sidebar-open", String(!prev));
+      return !prev;
+    });
+  };
 
   // OOM state
   const [oomOpen, setOomOpen] = useState(false);
@@ -40,6 +53,10 @@ function App() {
 
   useEffect(() => {
     const unsubTunnel = EventsOn("tunnel-status", (data: { projectID?: string; status: string; url?: string; error?: string }) => {
+      if (!notifyEnabled("lc-notify-tunnel")) {
+        refreshProjects();
+        return;
+      }
       if (data.status === "CONNECTED") {
         pushToast("success", t.tunnelReadyToast, data.url ? { detail: data.url } : undefined);
       } else if (data.status === "FAILED") {
@@ -61,9 +78,7 @@ function App() {
     });
 
     const unsubExit = EventsOn("process-exit", (data: { projectID: string; code: number; reason?: string }) => {
-      if (data.code === 0) {
-        pushToast("info", t.serverStoppedToast);
-      } else {
+      if (data.code !== 0 && notifyEnabled("lc-notify-crash")) {
         pushToast("error", t.serverCrashedToast, data.reason ? { detail: data.reason } : undefined);
       }
       refreshProjects();
@@ -167,12 +182,15 @@ function App() {
       <Sidebar
         projects={projects}
         selectedProjectID={selectedProjectID}
+        open={sidebarOpen}
+        onToggle={toggleSidebar}
         onSelectProject={handleSelectProject}
         onAddProject={handleAddProject}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <Dashboard
+        sidebarOpen={sidebarOpen}
         projects={projects}
         selectedProjectID={selectedProjectID}
         onSelectProject={handleSelectProject}

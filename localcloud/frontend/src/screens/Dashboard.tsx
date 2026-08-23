@@ -10,6 +10,7 @@ import { useT } from "../i18n";
 import type { ProjectState } from "../types";
 
 interface DashboardProps {
+  sidebarOpen: boolean;
   projects: ProjectState[];
   selectedProjectID: string | null;
   onSelectProject: (projectID: string) => void;
@@ -21,6 +22,7 @@ interface DashboardProps {
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
+  sidebarOpen,
   projects,
   selectedProjectID,
   onSelectProject,
@@ -44,20 +46,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
   };
 
   return (
-    <div className="flex-1 ml-[56px] min-h-screen bg-[#0b0f17] text-white">
+    <div className={`flex-1 min-h-screen bg-bg text-fg transition-[margin] duration-200 ${sidebarOpen ? "ml-[220px]" : "ml-[56px]"}`}>
       {/* Header */}
-      <div className="flex items-center justify-between px-6 py-4 border-b border-[#1f2937] bg-[#0b0f17]/80 backdrop-blur-sm sticky top-0 z-10">
+      <div className="flex items-center justify-between px-6 py-4 border-b border-line bg-bg/80 backdrop-blur-sm sticky top-0 z-10">
         <div>
-          <h1 className="text-lg font-bold tracking-tight text-[#f3f4f6]">
+          <h1 className="text-lg font-bold tracking-tight text-fg">
             LocalCloud
           </h1>
-          <p className="text-[10px] text-[#9ca3af] font-mono">
+          <p className="text-[10px] text-muted font-mono">
             {t.projectsManaged(projects.length)}
           </p>
         </div>
         <button
           onClick={onAddProject}
-          className="flex items-center gap-2 px-4 py-2.5 bg-[#6366f1] hover:bg-[#4f46e5] active:scale-[0.98] rounded-xl text-xs font-bold font-mono text-white transition-all cursor-pointer border border-[#6366f1]/20"
+          className="flex items-center gap-2 px-4 py-2.5 bg-accent hover:bg-accent-strong active:scale-[0.98] rounded-xl text-xs font-bold font-mono text-white transition-all cursor-pointer border border-accent/20"
         >
           <Plus className="w-3.5 h-3.5" aria-hidden />
           {t.addProject}
@@ -72,18 +74,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
             animate={{ opacity: 1, y: 0 }}
             className="flex flex-col items-center justify-center py-24 text-center"
           >
-            <div className="w-16 h-16 rounded-xl bg-[#6366f1]/10 border border-[#6366f1]/20 flex items-center justify-center mb-6">
-              <Box className="w-8 h-8 text-[#6366f1]" aria-hidden />
+            <div className="w-16 h-16 rounded-xl bg-accent/10 border border-accent/20 flex items-center justify-center mb-6">
+              <Box className="w-8 h-8 text-accent" aria-hidden />
             </div>
-            <h2 className="text-lg font-bold text-[#f3f4f6] mb-2">
+            <h2 className="text-lg font-bold text-fg mb-2">
               {t.noProjectsTitle}
             </h2>
-            <p className="text-sm text-[#9ca3af] font-mono mb-6 max-w-sm">
+            <p className="text-sm text-muted font-mono mb-6 max-w-sm">
               {t.noProjectsBody}
             </p>
             <button
               onClick={onAddProject}
-              className="px-6 py-3 bg-[#6366f1] hover:bg-[#4f46e5] active:scale-[0.98] rounded-xl text-sm font-bold font-mono text-white transition-all cursor-pointer"
+              className="px-6 py-3 bg-accent hover:bg-accent-strong active:scale-[0.98] rounded-xl text-sm font-bold font-mono text-white transition-all cursor-pointer"
             >
               {t.addFirstProject}
             </button>
@@ -119,10 +121,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
             >
               {/* URL Card */}
               {selectedProject.tunnelURL && (
-                <div className="relative bg-gray-900/30 border border-emerald-500/30 rounded-xl p-5 backdrop-blur-lg">
+                <div className="relative bg-surface/40 border border-emerald-500/30 rounded-xl p-5 backdrop-blur-lg">
                   <div className="flex justify-between items-start gap-4 flex-wrap">
                     <div className="flex-1 min-w-0">
-                      <span className="text-[9px] font-bold text-emerald-400 uppercase tracking-widest font-mono">
+                      <span className="text-[9px] font-bold text-ok-fg uppercase tracking-widest font-mono">
                         {t.publicUrlLabel}
                       </span>
                       <div className="mt-1">
@@ -144,9 +146,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       <button
                         onClick={() => handleCopy(selectedProject.tunnelURL)}
                         aria-label={copied ? t.copied : t.copy}
-                        className="flex items-center gap-1.5 bg-gray-950 hover:bg-gray-900 border border-gray-800 hover:border-gray-700 active:scale-98 text-xs font-semibold px-3 py-2 rounded-lg cursor-pointer transition-all"
+                        className="flex items-center gap-1.5 bg-bg hover:bg-surface border border-line hover:border-line-strong active:scale-98 text-xs font-semibold px-3 py-2 rounded-lg cursor-pointer transition-all"
                       >
-                        {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden /> : <Copy className="w-3.5 h-3.5 text-gray-400" aria-hidden />}
+                        {copied ? <Check className="w-3.5 h-3.5 text-ok-fg" aria-hidden /> : <Copy className="w-3.5 h-3.5 text-muted" aria-hidden />}
                         <span className="font-mono">{copied ? t.copied : t.copy}</span>
                       </button>
                       <button
