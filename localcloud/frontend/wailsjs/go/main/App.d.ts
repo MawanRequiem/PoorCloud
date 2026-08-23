@@ -15,6 +15,8 @@ export function GetSystemInfo():Promise<core.SystemInfo>;
 
 export function HasCredential(arg1:string,arg2:string):Promise<boolean>;
 
+export function InstallCloudflared():Promise<string>;
+
 export function IsPortBusy(arg1:number):Promise<boolean>;
 
 export function LimitResources(arg1:number,arg2:number,arg3:number):Promise<void>;

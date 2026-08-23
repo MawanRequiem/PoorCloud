@@ -22,6 +22,10 @@ export function HasCredential(arg1, arg2) {
   return window['go']['main']['App']['HasCredential'](arg1, arg2);
 }
 
+export function InstallCloudflared() {
+  return window['go']['main']['App']['InstallCloudflared']();
+}
+
 export function IsPortBusy(arg1) {
   return window['go']['main']['App']['IsPortBusy'](arg1);
 }

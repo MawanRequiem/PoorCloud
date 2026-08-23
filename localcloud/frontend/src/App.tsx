@@ -12,10 +12,16 @@ import {
   StopProject,
   RemoveProject,
   RegisterAndStartProject,
+  InstallCloudflared,
 } from "../wailsjs/go/main/App";
 import { EventsOn } from "../wailsjs/runtime/runtime";
-import { pushToast } from "./lib/toast";
+import { pushToast, dismissToast, type ToastAction } from "./lib/toast";
 import { useT } from "./i18n";
+
+function isCloudflaredMissing(err?: string): boolean {
+  if (!err) return false;
+  return /cloudflared (binary )?not found/i.test(err);
+}
 
 function App() {
   const t = useT();
@@ -37,7 +43,19 @@ function App() {
       if (data.status === "CONNECTED") {
         pushToast("success", t.tunnelReadyToast, data.url ? { detail: data.url } : undefined);
       } else if (data.status === "FAILED") {
-        pushToast("error", t.tunnelFailedToast, data.error ? { detail: data.error } : undefined);
+        if (isCloudflaredMissing(data.error)) {
+          const action: ToastAction = {
+            label: t.install,
+            run: () => void installCloudflared(),
+          };
+          pushToast("error", t.tunnelFailedToast, {
+            detail: t.installingCf.replace("…", "") + " — " + (data.error || ""),
+            action,
+            ttlMs: 15000,
+          });
+        } else {
+          pushToast("error", t.tunnelFailedToast, data.error ? { detail: data.error } : undefined);
+        }
       }
       refreshProjects();
     });
@@ -76,6 +94,18 @@ function App() {
       setProjects(list || []);
     } catch {
       // Wails bindings may not be regenerated yet during dev
+    }
+  };
+
+  const installCloudflared = async () => {
+    const busyId = pushToast("info", t.installingCf, { ttlMs: 0 });
+    try {
+      await InstallCloudflared();
+      dismissToast(busyId);
+      pushToast("success", t.cfInstalled);
+    } catch (err) {
+      dismissToast(busyId);
+      pushToast("error", t.cfInstallFail, { detail: String(err) });
     }
   };
 

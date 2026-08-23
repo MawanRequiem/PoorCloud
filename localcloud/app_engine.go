@@ -39,3 +39,13 @@ func (a *App) IsPortBusy(port int) bool {
 	}
 	return !free
 }
+
+// InstallCloudflared downloads the official binary into the app bin dir and
+// emits cloudflared-download-progress events along the way.
+func (a *App) InstallCloudflared() (string, error) {
+	return tunnel.InstallCloudflared(a.ctx, func(percent int) {
+		wailsRuntime.EventsEmit(a.ctx, "cloudflared-download-progress", map[string]int{
+			"percent": percent,
+		})
+	})
+}
