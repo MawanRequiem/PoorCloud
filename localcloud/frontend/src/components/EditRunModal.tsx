@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Save, Cpu, HardDrive } from "lucide-react";
 import { UpdateProjectConfig } from "../../wailsjs/go/main/App";
@@ -57,7 +58,10 @@ export function EditRunModal({ project, open, onClose, onSaved }: EditRunModalPr
     }
   };
 
-  return (
+  // Rendered through a portal: the host card is a transformed (motion.div)
+  // element, and a fixed child inside it would be trapped by that stacking
+  // context instead of covering the whole app.
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
@@ -202,7 +206,8 @@ export function EditRunModal({ project, open, onClose, onSaved }: EditRunModalPr
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }
 
