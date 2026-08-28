@@ -30,8 +30,9 @@
 | Engine: Monitor | `localcloud/engine/process/monitor*.go` | **Done** — platform-specific /proc and WinAPI resource polling |
 | Engine: ProcessGuard | `localcloud/engine/process/processguard.go` | **Done** — PID tracking, shutdown cleanup, zombie prevention |
 | Engine: Config | `localcloud/engine/core/config.go` | **Done** — JSON config persistence |
-| Engine: Projects | `localcloud/engine/projects/project.go` | **Not started** — Project registry, lifecycle functions |
-| React UI | `localcloud/frontend/src/App.tsx` | Single-project state machine (dropzone → control → launching → dashboard) |
+| Engine: Projects | `localcloud/engine/projects/project.go` | **Done** — Project registry, lifecycle functions, persistence, tests |
+| Go bridge | `localcloud/app_projects.go` | **Done** — Exposes `ListProjects`, `StartProject`, `StopProject`, `RemoveProject`, `RegisterAndStartProject`, `UpdateProjectConfig` |
+| React UI | `localcloud/frontend/src/App.tsx` | **Done** — Dashboard-first router with Sidebar, modals, event listeners, toast feedback |
 | React UI | `localcloud/frontend/src/screens/DropZone.tsx` | **Done** — drag-drop + file picker + shake animation |
 | React UI | `localcloud/frontend/src/screens/ControlPanel.tsx` | **Done** — sliders, selectors, config |
 | React UI | `localcloud/frontend/src/screens/Dashboard.tsx` | **Done** — single-project: URL card + charts + logs + stop |
@@ -43,7 +44,7 @@
 | Styling | `localcloud/frontend/src/index.css` | Tailwind v4 CSS-first import + Nunito font |
 | Config | `localcloud/wails.json` | Author: MawanRequiem, npm install/build wired |
 
-**What is NOT done yet:** Everything in Phase A4 (multi-project hub) and B4 (per-project resource isolation). T29–T38 are the remaining work.
+**All phases are COMPLETE.** Phase A4 (multi-project hub) and B4 (per-project isolation) were finished 2026-07-15. Additional stabilization (Track E) and UX polish (Track F) were shipped 2026-08-20 through 2026-08-24. See [TASKS.md](./TASKS.md) for the full changelog.
 
 ---
 

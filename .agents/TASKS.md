@@ -77,3 +77,45 @@ This document groups tasks by independent, end-to-end features. Refer to [HANDOV
 - [x] **D4:** Health alert badges — OOM red badge, tunnel disconnect amber badge on ProjectCard
 - [x] **D5:** Settings defaults pre-fill ControlPanel on new project creation
 - [x] **D6:** OnShutdown stops all running projects
+
+---
+
+## 🔧 TRACK E: Engine Fixes & Stability (Completed 2026-08-24)
+
+- [x] **E1:** Fix context reuse bug on restart — fresh `context.WithCancel` per start cycle (`d29830c`)
+- [x] **E2:** Fix process leak — proper context cancel propagation on exit (`d29830c`)
+- [x] **E3:** Fix cgroups scope — correct `systemd-run --scope` invocation (`d29830c`)
+- [x] **E4:** Fix frontend state sync — `refreshProjects()` after every lifecycle event (`d29830c`)
+- [x] **E5:** Node launch via `npm run` — resolve `bun`/`node` command differences (`a4e760d`)
+- [x] **E6:** Stderr drain — prevent pipe deadlock on fast-exiting processes (`a4e760d`)
+- [x] **E7:** PGID kill — `syscall.Kill(-pgid, SIGKILL)` instead of single PID (`a4e760d`)
+- [x] **E8:** Lifecycle events — `process-started`, `process-exit`, `process-warn` emitted correctly (`a4e760d`)
+- [x] **E9:** cloudflaredPath from config — settings panel path honored by tunnel manager (`a4e760d`)
+- [x] **E10:** Secret redaction — keyring values never logged to console or emitted to UI (`a4e760d`)
+- [x] **E11:** Windows stop kills subtree via Job Objects — `TerminateJobObject` for clean kill (`92d6852`)
+- [x] **E12:** User-initiated stop no longer reported as crash — `expected` flag on exit event (`311d96d`)
+
+---
+
+## ✨ TRACK F: UX Polish & Accessibility (Completed 2026-08-24)
+
+- [x] **F1:** Honest feedback layer — toast notifications for success/error/info (`697c23d`)
+- [x] **F2:** Real launch stepper — server vs tunnel status shown independently (`697c23d`)
+- [x] **F3:** Native folder picker — `wailsRuntime.OpenDirectoryDialog` (`3222fb2`)
+- [x] **F4:** Port collision guard — validate port not in use before launch (`3222fb2`)
+- [x] **F5:** Edit run config — `EditRunModal` component + `UpdateProjectConfig` binding (`3222fb2`)
+- [x] **F6:** Project persistence — `projects.json` survives app restarts (`505e71a`)
+- [x] **F7:** Local server health probe — periodic HTTP check on localhost:port (`ae1090f`)
+- [x] **F8:** One-click cloudflared install — `InstallCloudflared` binding + download flow (`b446902`)
+- [x] **F9:** QR codes — `qrcode.react` for tunnel URL sharing (`e9ae680`)
+- [x] **F10:** Design tokens — CSS custom properties for semantic theming (`e9ae680`)
+- [x] **F11:** Accessibility pass — focus rings, ARIA labels, keyboard navigation (`e9ae680`)
+- [x] **F12:** Full i18n toggle — Indonesian/English via `useT()` hook (`e9ae680`)
+- [x] **F13:** Log search & export — filter and download log output (`e9ae680`)
+- [x] **F14:** Surface folder-dialog failures — error toast on dialog cancel/failure (`6012b42`)
+- [x] **F15:** Sidebar click-to-pin — no hover flicker, `localStorage` persistence (`15e81d1`)
+- [x] **F16:** Full light mode — semantic tokens + Dark/Light/System toggle (`224b936`)
+- [x] **F17:** Light-mode text contrast fix — `text-white` replaced with `fg` tokens (`3f60263`)
+- [x] **F18:** Edit modal portal — escapes card stacking context via React portal (`e516b97`)
+- [x] **F19:** Full project detail page — `ProjectDetail.tsx` + Anime.js v4 animations (`7dd2504`)
+- [x] **F20:** Confirm dialog before stop — `ConfirmModal` prevents accidental kills (`6a5d0ec`)

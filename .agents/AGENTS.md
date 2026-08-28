@@ -95,21 +95,22 @@ This repository contains **LocalCloud**, a minimalist self-hosting desktop engin
 
 ---
 
-## 📊 6. IMPLEMENTATION STATUS (as of 2026-07-15)
+## 📊 6. IMPLEMENTATION STATUS (as of 2026-08-28)
 
-**Phases complete (all production code, no stubs):**
+**All planned phases are COMPLETE (production code, no stubs):**
 - P1: Scanner, validation, runner, bundler
 - P2: OS resource limiters (Windows Job Objects + Linux cgroups v2/v1/posix)
 - P3: Cloudflare tunnels (ephemeral + permanent + reconnect)
 - P4: Vercel sync (env upsert + redeploy trigger)
 - P5: OS keyring (DPAPI + D-Bus + AES fallback)
 - P6: Log pipeline + resource monitor
-- P7: Single-project UI (DropZone, ControlPanel, Launching, Dashboard)
-- P8: Config persistence
+- P7: Multi-project UI (Dashboard-first hub, Sidebar, SettingsPanel, ProjectCard, AddProjectModal, ProjectDetail)
+- P8: Config persistence (app config + project registry persistence)
 - P9: Security hardening (injection guard, zombie prevention, IPC lockdown)
+- A4: Multi-project hub — Project registry, dashboard rewrite, ProjectCard, AddProjectModal, App.tsx router, project bindings
+- B4: Per-project isolation — TunnelManager, MonitorManager, LogPipeManager keyed by projectID, project-aware telemetry
+- D: Sidebar + Settings + Health badges
+- E: Engine fixes — context reuse, process leak, cgroups scope, PGID kill, stderr drain, secret redaction, Windows Job Object kill
+- F: UX polish — toasts, i18n (ID/EN), light/dark/system theme, project persistence, health probes, QR codes, a11y pass, confirm dialogs, Anime.js animations
 
-**Phases NOT done:**
-- **A4 (Multi-Project Hub):** Project registry (`engine/projects/project.go`), Dashboard rewrite to landing page, ProjectCard, AddProjectModal, App.tsx router rewrite, project bindings (`app_projects.go`)
-- **B4 (Per-Project Isolation):** Tunnel instances per projectID, resource monitors keyed by projectID, log streams keyed by projectID, project-aware telemetry bindings
-
-**Single-project functionality is fully working. Multi-project is the next milestone.**
+**The project is feature-complete relative to the original SCAD specification. No planned phases remain.**
