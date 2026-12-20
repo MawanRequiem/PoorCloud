@@ -23,6 +23,11 @@ func TestApplicationHTTPHelper(t *testing.T) {
 	if os.Getenv("POORCLOUD_EXIT_EARLY") == "1" {
 		os.Exit(3)
 	}
+	if marker := os.Getenv("POORCLOUD_EXIT_IF_FILE"); marker != "" {
+		if _, err := os.Stat(marker); err == nil {
+			os.Exit(3)
+		}
+	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if marker := os.Getenv("POORCLOUD_HEALTH_MARKER"); marker != "" {
 			if _, err := os.Stat(marker); err != nil {
@@ -184,6 +189,60 @@ func TestRecoveryRetryKeepsSiblingAndHonorsStop(t *testing.T) {
 	after := applicationState(t, id)
 	if after.Services[1].RunID != stopped.RunID || after.Services[1].Status != "stopped" || after.Services[0].RunID != backend.RunID {
 		t.Fatal("intentional stop did not remain isolated")
+	}
+}
+
+func TestRecoveryRetriesFailedRespawn(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "fail-respawn")
+	id, _ := applicationFixture(t, true, map[string]string{"POORCLOUD_EXIT_IF_FILE": marker})
+	failed := make(chan struct{}, 1)
+	cb := ApplicationCallbacks{RetryFailedServices: true, OnLifecycle: func(_, _, event string, _ map[string]interface{}) {
+		if event == "service-retry-failed" {
+			select {
+			case failed <- struct{}{}:
+			default:
+			}
+		}
+	}}
+	if err := StartApplication(id, cb); err != nil {
+		t.Fatal(err)
+	}
+	before := applicationState(t, id)
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	child, err := os.FindProcess(before.Services[1].PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-failed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first retry did not fail")
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.NewTimer(4 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		state := applicationState(t, id)
+		if state.Services[1].Health == "healthy" {
+			if state.Services[0].RunID != before.Services[0].RunID || state.Services[1].RunID == before.Services[1].RunID {
+				t.Fatalf("retry changed wrong run: %+v", state.Services)
+			}
+			return
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline.C:
+			t.Fatalf("failed respawn was not retried: %+v", state.Services)
+		}
 	}
 }
 

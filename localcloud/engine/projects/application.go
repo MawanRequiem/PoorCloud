@@ -598,38 +598,60 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 }
 
 func retryFailedService(ctx context.Context, projectID, runID string, failed *managedService, cb ApplicationCallbacks) {
-	cb.retryCount++
-	timer := time.NewTimer(time.Duration(1<<(cb.retryCount-1)) * 500 * time.Millisecond)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return
-	case <-timer.C:
-	}
-	if !WaitForProjectIdle(ctx, projectID) {
-		return
-	}
-	token, err := AcquireProjectAdmission(projectID, "service retry")
-	if err != nil {
-		return
-	}
-	defer token.Release()
-	registry.mu.RLock()
-	p := registry.projects[projectID]
-	eligible := ownsServiceLocked(p, runID, failed) && failed.status == "failed" && !failed.stopping && p.stopDone == nil
-	registry.mu.RUnlock()
-	if !eligible {
-		return
-	}
 	serviceID := failed.config.ServiceID
-	if err = checkHostAllocation("", nil, nil); err == nil {
-		err = startServiceAdmitted(projectID, serviceID, 0, cb, ctx, nil)
-	}
-	if err != nil {
-		_ = core.RecordActivity("events", core.Activity{ProjectID: projectID, ServiceID: serviceID, Kind: "service-retry", Status: "failed"})
+	for cb.retryCount < 3 {
+		timer := time.NewTimer(time.Duration(1<<cb.retryCount) * 500 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if !WaitForProjectIdle(ctx, projectID) {
+			return
+		}
+		token, err := AcquireProjectAdmission(projectID, "service retry")
+		if err != nil {
+			return
+		}
+		registry.mu.RLock()
+		p := registry.projects[projectID]
+		eligible := ownsServiceLocked(p, runID, failed) && failed.status == "failed" && !failed.stopping && p.stopDone == nil
+		registry.mu.RUnlock()
+		if !eligible || ctx.Err() != nil {
+			token.Release()
+			return
+		}
+		cb.retryCount++
+		if err = checkHostAllocation("", nil, nil); err == nil {
+			err = startServiceAdmitted(projectID, serviceID, 0, cb, ctx, nil)
+		}
+		if err != nil {
+			registry.mu.Lock()
+			if p := registry.projects[projectID]; p != nil && p.RunID == runID && p.stopDone == nil {
+				// Startup cleanup may leave a stopped replacement. Only this
+				// admission owner can turn it back into a retry candidate.
+				if run := p.serviceRuns[serviceID]; run != failed && run != nil && run.status == "stopped" {
+					run.status, run.health, run.errText = "failed", "unhealthy", err.Error()
+				}
+				failed = p.serviceRuns[serviceID]
+				if cb.retryCount == 3 {
+					p.NeedsAttention, p.AttentionReason = true, err.Error()
+					p.Revision++
+				}
+			}
+			registry.mu.Unlock()
+		}
+		token.Release()
+		activity := core.Activity{ProjectID: projectID, ServiceID: serviceID, Kind: "service-retry", Status: "succeeded"}
+		if err != nil {
+			activity.Status = "failed"
+		}
+		_ = core.RecordActivity("events", activity)
+		if err == nil || failed == nil {
+			return
+		}
 		cb.OnLifecycle(projectID, serviceID, "service-retry-failed", map[string]interface{}{"reason": err.Error()})
-	} else {
-		_ = core.RecordActivity("events", core.Activity{ProjectID: projectID, ServiceID: serviceID, Kind: "service-retry", Status: "succeeded"})
 	}
 }
 
