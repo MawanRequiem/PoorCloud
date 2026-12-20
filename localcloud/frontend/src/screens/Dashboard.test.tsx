@@ -15,12 +15,14 @@ vi.mock('../../wailsjs/runtime/runtime', () => ({
   },
 }));
 vi.mock('../../wailsjs/go/main/App', () => ({
+  GetSystemInfo: vi.fn(async () => ({ cpuCores: 8, totalRamMB: 16384, os: "linux", arch: "amd64" })),
+  GetProjectLogs: vi.fn(async () => []), GetServiceLogs: vi.fn(async () => []),
   ListProjects: vi.fn(), BringOnline: vi.fn(), ConsumeLoginLaunch: vi.fn(),
   LoginEnabled: vi.fn(async () => false), SetLoginEnabled: vi.fn(async () => {}),
   ListConnections: vi.fn(async () => [{ provider: 'vercel', connectionID: 'v' }]),
   ConnectFrontend: vi.fn(async () => {}), SyncFrontendDeployment: vi.fn(async () => ({status:'READY'})),
 }));
-vi.mock('../components/Sidebar', () => ({ Sidebar: () => null }));
+vi.mock('../components/Sidebar', () => ({ Sidebar: ({onNavigateDashboard}: {onNavigateDashboard: () => void}) => <button onClick={onNavigateDashboard}>Return to host</button> }));
 vi.mock('../components/AddProjectModal', () => ({ AddProjectModal: () => null }));
 vi.mock('../components/EditRunModal', () => ({ EditRunModal: () => null }));
 
@@ -42,8 +44,8 @@ beforeEach(() => {
 it('remembers selection, reports failures and receives per-project updates', async () => {
   vi.mocked(BringOnline).mockResolvedValue({a:'', b:'Port busy'});
   render(view);
-  fireEvent.click(await screen.findByRole('checkbox', {name:/Select API/}));
-  fireEvent.click(screen.getByRole('checkbox', {name:/Select Web/}));
+  fireEvent.click(await screen.findByRole('checkbox', {name:/Select API for recovery/}));
+  fireEvent.click(screen.getByRole('checkbox', {name:/Select Web for recovery/}));
   expect(localStorage.getItem('lc-recovery-projects')).toBe('["a","b"]');
   fireEvent.click(screen.getByRole('checkbox', {name:/desktop login/i}));
   await waitFor(() => expect(SetLoginEnabled).toHaveBeenCalledWith(true));
@@ -85,4 +87,29 @@ it('requires explicit opt-in for automatic production deployments', async () => 
   fireEvent.click(screen.getByRole('button', {name:'Update URL & Deploy'}));
   await waitFor(() => expect(ConnectFrontend).toHaveBeenCalledWith('a', expect.objectContaining({autoSync:true})));
   expect(SyncFrontendDeployment).toHaveBeenCalledWith('a');
+});
+
+it('expands service rows without changing the saved recovery list', async () => {
+  vi.mocked(ListProjects).mockResolvedValue([{ ...api, services: [{ serviceID: 'be', role: 'backend', port: 8000, status: 'failed', health: 'unhealthy' }] }] as any);
+  render(view);
+  fireEvent.click(await screen.findByRole('button', { name: /expand API/i }));
+  expect(screen.getByRole('button', { name: /backend.*logs/i })).toBeTruthy();
+  expect(screen.getByText('8000')).toBeTruthy();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select API for batch actions' }));
+  expect(localStorage.getItem('lc-recovery-projects')).toBe('[]');
+});
+
+it('keeps service logs pinned when navigating back to the host', async () => {
+  vi.mocked(ListProjects).mockResolvedValue([{ ...api, services: [{ serviceID: 'be', role: 'backend', port: 8000, status: 'failed', health: 'unhealthy' }] }] as any);
+  render(view);
+  fireEvent.click(await screen.findByRole('button', { name: /expand API/i }));
+  fireEvent.click(screen.getByRole('button', { name: /backend.*logs/i }));
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Log service' })).toHaveProperty('value', 'be'));
+  fireEvent.click(screen.getByRole('button', { name: 'Pin log source' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Return to host' }));
+  await screen.findByRole('heading', { name: 'Host overview' });
+  expect(screen.getByRole('combobox', { name: 'Log service' })).toHaveProperty('value', 'be');
+  fireEvent.click(screen.getByRole('button', { name: 'Pin log source' }));
+  expect(screen.queryByRole('combobox', { name: 'Log service' })).toBeNull();
+  expect(screen.getByText('All projects')).toBeTruthy();
 });

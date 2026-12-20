@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { ResourceChart } from "../components/ResourceChart";
-import { LogTerminal } from "../components/LogTerminal";
 import { StatusDot } from "../components/StatusDot";
 import { FrontendConnection } from "../components/FrontendConnection";
 import { PublicationControls } from "../components/PublicationControls";
@@ -44,17 +43,19 @@ interface ProjectDetailProps {
   project: ProjectState;
   sidebarOpen: boolean;
   onBack: () => void;
+  onShowLogs?: () => void;
   onStart: (projectID: string) => void;
   onStop: (projectID: string) => void;
   onUpdated?: () => void;
 }
 
-type DetailTab = "overview" | "logs" | "settings";
+type DetailTab = "overview" | "settings";
 
 export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   project,
   sidebarOpen,
   onBack,
+  onShowLogs,
   onStart,
   onStop,
   onUpdated,
@@ -363,7 +364,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
           )}
         </header>
         <nav aria-label="Project sections" className="my-5 flex flex-wrap gap-x-4 border-b border-line sm:gap-x-6">
-          {([ ["overview", "Overview", Activity], ["logs", "Logs", Terminal], ["settings", "Settings", Sliders] ] as const).map(([tab, label, Icon]) => (
+          {([ ["overview", "Overview", Activity], ["settings", "Settings", Sliders] ] as const).map(([tab, label, Icon]) => (
             <button key={tab} onClick={() => setActiveTab(tab)} aria-current={activeTab === tab ? "page" : undefined}
               className="flex h-11 items-center gap-2 border-b-2 border-transparent text-[13px] font-semibold text-muted transition-colors hover:text-fg aria-[current=page]:border-accent aria-[current=page]:text-accent">
               <Icon className="size-4" aria-hidden />{label}
@@ -371,6 +372,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
             </button>
           ))}
         </nav>
+        {onShowLogs && <button className="panel-button mb-3" onClick={onShowLogs}><Terminal size={15} /> {t.terminalTitle}</button>}
         {activeTab === "overview" && (
           <div className="space-y-5">
             {!!project.services?.length && (
@@ -522,13 +524,6 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 />
               </div>
             )}
-          </div>
-        )}
-
-        {/* LOGS TAB */}
-        {activeTab === "logs" && (
-          <div className="flex h-[max(420px,calc(100dvh-224px))] min-w-0 flex-col">
-            <LogTerminal projectID={project.projectID} />
           </div>
         )}
 

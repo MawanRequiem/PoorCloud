@@ -1,3 +1,4 @@
+import { ConsoleDock } from "./components/ConsoleDock";
 import { useRecovery } from "./lib/useRecovery";
 import { canNavigate } from "./lib/useUnsavedNavigation";
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
@@ -39,6 +40,8 @@ function App() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [selectedProjectID, setSelectedProjectID] = useState<string | null>(null);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
+  const [logService, setLogService] = useState<string>();
+  const [consoleClosed, setConsoleClosed] = useState(false);
   const [currentView, setCurrentView] = useState<AppView>("dashboard");
   const [confirmStopID, setConfirmStopID] = useState<string | null>(null);
   const selectedProject = projects.find((p) => p.projectID === selectedProjectID);
@@ -262,10 +265,11 @@ function App() {
     }
   };
 
-  const handleSelectProject = (projectID: string) => {
+  const handleSelectProject = (projectID: string, serviceID?: string) => {
     if (!canNavigate()) return;
     setDrawer(false);
     setSelectedProjectID(projectID);
+    setLogService(serviceID);
     setCurrentView("project-detail");
   };
 
@@ -293,7 +297,8 @@ function App() {
         onNavigateDashboard={() => {setDrawer(false); if(canNavigate())setCurrentView("dashboard")}}
       />
 
-      <div inert={drawer}>
+      <div inert={drawer} className={`panel-shell workspace ${sidebarOpen ? "rail-open" : ""}`}>
+      <div className="panel-scroll">
       {loadFailed && (
         <div role="alert" className={`workspace ${sidebarOpen ? 'rail-open' : ''} !min-h-0 flex flex-wrap items-center gap-3 bg-bad/10 px-6 py-3 text-bad-fg`}>
           {t.loadProjectsError}
@@ -316,6 +321,7 @@ function App() {
           onStart={handleStart}
           onStop={handleStopRequest}
           onUpdated={refreshProjects}
+          onShowLogs={() => setConsoleClosed(false)}
         /></Suspense>
       )}
 
@@ -329,11 +335,15 @@ function App() {
           onStart={handleStart}
           onStop={handleStopRequest}
           onRemove={handleRemove}
-          onUpdated={refreshProjects}
+          onStopBatch={async ids => { for (const id of ids) await handleStop(id); }}
+          onLogs={(id, service) => { handleSelectProject(id, service); setConsoleClosed(false); }}
           onAddProject={handleAddProject}
         />
       )}
 
+      </div>
+      <ConsoleDock projects={projects} projectID={currentView === "project-detail" ? selectedProject?.projectID : undefined}
+        serviceID={logService} closed={consoleClosed} onServiceChange={setLogService} onToggle={() => setConsoleClosed(prev => !prev)} />
       </div>
       <ConfirmModal
         open={confirmStopID !== null}
