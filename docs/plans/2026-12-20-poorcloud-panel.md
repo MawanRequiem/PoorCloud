@@ -62,6 +62,8 @@ For native Windows acceptance, build and run on Windows with WebView2, verify li
 
 - P05 in progress. Process output masks known secrets before truncation and buffering. Host rollup logic weights readings by observed time, excludes gaps and missing values, and avoids double-counting clock rollbacks. Desktop now collects host history in bounded daily files, prunes expired days and skips interrupted records; the bridge exposes rollups. Dashboard shows seven-day means and peaks and labels missing readings. Rotated logs retain source and run IDs across sessions with seven-day age, project and global byte budgets; replay merges with recent memory. Service rollups, configurable retention, and event/deployment journals remain open.
 
+- P06 in progress. Ordinary starts and legacy imports stay private even when publishing settings are saved. Bring online remains an explicit publication action and waits for legacy readiness before requesting the tunnel. Multi-service setup and acceptance remain open.
+
 ## Executor prompt
 
 Use the approved decisions and implement P01 only in the first increment. Read the dashboard, application shell, project detail, log terminal, generated bridge and recovery hook before editing. Start by adding an expandable paired-service test and a pin-through-navigation test. Preserve existing recovery consent and Vercel behavior. Label unavailable readings; never port simulated data. Reuse the log viewer and platform hooks. Run the commands above; capture both themes and document next pending package before asking to advance scope.

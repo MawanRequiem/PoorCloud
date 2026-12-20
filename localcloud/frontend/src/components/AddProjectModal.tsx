@@ -5,7 +5,7 @@ import { DropZone } from "../screens/DropZone";
 import { ControlPanel } from "../screens/ControlPanel";
 import { Launching, type LaunchStepStates } from "../screens/Launching";
 import type { ScanResult, RunConfig, ProjectState } from "../types";
-import { StartProject, StopProject, GetProject, RetryPublishing } from "../../wailsjs/go/main/App";
+import { StartProject, StopProject, GetProject } from "../../wailsjs/go/main/App";
 import { EventsOn } from "../../wailsjs/runtime/runtime";
 import { useDialogFocus } from "../lib/useDialogFocus";
 import { useLang, useT } from "../i18n";
@@ -100,15 +100,6 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
       EventsOn("server-health", (d: { projectID?: string }) => {
         if (d?.projectID === launchedProjectID) reconcile(launchedProjectID);
       }),
-      EventsOn("tunnel-status", (d: { projectID?: string; status: string; error?: string }) => {
-        if (d?.projectID === launchedProjectID) {
-          reconcile(launchedProjectID);
-          if (d.status === "FAILED") {
-            setIsFailed(true);
-            setFailedReason(d.error || "Tunnel connection failed");
-          }
-        }
-      }),
       EventsOn("process-exit", (d: { projectID?: string; code: number; reason?: string }) => {
         if (d?.projectID === launchedProjectID) {
           reconcile(launchedProjectID);
@@ -143,23 +134,15 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
   }, [launchedProjectID, step, reconcile, cleanupTimers, isFailed]);
 
   // Compute step statuses from real projectState snapshot
-  const isPublishingEnabled = Boolean(
-    runConfig &&
-      (projectState?.config?.publishing?.mode === "temporary" ||
-        projectState?.config?.publishing?.mode === "named" ||
-        (!projectState?.config && runConfig.port > 0)),
-  );
-
   const steps: LaunchStepStates = {
     validate: "done",
     process: "running",
     health: "pending",
-    publishing: isPublishingEnabled ? "pending" : "skipped",
+    publishing: "skipped",
   };
 
   const procStatus = projectState?.processStatus || projectState?.status || "starting";
   const hlthStatus = projectState?.healthStatus || "unknown";
-  const pubStatus = projectState?.publishingStatus || projectState?.tunnelStatus || "CONNECTING";
 
   if (procStatus === "running") {
     steps.process = "done";
@@ -177,23 +160,7 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
     }
   }
 
-  if (isPublishingEnabled && steps.health === "done") {
-    if (pubStatus === "connected" || pubStatus === "CONNECTED") {
-      steps.publishing = "done";
-    } else if (pubStatus === "failed" || pubStatus === "FAILED") {
-      steps.publishing = "failed";
-    } else {
-      steps.publishing = "running";
-    }
-  }
-
-  const isLaunchDone =
-    steps.validate === "done" &&
-    steps.process === "done" &&
-    steps.health === "done" &&
-    (!isPublishingEnabled || steps.publishing === "done");
-
-  const canRunLocally = steps.process === "done" && steps.health === "done" && steps.publishing === "failed";
+  const isLaunchDone = steps.process === "done" && steps.health === "done";
 
   // Auto-close on complete
   useEffect(() => {
@@ -254,18 +221,12 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
     setFailedReason("");
     try {
       const current = await GetProject(launchedProjectID);
-      if (current.processStatus === "running" || current.status === "running") await RetryPublishing(launchedProjectID);
-      else await StartProject(launchedProjectID);
+      if (current.processStatus !== "running" && current.status !== "running") await StartProject(launchedProjectID);
       reconcile(launchedProjectID);
     } catch (err) {
       setIsFailed(true);
       setFailedReason(String(err));
     }
-  };
-
-  const handleRunLocally = () => {
-    cleanupTimers();
-    onClose();
   };
 
   const handleEditSettings = () => {
@@ -364,13 +325,11 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
                   >
                     <Launching
                       steps={steps}
-                      isPublishingEnabled={isPublishingEnabled}
+                      isPublishingEnabled={false}
                       failedReason={failedReason}
                       isFailed={isFailed}
-                      canRunLocally={canRunLocally}
                       onCancel={close}
                       onRetry={handleRetry}
-                      onRunLocally={handleRunLocally}
                       onEditSettings={handleEditSettings}
                       onViewLogs={handleViewLogs}
                     />

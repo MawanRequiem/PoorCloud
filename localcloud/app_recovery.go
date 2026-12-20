@@ -96,15 +96,20 @@ func (a *App) recoverProject(ctx context.Context, id string) error {
 		}
 		return projects.WaitForProjectOperation(ctx, state.ID)
 	}
-	if err := a.bringOnline(p, nil); err != nil {
+	if err := a.bringOnlineContext(ctx, p, nil); err != nil {
 		return err
 	}
+	return waitForRecoveryHealth(ctx, p)
+}
+
+func waitForRecoveryHealth(ctx context.Context, p *projects.Project) error {
+	id := p.ProjectID
 	wait, cancel := context.WithTimeout(ctx, time.Duration(max(45, p.Config.Health.StartupSeconds))*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		p, err = projects.SnapshotProject(id)
+		p, err := projects.SnapshotProject(id)
 		if err != nil {
 			return err
 		}
@@ -141,6 +146,13 @@ func (a *App) bringProjectsOnline(ids []string, confirm func(string) bool) map[s
 }
 
 func (a *App) bringOnline(p *projects.Project, confirm func(string) bool) error {
+	return a.bringOnlineContext(a.appContext(), p, confirm)
+}
+
+func (a *App) bringOnlineContext(ctx context.Context, p *projects.Project, confirm func(string) bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	id := p.ProjectID
 	if p.NeedsAttention {
 		return fmt.Errorf("review project settings: %s", p.AttentionReason)
@@ -171,7 +183,16 @@ func (a *App) bringOnline(p *projects.Project, confirm func(string) bool) error 
 		_, err := projects.PublishApplicationOperation(id, p.ConfigRevision, cb)
 		return err
 	}
-	return a.startProject(id, confirm)
+	if err := a.startProject(id, confirm); err != nil {
+		return err
+	}
+	if len(p.Config.Services) == 0 && p.Config.Publishing.Mode != projects.PublishingModeOff {
+		if err := waitForRecoveryHealth(ctx, p); err != nil {
+			return err
+		}
+		return a.RetryPublishing(id)
+	}
+	return nil
 }
 
 func (a *App) tunnelStatus(id, status, url string, err error) {

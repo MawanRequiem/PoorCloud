@@ -507,7 +507,7 @@ func TestShutdownAllProjects(t *testing.T) {
 }
 
 // Slice 08: Local-only mode (default) starts the dev server without starting any tunnel.
-func TestLocalOnlyModeStartsNoTunnel(t *testing.T) {
+func TestSavedPublishingDoesNotExposeOrdinaryStart(t *testing.T) {
 	ResetForTesting(t.TempDir())
 
 	projDir := t.TempDir()
@@ -524,7 +524,7 @@ func TestLocalOnlyModeStartsNoTunnel(t *testing.T) {
 	cfg := ProjectConfig{
 		Run:        runCfg,
 		Health:     DefaultHealthConfig(),
-		Publishing: PublishingConfig{Mode: PublishingModeOff},
+		Publishing: PublishingConfig{Mode: PublishingModeTemporary},
 	}
 	id, err := RegisterProjectWithConfig(scan, cfg)
 	if err != nil {
@@ -552,11 +552,8 @@ func TestLocalOnlyModeStartsNoTunnel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.PublishingStatus != "off" {
-		t.Fatalf("expected publishingStatus 'off', got %q", p.PublishingStatus)
-	}
-	if tunnelCalled {
-		t.Fatal("tunnel callback should never be invoked in local-only mode")
+	if p.PublishingStatus != "disconnected" || p.Config.Publishing.Mode != PublishingModeTemporary || tunnelCalled {
+		t.Fatalf("ordinary start exposed saved publication: %q, %v", p.PublishingStatus, tunnelCalled)
 	}
 }
 

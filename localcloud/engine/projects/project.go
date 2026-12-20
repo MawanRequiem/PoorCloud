@@ -601,7 +601,10 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 	project.Status = StatusLaunching
 	project.ProcessStatus = "starting"
 	project.HealthStatus = "checking"
-	project.PublishingStatus = string(project.Config.Publishing.Mode)
+	project.PublishingStatus = "off"
+	if project.Config.Publishing.Mode != PublishingModeOff {
+		project.PublishingStatus = "disconnected"
+	}
 	project.LimitsStatus = "pending"
 	project.RamMB = 0
 	project.CpuPercent = 0
@@ -793,9 +796,6 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 	})
 
 	// Local health probe: checks the loopback port with configured HealthConfig
-	localHealthyCh := make(chan struct{}, 1)
-	var localHealthyOnce sync.Once
-
 	probeInterval := 5 * time.Second
 	probeCfg := process.HealthProbeConfig{
 		Path:           project.Config.Health.Path,
@@ -813,20 +813,8 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 			}
 		}
 		registry.mu.Unlock()
-		if alive {
-			localHealthyOnce.Do(func() {
-				select {
-				case localHealthyCh <- struct{}{}:
-				default:
-				}
-			})
-		}
 		onLifecycle(projectID, "server-health", map[string]interface{}{"alive": alive})
 	})
-
-	if project.Config.Publishing.Mode != PublishingModeOff {
-		return startApplicationPublishing(projectID, runID, localHealthyCh, ApplicationCallbacks{OnTunnelStatus: onTunnelStatus})
-	}
 	return nil
 }
 
