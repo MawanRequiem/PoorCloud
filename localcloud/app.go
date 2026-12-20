@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"localcloud/engine/core"
 	"localcloud/engine/process"
 	"localcloud/engine/projects"
 	"localcloud/engine/scanner"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -86,6 +88,36 @@ func (a *App) PickDirectory() (string, error) {
 	return wailsRuntime.OpenDirectoryDialog(a.appContext(), wailsRuntime.OpenDialogOptions{
 		Title: "Pilih folder proyek",
 	})
+}
+
+// PickEnvironmentImport reads only the file explicitly chosen in the native picker.
+func (a *App) PickEnvironmentImport() (map[string]string, error) {
+	path, err := wailsRuntime.OpenFileDialog(a.appContext(), wailsRuntime.OpenDialogOptions{Title: "Select non-secret environment file", ShowHiddenFiles: true})
+	if err != nil || path == "" {
+		return nil, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("select a regular environment file")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("environment file changed after selection")
+	}
+	const limit = 128 << 10
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > limit {
+		return nil, fmt.Errorf("environment file exceeds 128 KiB")
+	}
+	return projects.ParseEnvironmentImport(data)
 }
 
 // CloneApplication chooses a destination through the native picker before cloning.

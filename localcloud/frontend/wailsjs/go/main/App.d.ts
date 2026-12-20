@@ -108,6 +108,8 @@ export function MarkNotificationsRead():Promise<void>;
 
 export function PickDirectory():Promise<string>;
 
+export function PickEnvironmentImport():Promise<Record<string, string>>;
+
 export function PickImportService():Promise<scanner.ApplicationScanResult>;
 
 export function PrepareGitDeployment(arg1:string,arg2:Array<string>,arg3:string,arg4:string,arg5:number):Promise<projects.GitUpdate>;

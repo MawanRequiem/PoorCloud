@@ -46,6 +46,7 @@ import {
   ListProjectActivity,
   GetSystemInfo,
   LoadConfig,
+  PickEnvironmentImport,
 } from "../../wailsjs/go/main/App";
 import { useT } from "../i18n";
 import type { ProjectState } from "../types";
@@ -996,6 +997,18 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               <h3 className="font-semibold">Environment variables</h3>
               <p className="text-muted">For opted-in services: global defaults, then project values, then service overrides. Store credentials in Vault, not here. Browser builds can expose non-secret values.</p>
               <label className="grid gap-1">Project variables (NAME=value)<textarea rows={3} className="panel-input font-mono" value={environmentDraft} disabled={settingsLocked} onChange={e=>{setEnvironmentReview(undefined);setEnvironmentDraft(e.target.value);}}/></label>
+              <button type="button" className="panel-button" disabled={settingsLocked || settingsSaving} onClick={async()=>{
+                setEnvironmentReviewError('');
+                try {
+                  const current = parseEnvironment(environmentDraft);
+                  const imported = await PickEnvironmentImport();
+                  if (!imported) return;
+                  const keys = new Set(Object.keys(current).map(key=>key.toUpperCase()));
+                  if (Object.keys(imported).some(key=>keys.has(key.toUpperCase()))) throw new Error('Imported keys overlap this draft. Remove those assignments before importing.');
+                  setEnvironmentDraft(formatEnvironment({...current,...imported}));
+                  setEnvironmentReview(undefined);
+                } catch (err) { setEnvironmentReviewError(String(err)); }
+              }}>Import non-secret .env into draft</button>
               {project.config.services.map(service=>{
                 const draft=serviceEnvironments[service.serviceID]??{inherit:!!service.inheritEnvironment,values:formatEnvironment(service.envBindings)};
                 return <fieldset key={service.serviceID} className="space-y-2 rounded-lg border border-line p-3" disabled={settingsLocked}><legend className="px-1 font-semibold">{service.serviceID}</legend>

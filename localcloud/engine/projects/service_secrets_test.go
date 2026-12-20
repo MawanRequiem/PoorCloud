@@ -78,6 +78,18 @@ func TestServiceSecretsUseOwnedOpaqueReferences(t *testing.T) {
 	}
 }
 
+func TestEnvironmentImportAcceptsLiteralAssignmentsOnly(t *testing.T) {
+	got, err := ParseEnvironmentImport([]byte("# config\r\nAPP_MODE=development\r\nLABEL='two words'\r\nEMPTY=\r\n"))
+	if err != nil || len(got) != 3 || got["APP_MODE"] != "development" || got["LABEL"] != "two words" || got["EMPTY"] != "" {
+		t.Fatalf("import = %v, %v", got, err)
+	}
+	for _, invalid := range []string{"X=${TOKEN}", "X=$(command)", "X=ok\nx=duplicate", "VERCEL_TOKEN=private", "X=\"unterminated", "X=foo # comment", "X=a\x00b"} {
+		if _, err := ParseEnvironmentImport([]byte(invalid)); err == nil {
+			t.Fatal("unsupported, duplicate or reserved assignment accepted")
+		}
+	}
+}
+
 func TestServiceEnvironmentOptInOverrides(t *testing.T) {
 	core.SetStorageDir(t.TempDir())
 	t.Cleanup(core.ResetStorageDir)

@@ -161,6 +161,39 @@ func ResolveServiceSecrets(projectID string, service ServiceConfig) (ResolvedSer
 	return result, nil
 }
 
+// ParseEnvironmentImport accepts literal single-line assignments only. It
+// never expands variables or treats the selected file as executable syntax.
+func ParseEnvironmentImport(contents []byte) (map[string]string, error) {
+	bindings := make(map[string]string)
+	for i, line := range strings.Split(string(contents), "\n") {
+		line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if _, duplicate := bindings[key]; !ok || duplicate {
+			return nil, fmt.Errorf("invalid or duplicate assignment on line %d", i+1)
+		}
+		if strings.HasPrefix(value, "'") || strings.HasPrefix(value, "\"") {
+			if len(value) < 2 || value[len(value)-1] != value[0] {
+				return nil, fmt.Errorf("unterminated value on line %d", i+1)
+			}
+			value = value[1 : len(value)-1]
+		} else if strings.ContainsAny(value, " \t#") {
+			return nil, fmt.Errorf("quote literal whitespace or # on line %d", i+1)
+		}
+		if strings.ContainsAny(value, "'$`\"\\\x00\r\n") {
+			return nil, fmt.Errorf("unsupported value syntax on line %d", i+1)
+		}
+		bindings[key] = value
+	}
+	if err := core.ValidateEnvironment(bindings); err != nil {
+		return nil, err
+	}
+	return bindings, nil
+}
+
 func serviceEnvironment(projectID string, service ServiceConfig, includeSecrets bool) (map[string]string, []string, error) {
 	env := make(map[string]string, len(service.EnvBindings))
 	merge := func(values map[string]string) {

@@ -198,6 +198,10 @@ export function PickDirectory() {
   return window['go']['main']['App']['PickDirectory']();
 }
 
+export function PickEnvironmentImport() {
+  return window['go']['main']['App']['PickEnvironmentImport']();
+}
+
 export function PickImportService() {
   return window['go']['main']['App']['PickImportService']();
 }
