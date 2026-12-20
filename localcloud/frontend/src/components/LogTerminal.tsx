@@ -1,12 +1,18 @@
 import React, { useState, useEffect, useRef } from "react";
 import { FixedSizeList } from "react-window";
 import { EventsOn } from "../../wailsjs/runtime/runtime";
+import { GetProjectLogs } from "../../wailsjs/go/main/App";
 import { useT } from "../i18n";
 
 interface LogEntry {
   raw: string;
   timestamp: string;
+  seq?: number;
 }
+
+export const mergeLogs = (history:LogEntry[],live:LogEntry[]):LogEntry[] => {
+ const seen=new Set<number>();return [...history,...live].filter(entry=>{if(entry.seq===undefined)return true;if(seen.has(entry.seq))return false;seen.add(entry.seq);return true}).sort((a,b)=>(a.seq??Number.MAX_SAFE_INTEGER)-(b.seq??Number.MAX_SAFE_INTEGER)).slice(-1000);
+};
 
 const parseLogLine = (line: string): LogEntry => {
   const now = new Date();
@@ -32,12 +38,18 @@ const LogLine: React.FC<{ style: React.CSSProperties; entry: LogEntry }> = ({
     return "text-gray-300";
   };
 
+  const copyLine = () => {
+    navigator.clipboard?.writeText(entry.raw);
+  };
+
   return (
     <div
       style={style}
-      className="flex gap-3 px-4 font-mono text-[11px] leading-6 overflow-hidden text-ellipsis whitespace-nowrap hover:bg-gray-800/30 transition-colors border-b border-gray-900/10"
+      onClick={copyLine}
+      title="Click to copy log line"
+      className="flex gap-3 px-4 font-mono text-[11px] leading-6 overflow-x-auto text-ellipsis whitespace-pre hover:bg-gray-800/30 transition-colors border-b border-gray-900/10 cursor-pointer"
     >
-      <span className="text-gray-600 select-none min-w-[50px]">{entry.timestamp}</span>
+      <span className="text-gray-600 select-none min-w-[50px] shrink-0">{entry.timestamp}</span>
       <span className={getLineColor(entry.raw)}>{entry.raw}</span>
     </div>
   );
@@ -69,16 +81,47 @@ export const LogTerminal: React.FC<LogTerminalProps> = ({ projectID }) => {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     setLogs([]);
-    const unsubscribe = EventsOn("process-log", (data: { projectID: string; lines: string[] }) => {
+    if (projectID) {
+      GetProjectLogs(projectID)
+        .then((entries) => {
+          if (cancelled) return;
+          if (entries && entries.length > 0) {
+            const mapped: LogEntry[] = entries.map((e) => {
+              const d = new Date(e.timestamp);
+              const timeStr = d.toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+                hour12: false,
+              });
+              return { raw: e.text, timestamp: timeStr, seq: e.seq };
+            });
+            setLogs(previous => mergeLogs(mapped,previous));
+          } else {
+            // Preserve live records received while history was loading.
+          }
+        })
+        .catch(() => {
+          // Live logging remains usable if history cannot be loaded.
+        });
+    } else {
+      setLogs([]);
+    }
+
+    const unsubscribe = EventsOn("process-log", (data: { projectID: string; lines: string[]; entries?: {text:string;seq:number;timestamp:number}[] }) => {
       if (projectID && data.projectID !== projectID) return;
       setLogs((prev) => {
-        const newLogs = [...prev, ...(data.lines || []).map((line) => parseLogLine(line))];
-        return newLogs.slice(-1000);
+        const incoming = data.entries?.map(e => ({...parseLogLine(e.text),seq:e.seq})) ?? (data.lines || []).map(parseLogLine);
+        return mergeLogs(prev,incoming);
       });
     });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [projectID]);
 
   useEffect(() => {
@@ -110,7 +153,7 @@ export const LogTerminal: React.FC<LogTerminalProps> = ({ projectID }) => {
   return (
     <div
       ref={containerRef}
-      className="flex-1 w-full flex flex-col bg-gray-950/80 border border-gray-900 rounded-xl overflow-hidden shadow-inner"
+      className="flex-1 w-full flex flex-col bg-gray-950 border border-gray-900 rounded-xl overflow-hidden"
     >
       <div className="flex justify-between items-center px-4 py-2 border-b border-gray-900 bg-gray-950/90 select-none">
         <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider font-mono">
@@ -154,7 +197,11 @@ export const LogTerminal: React.FC<LogTerminalProps> = ({ projectID }) => {
       <div className="flex-1 w-full bg-gray-950/40 p-1">
         {logs.length === 0 ? (
           <div className="h-full flex items-center justify-center text-xs text-gray-600 font-mono italic">
-            {visible.length === 0 && logs.length > 0 ? "∅" : t.waitingLogs}
+            {t.waitingLogs}
+          </div>
+        ) : visible.length === 0 ? (
+          <div className="h-full flex items-center justify-center text-xs text-gray-600 font-mono italic">
+            {t.noMatchingLogs}
           </div>
         ) : (
           <FixedSizeList

@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
 import { motion } from "framer-motion";
-import { FolderOpen, FolderPlus, AlertCircle, Download, Loader2 } from "lucide-react";
+import { FolderOpen, FolderPlus, AlertCircle, Download, Loader2, RefreshCw } from "lucide-react";
 import { ScanProject, DownloadBunPortable, PickDirectory } from "../../wailsjs/go/main/App";
 import { EventsOn, OnFileDrop, OnFileDropOff } from "../../wailsjs/runtime/runtime";
 import { pushToast } from "../lib/toast";
@@ -215,23 +215,33 @@ export function DropZone({ onScanned }: DropZoneProps) {
             <p className="text-[11px] text-warn/80 mt-1 font-mono">
               {t.runtimeMissingBody}
             </p>
-            <button
-              onClick={handleDownloadBun}
-              disabled={downloadingBun}
-              className="mt-3 flex items-center gap-2 px-4 py-2 bg-warn/20 hover:bg-warn/30 border border-warn/40 rounded-lg text-xs font-bold text-warn-fg transition-all cursor-pointer disabled:opacity-50"
-            >
-              {downloadingBun ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  {t.downloading} {bunProgress}%
-                </>
-              ) : (
-                <>
-                  <Download className="w-3.5 h-3.5" />
-                  {t.downloadBun}
-                </>
-              )}
-            </button>
+            <div className="mt-3 flex gap-2">
+              <button
+                onClick={handleDownloadBun}
+                disabled={downloadingBun}
+                className="flex items-center gap-2 px-4 py-2 bg-warn/20 hover:bg-warn/30 border border-warn/40 rounded-lg text-xs font-bold text-warn-fg transition-all cursor-pointer disabled:opacity-50"
+              >
+                {downloadingBun ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    {t.downloading} {bunProgress}%
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-3.5 h-3.5" />
+                    {t.downloadBun}
+                  </>
+                )}
+              </button>
+              <button
+                onClick={() => path && handleScan(path)}
+                disabled={downloadingBun || scanning}
+                className="flex items-center gap-1.5 px-3 py-2 bg-surface hover:bg-line/40 border border-line rounded-lg text-xs font-medium text-muted transition-all cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                {t.retry}
+              </button>
+            </div>
           </div>
         </motion.div>
       )}

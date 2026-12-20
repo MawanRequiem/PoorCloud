@@ -1,19 +1,21 @@
-import { useState, useEffect, useCallback } from "react";
+import { useRecovery } from "./lib/useRecovery";
+import { canNavigate } from "./lib/useUnsavedNavigation";
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
 import { Sidebar } from "./components/Sidebar";
-import { SettingsPanel } from "./components/SettingsPanel";
+import { Settings } from "./screens/Settings";
 import { AddProjectModal } from "./components/AddProjectModal";
 import { Toasts } from "./components/Toast";
 import { Dashboard } from "./screens/Dashboard";
-import { ProjectDetail } from "./screens/ProjectDetail";
+const ProjectDetail = lazy(() => import("./screens/ProjectDetail").then(m => ({default:m.ProjectDetail})));
 import { ConfirmModal } from "./components/ConfirmModal";
 import { OOMModal } from "./components/OOMModal";
-import type { ProjectState, ScanResult, RunConfig } from "./types";
+import type { ProjectState, ScanResult } from "./types";
 import {
   ListProjects,
   StartProject,
   StopProject,
   RemoveProject,
-  RegisterAndStartProject,
+  RegisterAndStartProjectWithConfig,
   InstallCloudflared,
 } from "../wailsjs/go/main/App";
 import { EventsOn } from "../wailsjs/runtime/runtime";
@@ -28,18 +30,20 @@ function isCloudflaredMissing(err?: string): boolean {
   return /cloudflared (binary )?not found/i.test(err);
 }
 
+type AppView = "dashboard" | "project-detail" | "settings";
+
 function App() {
   const t = useT();
   const [projects, setProjects] = useState<ProjectState[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [selectedProjectID, setSelectedProjectID] = useState<string | null>(null);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [currentView, setCurrentView] = useState<AppView>("dashboard");
   const [confirmStopID, setConfirmStopID] = useState<string | null>(null);
   const selectedProject = projects.find((p) => p.projectID === selectedProjectID);
   // Pinned-open by default; the chevron collapses it. Choice persists.
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(
-    () => localStorage.getItem("lc-sidebar-open") !== "false",
+    () => !window.matchMedia("(max-width: 540px)").matches && localStorage.getItem("lc-sidebar-open") !== "false",
   );
   const toggleSidebar = () => {
     setSidebarOpen((prev) => {
@@ -48,9 +52,13 @@ function App() {
     });
   };
 
-  // OOM state
-  const [oomOpen, setOomOpen] = useState(false);
-  const [oomMemoryLimit, setOomMemoryLimit] = useState(0);
+  // OOM recovery state: strictly targeted to the affected project & run
+  interface OOMRecovery {
+    projectID: string;
+    runID: string;
+    memoryLimit: number;
+  }
+  const [oomRecovery, setOomRecovery] = useState<OOMRecovery | null>(null);
 
   useEffect(() => {
     refreshProjects();
@@ -94,28 +102,46 @@ function App() {
       refreshProjects();
     });
 
-    const unsubOOM = EventsOn("process-oom", (data: { memoryLimit: number }) => {
-      setOomMemoryLimit(data.memoryLimit || 0);
-      setOomOpen(true);
+    const unsubOOM = (data: { projectID?: string; runID?: string; memoryLimit?: number }) => {
+      if (data?.projectID) {
+        setOomRecovery({
+          projectID: data.projectID,
+          runID: data.runID || "",
+          memoryLimit: data.memoryLimit || 0,
+        });
+      }
       refreshProjects();
-    });
+    };
+    const unsubOOMListener = EventsOn("process-oom", unsubOOM);
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleRefresh = () => { if (!refreshTimer) refreshTimer = setTimeout(() => {refreshTimer=undefined; void refreshProjects();}, 150); };
+    const stateSubscriptions = ["application-ready", "frontend-status", "server-health", "process-limits", "resource-usage"].map(event => EventsOn(event, scheduleRefresh));
 
     return () => {
+      stateSubscriptions.forEach(unsub => unsub());
+      if (refreshTimer) clearTimeout(refreshTimer);
       unsubTunnel();
       unsubExit();
       unsubStarted();
-      unsubOOM();
+      unsubOOMListener();
     };
   }, [t]);
 
+  const refreshSequence = useRef(0);
   const refreshProjects = async () => {
+    const request = ++refreshSequence.current;
     try {
       const list = await ListProjects();
-      setProjects(list || []);
+      if (request === refreshSequence.current) {
+        setProjects(list || []);
+        setLoaded(true);
+      }
     } catch {
       // Wails bindings may not be regenerated yet during dev
     }
   };
+
+  const recovery = useRecovery(projects, loaded, refreshProjects);
 
   const installCloudflared = async () => {
     const busyId = pushToast("info", t.installingCf, { ttlMs: 0 });
@@ -136,10 +162,55 @@ function App() {
 
   const handleAddProjectComplete = async (
     scan: ScanResult,
-    config: RunConfig,
+    config: any,
   ): Promise<string | null> => {
     try {
-      const id = await RegisterAndStartProject(scan as any, config);
+      const pubMode =
+        config.publishingMode ||
+        (config.tunnelMode === "permanent"
+          ? "named"
+          : config.tunnelMode === "ephemeral"
+          ? "temporary"
+          : "off");
+
+      const fullConfig = {
+        run: {
+          projectPath: scan.projectPath,
+          runtime: config.runtime || (scan.hasBun ? "bun" : "node"),
+          scriptName: config.scriptName || scan.devCommand || "dev",
+          port: config.port || scan.defaultPort || 3000,
+          memoryMB: config.memoryMB || 1024,
+          cpuCores: config.cpuCores || 2,
+        },
+        health: {
+          path: config.healthPath || "/",
+          expectedStatus: config.healthStatus || 200,
+          startupSeconds: config.healthStartup || 45,
+        },
+        publishing: {
+          mode: pubMode,
+          connectionID: pubMode === "named" ? (config.cfConnectionID || "") : "",
+          hostname: pubMode === "named" ? (config.cfDomain || config.hostname || "").trim() : "",
+          ownedTunnel: false,
+          ownedDNS: false,
+        },
+        frontend:
+          config.vercelSync && config.vercelProject
+            ? {
+                connectionID: config.vercelConnectionID || "",
+                projectID: config.vercelProject.trim(),
+                teamID: config.vercelTeam ? config.vercelTeam.trim() : "",
+                target: "preview",
+                branch: "",
+                envKey: config.vercelEnvKey || "NEXT_PUBLIC_API_URL",
+                requestMode: "browser",
+                origin: "",
+                autoSync: false,
+              }
+            : undefined,
+      };
+
+      const id = await RegisterAndStartProjectWithConfig(scan as any, fullConfig as any);
       await refreshProjects();
       return id;
     } catch (err) {
@@ -176,7 +247,7 @@ function App() {
       await RemoveProject(projectID);
       if (selectedProjectID === projectID) {
         setSelectedProjectID(null);
-        setDetailOpen(false);
+        setCurrentView("dashboard");
       }
       await refreshProjects();
     } catch (err) {
@@ -185,12 +256,9 @@ function App() {
   };
 
   const handleSelectProject = (projectID: string) => {
-    if (selectedProjectID === projectID && detailOpen) {
-      setDetailOpen(false);
-      return;
-    }
+    if (!canNavigate()) return;
     setSelectedProjectID(projectID);
-    setDetailOpen(true);
+    setCurrentView("project-detail");
   };
 
   return (
@@ -202,35 +270,48 @@ function App() {
         onToggle={toggleSidebar}
         onSelectProject={handleSelectProject}
         onAddProject={handleAddProject}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => {if(canNavigate())setCurrentView("settings")}}
+        onNavigateDashboard={() => {if(canNavigate())setCurrentView("dashboard")}}
       />
 
-      {detailOpen && selectedProject && (
-        <ProjectDetail
-          project={selectedProject}
+      {currentView === "settings" && (
+        <Settings
           sidebarOpen={sidebarOpen}
-          onBack={() => setDetailOpen(false)}
-          onStart={handleStart}
-          onStop={handleStopRequest}
+          onBack={() => setCurrentView("dashboard")}
+          projects={projects}
         />
       )}
 
-      {!detailOpen && (
-      <Dashboard
-        sidebarOpen={sidebarOpen}
-        projects={projects}
-        onSelectProject={handleSelectProject}
-        onStart={handleStart}
-        onStop={handleStopRequest}
-        onRemove={handleRemove}
-        onUpdated={refreshProjects}
-        onAddProject={handleAddProject}
-      />
+      {currentView === "project-detail" && selectedProject && (
+        <Suspense fallback={<p className="p-6">Loading project…</p>}><ProjectDetail
+          project={selectedProject}
+          sidebarOpen={sidebarOpen}
+          onBack={() => setCurrentView("dashboard")}
+          onStart={handleStart}
+          onStop={handleStopRequest}
+          onUpdated={refreshProjects}
+        /></Suspense>
+      )}
+
+      {currentView === "dashboard" && (
+        <Dashboard
+          recovery={recovery}
+          sidebarOpen={sidebarOpen}
+          projects={projects}
+          onSelectProject={handleSelectProject}
+          onStart={handleStart}
+          onStop={handleStopRequest}
+          onRemove={handleRemove}
+          onUpdated={refreshProjects}
+          onAddProject={handleAddProject}
+        />
       )}
 
       <ConfirmModal
         open={confirmStopID !== null}
-        title={t.confirmStopTitle(selectedProject?.name || t.untitled)}
+        title={t.confirmStopTitle(
+          projects.find((p) => p.projectID === confirmStopID)?.name || t.untitled,
+        )}
         body={t.confirmStopBody}
         onConfirm={() => {
           if (confirmStopID) handleStop(confirmStopID);
@@ -243,23 +324,21 @@ function App() {
         open={addProjectOpen}
         onComplete={handleAddProjectComplete}
         onClose={() => setAddProjectOpen(false)}
-      />
-
-      <SettingsPanel
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        onViewProject={(id) => handleSelectProject(id)}
       />
 
       <OOMModal
-        open={oomOpen}
-        memoryLimit={oomMemoryLimit}
+        open={oomRecovery !== null}
+        memoryLimit={oomRecovery?.memoryLimit || 0}
         onRestart={() => {
-          setOomOpen(false);
-          if (selectedProjectID) handleStart(selectedProjectID);
+          if (oomRecovery) handleStart(oomRecovery.projectID);
+          setOomRecovery(null);
         }}
         onChangeSettings={() => {
-          setOomOpen(false);
-          setSettingsOpen(true);
+          if (oomRecovery) {
+            handleSelectProject(oomRecovery.projectID);
+          }
+          setOomRecovery(null);
         }}
       />
 

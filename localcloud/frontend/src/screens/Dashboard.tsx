@@ -1,12 +1,13 @@
-import React, { useEffect, useRef } from "react";
+import React from "react";
 import { motion } from "framer-motion";
-import { Plus, Box } from "lucide-react";
+import type { useRecovery } from "../lib/useRecovery";
+import { Plus, Box, Rocket } from "lucide-react";
 import { ProjectCard } from "../components/ProjectCard";
 import { useT } from "../i18n";
-import { animate, stagger } from "animejs";
 import type { ProjectState } from "../types";
 
 interface DashboardProps {
+  recovery: ReturnType<typeof useRecovery>;
   sidebarOpen: boolean;
   projects: ProjectState[];
   onSelectProject: (projectID: string) => void;
@@ -18,6 +19,7 @@ interface DashboardProps {
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
+  recovery,
   sidebarOpen,
   projects,
   onSelectProject,
@@ -28,32 +30,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onAddProject,
 }) => {
   const t = useT();
-  const rootRef = useRef<HTMLDivElement>(null);
-  const prevCount = useRef(0);
-
-  // Anime.js v4: staggered entrance when a card joins the grid
-  // (keyed on count so live stat refreshes never re-trigger it).
-  useEffect(() => {
-    if (projects.length === 0 || projects.length === prevCount.current) {
-      prevCount.current = projects.length;
-      return;
-    }
-    prevCount.current = projects.length;
-    const els = rootRef.current?.querySelectorAll(".project-card");
-    if (!els?.length) return;
-    const anim = animate(els, {
-      opacity: [0, 1],
-      translateY: [16, 0],
-      delay: stagger(60),
-      duration: 420,
-      ease: "outExpo",
-    });
-  }, [projects.length]);
 
   return (
-    <div className={`flex-1 min-h-screen bg-bg text-fg transition-[margin] duration-200 ${sidebarOpen ? "ml-[220px]" : "ml-[56px]"}`}>
+    <div className={`flex-1 min-h-screen bg-bg text-fg transition-[margin] duration-200 ${sidebarOpen ? "ml-[56px] min-[541px]:ml-[220px]" : "ml-[56px]"}`}>
       {/* Header */}
-      <div className="flex items-center justify-between px-6 py-4 border-b border-line bg-bg/80 backdrop-blur-sm sticky top-0 z-10">
+      <div className="flex flex-wrap gap-3 items-center justify-between px-6 py-4 border-b border-line bg-bg sticky top-0 z-10">
         <div>
           <h1 className="text-lg font-bold tracking-tight text-fg">
             LocalCloud
@@ -71,7 +52,28 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </button>
       </div>
 
-      <div className="p-6">
+      <div className="p-4 sm:p-6">
+        {(projects.length > 0 || recovery.login || recovery.error) && (
+          <section aria-label={t.recoveryLabel} className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line pb-4 text-xs">
+            <button
+              onClick={recovery.start}
+              disabled={recovery.busy || !recovery.selected.length}
+              aria-busy={recovery.busy}
+              className="group flex min-h-11 items-center gap-2 rounded-xl bg-fg px-4 font-bold text-bg disabled:opacity-50 enabled:cursor-pointer motion-safe:transition-transform motion-safe:enabled:active:scale-95"
+            >
+              <Rocket aria-hidden className="size-4 motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-1 motion-safe:group-hover:rotate-12" />
+              {recovery.busy ? t.starting : t.bringOnline}
+              <span className="rounded-md bg-bg/15 px-2 py-1 tabular-nums">{recovery.selected.length}</span>
+            </button>
+            <label className="flex min-h-11 cursor-pointer items-center gap-2">
+              <input type="checkbox" className="size-4 shrink-0 accent-accent" checked={!!recovery.login}
+                disabled={recovery.login === undefined} onChange={e => recovery.toggleLogin(e.target.checked)} />
+              {t.loginRecovery}
+            </label>
+            <p className="w-full text-muted">{t.recoveryHint}</p>
+            {recovery.error && <p role="alert" className="w-full break-words text-bad-fg">{recovery.error}</p>}
+          </section>
+        )}
         {/* Empty State */}
         {projects.length === 0 && (
           <motion.div
@@ -103,6 +105,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <ProjectCard
                 key={project.projectID}
                 project={project}
+                isSelected={recovery.selected.includes(project.projectID)}
+                onToggleRecovery={recovery.toggle}
+                feedback={recovery.feedback[project.projectID]}
                 onStart={onStart}
                 onStop={onStop}
                 onRemove={onRemove}

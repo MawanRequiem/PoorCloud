@@ -1,12 +1,12 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import { Copy, ExternalLink, Play, Square, Trash2, AlertTriangle, WifiOff, Pencil } from "lucide-react";
-import { AreaChart, Area, ResponsiveContainer } from "recharts";
+
 import { EventsOn, BrowserOpenURL } from "../../wailsjs/runtime/runtime";
 import { StatusDot } from "./StatusDot";
 import { EditRunModal } from "./EditRunModal";
 import { useT } from "../i18n";
-import type { ProjectState, ResourceUsageEvent, TunnelStatusEvent, ProcessOOMEvent, ServerHealthEvent } from "../types";
+import type { ProjectState, TunnelStatusEvent, ProcessOOMEvent, ServerHealthEvent } from "../types";
 
 interface ProjectCardProps {
   project: ProjectState;
@@ -15,6 +15,8 @@ interface ProjectCardProps {
   onRemove: (projectID: string) => void;
   onUpdated: () => void;
   isSelected?: boolean;
+  onToggleRecovery: (id: string) => void;
+  feedback?: { message: string; error: boolean };
   onSelect: (projectID: string) => void;
 }
 
@@ -25,12 +27,14 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   onRemove,
   onUpdated,
   isSelected = false,
+  onToggleRecovery,
+  feedback,
   onSelect,
 }) => {
   const t = useT();
   const [editing, setEditing] = useState(false);
-  const [ramHistory, setRamHistory] = useState<{ v: number; t: number }[]>([]);
-  const [cpuHistory, setCpuHistory] = useState<{ v: number; t: number }[]>([]);
+
+
   const [tunnelData, setTunnelData] = useState({
     status: project.tunnelStatus,
     url: project.tunnelURL,
@@ -42,24 +46,20 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   const [alive, setAlive] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
   const [showRemove, setShowRemove] = useState(false);
+  const previousRunID = useRef(project.runID);
 
   useEffect(() => {
-    const unsub1 = EventsOn("resource-usage", (data: ResourceUsageEvent) => {
-      if (data.projectID !== project.projectID) return;
-      const ts = data.timestamp || Date.now();
-      setRamHistory((prev) => [...prev, { v: data.ramMB, t: ts }].slice(-60));
-      setCpuHistory((prev) => [...prev, { v: data.cpuPercent, t: ts }].slice(-60));
-    });
-
     const unsub2 = EventsOn("tunnel-status", (data: TunnelStatusEvent) => {
       if (data.projectID !== project.projectID) return;
-      setTunnelData({
+      setTunnelData((previous) => ({
         status: data.status,
-        url: data.url || tunnelData.url,
+        url: data.url || previous.url,
         error: data.error || "",
-      });
-      if (data.status === "FAILED" || data.status === "DISCONNECTED") {
+      }));
+      if (data.status === "FAILED") {
         setHasTunnelError(true);
+      } else if (data.status === "CONNECTED" || data.status === "CONNECTING" || data.status === "RECONNECTING" || data.status === "DISCONNECTED") {
+        setHasTunnelError(false);
       }
     });
 
@@ -74,13 +74,33 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
     });
 
     return () => {
-      unsub1();
+
       unsub2();
       unsub3();
       unsub4();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.projectID]);
+
+  // Keep the card aligned with the authoritative registry snapshot after a
+  // stop/restart. Event handlers intentionally use functional state updates so
+  // a later status event cannot restore an obsolete URL from a stale closure.
+  useEffect(() => {
+    const running = project.status === "running" || project.processStatus === "running";
+    const runChanged = previousRunID.current !== project.runID;
+    previousRunID.current = project.runID;
+    if (runChanged) {
+      setHasOOM(false);
+      setHasTunnelError(false);
+    }
+    setTunnelData((previous) => ({
+      status: project.tunnelStatus || (running && !runChanged ? previous.status : (running ? "CONNECTING" : "DISCONNECTED")),
+      url: project.tunnelURL || (running && !runChanged ? previous.url : ""),
+      error: running ? previous.error : "",
+    }));
+    if (!running) setAlive(null);
+    if (project.tunnelStatus === "CONNECTED") setHasTunnelError(false);
+  }, [project.runID, project.status, project.processStatus, project.tunnelStatus, project.tunnelURL]);
 
   const handleCopy = async () => {
     const url = tunnelData.url;
@@ -96,7 +116,9 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
     if (tunnelData.url) BrowserOpenURL(tunnelData.url);
   };
 
-  const isRunning = project.status === "running";
+  const isStarting = project.processStatus === "starting" || project.status === "launching";
+  const isStopping = project.processStatus === "stopping";
+  const isRunning = (project.status === "running" || project.processStatus === "running") && !isStopping;
   // Truthful default: a started process is CONNECTING until an event proves otherwise.
   const tunnelStatus = isRunning
     ? tunnelData.status || "CONNECTING"
@@ -111,7 +133,6 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
           : t.tunnelDisconnected;
 
   // Process indicator: alive per the port probe, not just "process exists".
-  const serverAlive = isRunning && alive !== false;
   const serverLabel = !isRunning
     ? t.serverDown
     : alive === false
@@ -130,15 +151,24 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.95 }}
       onClick={() => onSelect(project.projectID)}
-      className={`relative bg-surface/60 border rounded-xl p-4 backdrop-blur-md cursor-pointer transition-all ${
+      className={`relative bg-surface border rounded-xl p-4 cursor-pointer transition-all ${
         isSelected
-          ? "border-accent shadow-[0_0_15px_rgba(99,102,241,0.1)]"
+          ? "border-accent"
           : "border-line hover:border-line-strong"
       }`}
     >
       {/* Health Badges */}
-      {(hasOOM || hasTunnelError) && (
+      {(hasOOM || hasTunnelError || project.needsAttention) && (
         <div className="absolute top-2 right-2 flex gap-1">
+          {project.needsAttention && (
+            <span
+              className="flex items-center gap-1 rounded-md border border-warn/30 bg-warn/10 px-1.5 py-0.5"
+              title={project.attentionReason || t.projectNeedsAttention}
+            >
+              <AlertTriangle className="h-2.5 w-2.5 text-warn" />
+              <span className="font-mono text-[8px] font-bold uppercase text-warn-fg">{t.projectNeedsAttention}</span>
+            </span>
+          )}
           {hasOOM && (
             <span className="flex items-center gap-1 bg-bad/10 border border-bad/30 rounded-md px-1.5 py-0.5">
               <AlertTriangle className="w-2.5 h-2.5 text-bad" />
@@ -203,33 +233,21 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       {/* Mini Sparklines */}
       {isRunning && (
         <div className="grid grid-cols-2 gap-2 mb-3">
-          <div className="h-8 bg-bg/50 rounded-lg overflow-hidden">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={ramHistory}>
-                <defs>
-                  {/* Unique gradient id per card: duplicate SVG ids across
-                      cards resolve to the first one in the DOM. */}
-                  <linearGradient id={`ramGrad-${project.projectID}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#6366f1" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <Area type="monotone" dataKey="v" stroke="#6366f1" fill={`url(#ramGrad-${project.projectID})`} strokeWidth={1} isAnimationActive={false} dot={false} />
-              </AreaChart>
-            </ResponsiveContainer>
+          <div className="rounded-lg bg-bg/50 px-2 py-1.5" aria-label={`Memory ${project.ramMB} MB of ${project.memoryLimitMB || 1024} MB`}>
+            <div className="flex items-center justify-between font-mono text-[9px] text-muted">
+              <span>RAM</span><span>{project.ramMB} / {project.memoryLimitMB || 1024} MB</span>
+            </div>
+            <div className="mt-1 h-1 overflow-hidden rounded-full bg-line">
+              <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${Math.min(100, Math.max(0, (project.ramMB / (project.memoryLimitMB || 1024)) * 100))}%` }} />
+            </div>
           </div>
-          <div className="h-8 bg-bg/50 rounded-lg overflow-hidden">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={cpuHistory}>
-                <defs>
-                  <linearGradient id={`cpuGrad-${project.projectID}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <Area type="monotone" dataKey="v" stroke="#10b981" fill={`url(#cpuGrad-${project.projectID})`} strokeWidth={1} isAnimationActive={false} dot={false} />
-              </AreaChart>
-            </ResponsiveContainer>
+          <div className="rounded-lg bg-bg/50 px-2 py-1.5" aria-label={`CPU ${project.cpuPercent.toFixed(0)} percent`}>
+            <div className="flex items-center justify-between font-mono text-[9px] text-muted">
+              <span>CPU</span><span>{project.cpuPercent.toFixed(0)}%</span>
+            </div>
+            <div className="mt-1 h-1 overflow-hidden rounded-full bg-line">
+              <div className="h-full rounded-full bg-ok transition-[width]" style={{ width: `${Math.min(100, Math.max(0, project.cpuPercent))}%` }} />
+            </div>
           </div>
         </div>
       )}
@@ -238,13 +256,44 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       <div className="flex items-center justify-between text-[9px] font-mono text-faint mb-3">
         <span>{t.portLabel} :{project.port}</span>
         <span className="text-accent">
-          {isRunning ? `${project.ramMB}MB / ${project.cpuPercent.toFixed(0)}% CPU` : t.statusStopped}
+          {isRunning ? `${project.ramMB}MB / ${project.cpuPercent.toFixed(0)}% CPU` : project.processStatus === "partial" ? "Partially running" : t.statusStopped}
         </span>
+      </div>
+
+      <label onClick={e => e.stopPropagation()} className="mb-2 flex min-h-10 cursor-pointer items-center gap-2 border-t border-line text-xs">
+        <input type="checkbox" checked={isSelected} className="size-4 accent-accent"
+          aria-label={t.selectRecovery(project.name || t.untitled)} onChange={() => onToggleRecovery(project.projectID)} />
+        {t.recoveryLabel}
+      </label>
+      <div role="status" aria-atomic="true">
+        {project.config?.frontend?.autoSync && project.deployment && (
+          <p className="mb-2 text-xs [overflow-wrap:anywhere]">Vercel · {project.deployment.status}{project.deployment.error && `: ${project.deployment.error}`}</p>
+        )}
+        {feedback && (feedback.error || !isRunning) && <p className={`mb-3 text-xs [overflow-wrap:anywhere] ${feedback.error ? "text-bad-fg" : "text-muted"}`}>
+          <span className="sr-only">{project.name}: </span>
+          {feedback.error && `${t.statusError}: `}{feedback.message || t.recoveryRequested}
+        </p>}
       </div>
 
       {/* Actions */}
       <div className="flex gap-2">
-        {isRunning ? (
+        {isStarting ? (
+          <button
+            disabled
+            className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-accent/10 border border-accent/20 rounded-lg text-[10px] font-bold font-mono text-accent opacity-75 cursor-not-allowed"
+          >
+            <span className="h-3 w-3 border-2 border-accent border-t-transparent rounded-full animate-spin" />
+            {t.starting}
+          </button>
+        ) : isStopping ? (
+          <button
+            disabled
+            className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-bad/10 border border-bad/20 rounded-lg text-[10px] font-bold font-mono text-bad opacity-75 cursor-not-allowed"
+          >
+            <span className="h-3 w-3 border-2 border-bad border-t-transparent rounded-full animate-spin" />
+            {t.stopping}
+          </button>
+        ) : isRunning || project.processStatus === "partial" ? (
           <button
             onClick={(e) => { e.stopPropagation(); onStop(project.projectID); setHasOOM(false); setHasTunnelError(false); }}
             className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-bad/10 hover:bg-bad/20 border border-bad/20 rounded-lg text-[10px] font-bold font-mono text-bad transition-all cursor-pointer"

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
+  AlertTriangle,
   Play,
   Database,
   Globe,
@@ -8,7 +9,8 @@ import {
   Cpu,
   HardDrive,
 } from "lucide-react";
-import { GetSystemInfo, LoadConfig, SaveConfig, StoreCredential, IsPortBusy, ListProjects } from "../../wailsjs/go/main/App";
+import { GetSystemInfo, LoadConfig, SaveConfig, ConnectProvider, IsPortBusy, ListProjects, ListConnections } from "../../wailsjs/go/main/App";
+import type { core } from "../../wailsjs/go/models";
 import { useT } from "../i18n";
 
 interface ScanResult {
@@ -40,19 +42,28 @@ export interface RunConfig {
   cfAccount: string;
   cfDomain: string;
   cfTunnelName: string;
+  cfConnectionID?: string;
+  vercelConnectionID?: string;
 }
 
 interface ControlPanelProps {
   scan: ScanResult;
   onGoLive: (config: RunConfig) => void;
+  initialConfig?: Partial<RunConfig>;
 }
 
-export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
+export function ControlPanel({ scan, onGoLive, initialConfig }: ControlPanelProps) {
   const t = useT();
   const [systemRAM, setSystemRAM] = useState(4096);
   const [cpuMax, setCpuMax] = useState(4);
   const [portInvalid, setPortInvalid] = useState(false);
   const [portConflict, setPortConflict] = useState<number | null>(null);
+
+  const [cfConnections, setCfConnections] = useState<core.ProviderConnection[]>([]);
+  const [selectedCfConnID, setSelectedCfConnID] = useState<string>(initialConfig?.cfConnectionID || "__new__");
+  const [vercelConnections, setVercelConnections] = useState<core.ProviderConnection[]>([]);
+  const [selectedVercelConnID, setSelectedVercelConnID] = useState<string>(initialConfig?.vercelConnectionID || "__new__");
+  const [credentialError, setCredentialError] = useState<string | null>(null);
 
   const [config, setConfig] = useState<RunConfig>({
     projectPath: scan.projectPath,
@@ -77,6 +88,7 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
     cfAccount: "",
     cfDomain: "",
     cfTunnelName: "",
+    ...initialConfig,
   });
 
   useEffect(() => {
@@ -90,11 +102,21 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
         const d = cfg.defaultRunConfig;
         setConfig((prev) => ({
           ...prev,
-          memoryMB: d.memoryMB || prev.memoryMB,
-          cpuCores: d.cpuCores || prev.cpuCores,
-          tunnelMode: (d.tunnelMode as any) || prev.tunnelMode,
+          memoryMB: initialConfig?.memoryMB ?? d.memoryMB ?? prev.memoryMB,
+          cpuCores: initialConfig?.cpuCores ?? d.cpuCores ?? prev.cpuCores,
+          tunnelMode: initialConfig?.tunnelMode ?? (d.tunnelMode as any) ?? prev.tunnelMode,
         }));
       }
+    }).catch(() => {});
+
+    ListConnections().then((conns) => {
+      const cfs = (conns || []).filter((c) => c.provider === "cloudflare");
+      setCfConnections(cfs);
+      if (!initialConfig?.cfConnectionID && cfs.length > 0) setSelectedCfConnID(cfs[0].connectionID);
+
+      const vcs = (conns || []).filter((c) => c.provider === "vercel");
+      setVercelConnections(vcs);
+      if (!initialConfig?.vercelConnectionID && vcs.length > 0) setSelectedVercelConnID(vcs[0].connectionID);
     }).catch(() => {});
   }, []);
 
@@ -152,23 +174,45 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
 
   const cfIncomplete =
     config.tunnelMode === "permanent" &&
-    (!config.cfToken.trim() || !config.cfAccount.trim() || !config.cfDomain.trim() || !config.cfTunnelName.trim());
-  const goLiveDisabled = portInvalid || cfIncomplete;
+    (!config.cfDomain.trim() || (selectedCfConnID === "__new__" && !config.cfToken.trim()));
+  const vercelIncomplete =
+    config.vercelSync &&
+    (!config.vercelProject.trim() ||
+      (selectedVercelConnID === "__new__" && !config.vercelToken.trim()));
+  const goLiveDisabled = portInvalid || cfIncomplete || vercelIncomplete;
 
   const handleGoLive = async () => {
-    // Persist credentials
+    setCredentialError(null);
+    let cfConnID = selectedCfConnID;
+    let vercelConnID = selectedVercelConnID;
+
+    // Persist credentials if new ones entered
     try {
-      if (config.vercelSync && config.vercelToken) {
-        await StoreCredential("vercel", "token", config.vercelToken);
+      if (config.tunnelMode === "permanent" && selectedCfConnID === "__new__" && config.cfToken.trim()) {
+        const conn = await ConnectProvider("cloudflare", config.cfToken.trim(), "secure");
+        cfConnID = conn.connectionID;
       }
-      if (config.tunnelMode === "permanent" && config.cfToken) {
-        await StoreCredential("cloudflare", "token", config.cfToken);
+      if (config.vercelSync && selectedVercelConnID === "__new__" && config.vercelToken.trim()) {
+        const conn = await ConnectProvider("vercel", config.vercelToken.trim(), "secure");
+        vercelConnID = conn.connectionID;
       }
-    } catch {
-      // Non-blocking
+      update({ cfToken: "", vercelToken: "" });
+    } catch (err: any) {
+      // Starting without a persisted credential leaves a project that can
+      // never publish. Keep the modal open and explain the recoverable action.
+      setCredentialError(err?.message || String(err));
+      return;
     }
 
-    onGoLive(config);
+    onGoLive({
+      ...config,
+      // The backend only needs the generated connection IDs. Do not carry raw
+      // provider tokens into the launch state after they have been stored.
+      cfToken: "",
+      vercelToken: "",
+      cfConnectionID: cfConnID !== "__new__" ? cfConnID : undefined,
+      vercelConnectionID: vercelConnID !== "__new__" ? vercelConnID : undefined,
+    });
   };
 
   const scripts = scan.scripts ? Object.entries(scan.scripts) : [];
@@ -193,6 +237,12 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
               </span>
             </div>
           </div>
+        </div>
+        <div className="flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/10 p-3">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn" aria-hidden />
+          <p className="text-[10px] leading-relaxed text-warn-fg">
+            {t.scriptTrustNotice}
+          </p>
         </div>
 
         {/* Grid: Left settings / Right integrations */}
@@ -345,24 +395,35 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
                   exit={{ opacity: 0, height: 0 }}
                   className="space-y-2 overflow-hidden"
                 >
+                  <div>
+                    <label className="block text-[10px] font-bold text-muted uppercase tracking-wider font-mono mb-1">
+                      Cloudflare Connection
+                    </label>
+                    <select
+                      value={selectedCfConnID}
+                      onChange={(e) => setSelectedCfConnID(e.target.value)}
+                      className="w-full bg-surface border border-line rounded-lg px-3 py-1.5 text-xs font-mono text-fg outline-none focus:border-accent"
+                    >
+                      {cfConnections.map((c) => (
+                        <option key={c.connectionID} value={c.connectionID}>
+                          {c.displayName ? `${c.displayName} (${c.connectionID})` : c.connectionID}
+                        </option>
+                      ))}
+                      <option value="__new__">+ Add new Cloudflare API Token...</option>
+                    </select>
+                  </div>
+
+                  {selectedCfConnID === "__new__" && (
+                    <InputField
+                      type="password"
+                      placeholder={t.cfTokenPh}
+                      value={config.cfToken}
+                      onChange={(v) => update({ cfToken: v })}
+                    />
+                  )}
+
                   <InputField
-                    type="password"
-                    placeholder={t.cfTokenPh}
-                    value={config.cfToken}
-                    onChange={(v) => update({ cfToken: v })}
-                  />
-                  <InputField
-                    placeholder={t.accountPh}
-                    value={config.cfAccount}
-                    onChange={(v) => update({ cfAccount: v })}
-                  />
-                  <InputField
-                    placeholder={t.tunnelNamePh}
-                    value={config.cfTunnelName}
-                    onChange={(v) => update({ cfTunnelName: v })}
-                  />
-                  <InputField
-                    placeholder={t.domainPh}
+                    placeholder="Custom Hostname (e.g. api.example.com)"
                     value={config.cfDomain}
                     onChange={(v) => update({ cfDomain: v })}
                   />
@@ -393,12 +454,32 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
                     exit={{ opacity: 0, height: 0 }}
                     className="mt-3 space-y-2 overflow-hidden"
                   >
-                    <InputField
-                      type="password"
-                      placeholder={t.vercelTokenPh}
-                      value={config.vercelToken}
-                      onChange={(v) => update({ vercelToken: v })}
-                    />
+                    <div>
+                      <label className="block text-[10px] font-bold text-muted uppercase tracking-wider font-mono mb-1">
+                        Vercel Connection
+                      </label>
+                      <select
+                        value={selectedVercelConnID}
+                        onChange={(e) => setSelectedVercelConnID(e.target.value)}
+                        className="w-full bg-surface border border-line rounded-lg px-3 py-1.5 text-xs font-mono text-fg outline-none focus:border-accent"
+                      >
+                        {vercelConnections.map((c) => (
+                          <option key={c.connectionID} value={c.connectionID}>
+                            {c.displayName ? `${c.displayName} (${c.connectionID})` : c.connectionID}
+                          </option>
+                        ))}
+                        <option value="__new__">+ Add new Vercel API Token...</option>
+                      </select>
+                    </div>
+
+                    {selectedVercelConnID === "__new__" && (
+                      <InputField
+                        type="password"
+                        placeholder={t.vercelTokenPh}
+                        value={config.vercelToken}
+                        onChange={(v) => update({ vercelToken: v })}
+                      />
+                    )}
                     <InputField
                       placeholder={t.projectIdPh}
                       value={config.vercelProject}
@@ -428,7 +509,13 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
           whileHover={goLiveDisabled ? undefined : { scale: 1.005 }}
           whileTap={goLiveDisabled ? undefined : { scale: 0.98 }}
           aria-disabled={goLiveDisabled}
-          title={cfIncomplete ? t.fillCfFields : undefined}
+          title={
+            cfIncomplete
+              ? t.fillCfFields
+              : vercelIncomplete
+                ? "Enter a Vercel project and connection before starting"
+                : undefined
+          }
           className={`w-full py-3 rounded-xl text-sm font-bold font-mono tracking-wide text-white transition-all flex items-center justify-center gap-2 border ${
             goLiveDisabled
               ? "bg-ok/30 border-ok/10 cursor-not-allowed opacity-60"
@@ -440,7 +527,17 @@ export function ControlPanel({ scan, onGoLive }: ControlPanelProps) {
         </motion.button>
         {cfIncomplete && (
           <p className="mt-2 text-center text-[10px] font-mono text-warn" role="alert">
-            {t.fillCfFields}: Token · Account ID · Domain · {t.tunnelNamePh}.
+            Custom Hostname and Cloudflare connection are required for Named Custom Domain mode.
+          </p>
+        )}
+        {vercelIncomplete && (
+          <p className="mt-2 text-center text-[10px] font-mono text-warn" role="alert">
+            Vercel Project ID and a Vercel connection are required when frontend sync is enabled.
+          </p>
+        )}
+        {credentialError && (
+          <p className="mt-2 rounded-lg border border-bad/30 bg-bad/10 p-2 text-center text-[10px] font-mono text-bad-fg" role="alert">
+            {credentialError}
           </p>
         )}
     </div>

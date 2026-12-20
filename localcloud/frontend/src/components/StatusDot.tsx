@@ -42,7 +42,7 @@ export const StatusDot: React.FC<StatusDotProps> = ({ status, label, showLabel =
   const text = label ?? status;
 
   return (
-    <div className="flex items-center gap-2" id="status-dot-container">
+    <div className="flex items-center gap-2">
       <span
         role="img"
         aria-label={text}

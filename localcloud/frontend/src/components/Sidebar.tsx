@@ -13,6 +13,7 @@ interface SidebarProps {
   onSelectProject: (projectID: string) => void;
   onAddProject: () => void;
   onOpenSettings: () => void;
+  onNavigateDashboard?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -23,23 +24,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectProject,
   onAddProject,
   onOpenSettings,
+  onNavigateDashboard,
 }) => {
   const t = useT();
 
   return (
     <motion.div
-      className="fixed left-0 top-0 h-full bg-surface/95 border-r border-line flex flex-col select-none z-30 backdrop-blur-md transition-[width] duration-200 ease-out"
+      className="fixed left-0 top-0 h-full bg-surface border-r border-line flex flex-col select-none z-30 transition-[width] duration-200 ease-out"
       animate={{ width: open ? 220 : 56 }}
       transition={{ duration: 0.2, ease: "easeOut" }}
     >
       {/* Logo + toggle */}
       <div className="flex items-center gap-3 px-3 border-b border-line h-14 shrink-0">
-        <img src={logo} className="w-7 h-auto shrink-0" alt={t.appName} />
-        {open && (
-          <span className="flex-1 text-sm font-bold text-fg tracking-tight whitespace-nowrap">
-            {t.appName}
-          </span>
-        )}
+        <div
+          onClick={onNavigateDashboard}
+          title="Go to Dashboard"
+          className="flex items-center gap-3 cursor-pointer flex-1 min-w-0"
+        >
+          <img src={logo} className="w-7 h-auto shrink-0" alt={t.appName} />
+          {open && (
+            <span className="flex-1 text-sm font-bold text-fg tracking-tight whitespace-nowrap">
+              {t.appName}
+            </span>
+          )}
+        </div>
         <button
           onClick={onToggle}
           aria-label={open ? "Collapse sidebar" : "Expand sidebar"}

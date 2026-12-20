@@ -33,7 +33,7 @@ export function Toasts() {
           <div
             key={toast.id}
             role={toast.kind === "error" ? "alert" : "status"}
-            className="pointer-events-auto flex items-start gap-2.5 rounded-xl border border-line bg-surface p-3 shadow-lg"
+            className="pointer-events-auto flex items-start gap-2.5 rounded-xl border border-line bg-surface p-3"
           >
             <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${ACCENT[toast.kind]}`} aria-hidden />
             <div className="min-w-0 flex-1">

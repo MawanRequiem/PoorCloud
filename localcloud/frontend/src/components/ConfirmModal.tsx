@@ -40,7 +40,7 @@ export function ConfirmModal({ open, title, body, confirmLabel, onConfirm, onClo
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.96 }}
             transition={{ duration: 0.15 }}
-            className="w-full max-w-sm rounded-2xl border border-line bg-surface p-5 shadow-2xl"
+            className="w-full max-w-sm rounded-2xl border border-line bg-surface p-5"
             onClick={(e) => e.stopPropagation()}
             role="alertdialog"
             aria-modal="true"
