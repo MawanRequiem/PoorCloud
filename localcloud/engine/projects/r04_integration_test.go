@@ -548,7 +548,7 @@ func TestR04GlobalBuildBoundAndRemoveDuringLease(t *testing.T) {
 	}
 }
 
-func TestR04RestartRestoresStoppedAndRequiresExplicitPreview(t *testing.T) {
+func TestR04RestartRestoresStoppedAndReusesVerifiedBuild(t *testing.T) {
 	storage := r04Reset(t)
 	root := t.TempDir()
 	r04WriteContent(t, root, "A")
@@ -576,7 +576,33 @@ func TestR04RestartRestoresStoppedAndRequiresExplicitPreview(t *testing.T) {
 	if service.Status != "stopped" || service.Artifact != nil {
 		t.Fatalf("unvalidated artifact metadata was exposed after restart: %+v", service)
 	}
-	if _, err := StartPreview(id, "static", state.ConfigRevision); err == nil || !strings.Contains(err.Error(), "rebuild it") {
-		t.Fatalf("restart auto-used stale artifact: %v", err)
+	r04WriteContent(t, root, "FAIL")
+	restored, err := StartPreview(id, "static", state.ConfigRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r04Get(t, restored.URL, 200); got != "A" {
+		t.Fatalf("restored preview = %q", got)
+	}
+	if err := StopApplication(id); err != nil {
+		t.Fatal(err)
+	}
+	ResetForTesting(storage)
+	if err := LoadPersisted(); err != nil {
+		t.Fatal(err)
+	}
+	directory, err := buildArtifactDirectory(id, "static")
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches, err := filepath.Glob(filepath.Join(directory, ".artifact-*", "index.html"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("cached files: %v, %v", matches, err)
+	}
+	if err := os.WriteFile(matches[0], []byte("X"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StartPreview(id, "static", state.ConfigRevision); err == nil || !strings.Contains(err.Error(), "verification failed") {
+		t.Fatalf("tampered cached bytes were not refused: %v", err)
 	}
 }

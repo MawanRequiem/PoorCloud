@@ -92,6 +92,7 @@ func abandonedArtifactReceipt(storage *os.Root, name string) bool {
 }
 
 func cleanupAbandonedArtifacts(storage *os.Root) error {
+	cached, _ := readArtifactCache(storage)
 	listing, err := storage.Open(".")
 	if err != nil {
 		return err
@@ -102,7 +103,7 @@ func cleanupAbandonedArtifacts(storage *os.Root) error {
 		batch, readErr := listing.ReadDir(128)
 		for _, entry := range batch {
 			name := entry.Name()
-			if !validArtifactDirectoryName(name) || !abandonedArtifactReceipt(storage, name) {
+			if name == cached.Name || !validArtifactDirectoryName(name) || !abandonedArtifactReceipt(storage, name) {
 				continue
 			}
 			if err := storage.RemoveAll(name); err != nil {
@@ -124,6 +125,7 @@ type artifactOrigin struct {
 	root        *os.Root
 	name        string
 	metadata    StaticArtifact
+	cached      bool
 	owner       *StaticArtifactStore
 	transferred bool
 	disposed    bool
@@ -154,7 +156,12 @@ func (origin *artifactOrigin) disposeStaged() error {
 	origin.storage = nil
 	origin.root = nil
 	origin.mu.Unlock()
-	return closeOrigin(storage, root, name, true)
+	remove := true
+	if origin.cached {
+		cached, _ := readArtifactCache(storage)
+		remove = cached.Name != name
+	}
+	return closeOrigin(storage, root, name, remove)
 }
 
 func (origin *artifactOrigin) disposeOwned() error {
@@ -170,7 +177,12 @@ func (origin *artifactOrigin) disposeOwned() error {
 	origin.storage = nil
 	origin.root = nil
 	origin.mu.Unlock()
-	return closeOrigin(storage, root, name, true)
+	remove := true
+	if origin.cached {
+		cached, _ := readArtifactCache(storage)
+		remove = cached.Name != name
+	}
+	return closeOrigin(storage, root, name, remove)
 }
 
 func closeOrigin(storage *os.Root, root *os.Root, name string, remove bool) error {
@@ -313,7 +325,7 @@ func (store *StaticArtifactStore) Activate(artifact *StaticArtifact) error {
 		origin.mu.Unlock()
 		return errors.New("artifact store is closed")
 	}
-	if current := store.current; current != nil && artifactDeduplicate(current.origin.metadata, origin.metadata) {
+	if current := store.current; current != nil && !origin.cached && artifactDeduplicate(current.origin.metadata, origin.metadata) {
 		store.mu.Unlock()
 		origin.mu.Unlock()
 		return origin.disposeStaged()

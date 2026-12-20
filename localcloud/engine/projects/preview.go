@@ -23,7 +23,7 @@ type PreviewState struct {
 // StartPreview starts the saved build only after validating ownership and the
 // captured configuration/endpoint identity. Static bytes are served by the
 // artifact store; command previews use the generic service owner and health gate.
-func StartPreview(projectID, serviceID string, expectedRevision int64, confirmation ...func(string) bool) (PreviewState, error) {
+func StartPreview(projectID, serviceID string, expectedRevision int64, confirmation ...func(string) bool) (_ PreviewState, resultErr error) {
 	token, err := AcquireProjectAdmission(projectID, "service preview")
 	if err != nil {
 		return PreviewState{}, err
@@ -87,6 +87,13 @@ func StartPreview(projectID, serviceID string, expectedRevision int64, confirmat
 	}
 	if createdRun {
 		context.AfterFunc(runCtx, func() { _ = stopApplicationRun(projectID, runID) })
+		defer func() {
+			if resultErr != nil {
+				// The stop acquires admission after the failed preview releases it.
+				token.Release()
+				_ = stopApplicationRun(projectID, runID)
+			}
+		}()
 	}
 
 	if backend != nil && backend.ServiceID != serviceID {
@@ -155,11 +162,30 @@ func startStaticPreview(projectID string, service ServiceConfig, backend *Servic
 	key := buildKey{projectID: projectID, serviceID: service.ServiceID}
 	staticArtifactRuntimes.mu.Lock()
 	runtime := staticArtifactRuntimes.runtimes[key]
-	staticArtifactRuntimes.mu.Unlock()
-	if runtime == nil || runtime.candidate == nil {
-		return PreviewState{}, fmt.Errorf("service %s artifact is not available in this process; rebuild it", service.ServiceID)
+	var candidate *ownedStaticArtifact
+	if runtime != nil {
+		candidate = runtime.candidate
+		if candidate == nil && runtime.current != nil && runtime.current.record == build {
+			candidate = runtime.current
+		}
 	}
-	candidate := runtime.candidate
+	staticArtifactRuntimes.mu.Unlock()
+	if candidate == nil {
+		directory, err := buildArtifactDirectory(projectID, service.ServiceID)
+		if err != nil {
+			return PreviewState{}, err
+		}
+		runtime, err = staticRuntime(key, directory)
+		if err != nil {
+			return PreviewState{}, err
+		}
+		artifact, err := process.RestoreStaticArtifact(directory, build.ArtifactID)
+		if err != nil {
+			return PreviewState{}, fmt.Errorf("verify saved static build for %s; rebuild it: %w", service.ServiceID, err)
+		}
+		candidate = &ownedStaticArtifact{artifact: *artifact, record: build}
+		defer runtime.store.Discard(artifact)
+	}
 	if candidate.record != build || candidate.artifact.ID != build.ArtifactID {
 		return PreviewState{}, fmt.Errorf("service %s artifact ownership or identity changed; rebuild it", service.ServiceID)
 	}
@@ -230,7 +256,9 @@ func startStaticPreview(projectID string, service ServiceConfig, backend *Servic
 
 	staticArtifactRuntimes.mu.Lock()
 	runtime.current = candidate
-	runtime.candidate = nil
+	if runtime.candidate == candidate {
+		runtime.candidate = nil
+	}
 	staticArtifactRuntimes.mu.Unlock()
 
 	previewURL := currentGateway.URL()

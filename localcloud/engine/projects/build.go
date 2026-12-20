@@ -362,6 +362,11 @@ func runBuildOperation(projectID string, service ServiceConfig, handle *operatio
 		return err, true
 	}
 	if artifact != nil {
+		// A valid staged build can still be served this session when durable
+		// storage is unavailable. On restart, missing cache requires a rebuild.
+		if err := process.CacheStaticArtifact(artifact); err != nil {
+			appendBuildLog(projectID, service.ServiceID, state.ID, "Static build could not be cached for restart.")
+		}
 		handle.SetArtifactID(artifact.ID)
 	}
 	handle.SetPhase("succeeded")

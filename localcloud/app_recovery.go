@@ -84,6 +84,24 @@ func (a *App) recoverProject(ctx context.Context, id string) error {
 		return fmt.Errorf("review project settings: %s", p.AttentionReason)
 	}
 	if len(p.Config.Services) > 0 && (p.ProcessStatus == "stopped" || p.ProcessStatus == "failed") {
+		// Restore a static frontend before publication, without running a build.
+		// PreviewKindCommand also marks legacy dev services that support preview;
+		// leave their existing recovery path unchanged.
+		for _, service := range p.Config.Services {
+			if service.PreviewKind != projects.PreviewKindStatic {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if _, err := projects.StartPreview(id, service.ServiceID, p.ConfigRevision); err != nil {
+				return err
+			}
+			if p.Config.Publishing.Mode != projects.PublishingModeOff && ctx.Err() == nil {
+				return a.RetryPublishing(id)
+			}
+			return ctx.Err()
+		}
 		cb := a.applicationCallbacks()
 		cb.RetryFailedServices = true
 		start := projects.StartApplicationOperation
