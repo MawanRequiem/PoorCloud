@@ -2,6 +2,12 @@
 
 package process
 
+import "fmt"
+
+func setLinuxOwnedCPUCap(_ int, _ float64) error {
+	return fmt.Errorf("cgroups are unavailable on this platform")
+}
+
 // applyLinuxLimits is a stub for non-Linux builds.
 func applyLinuxLimits(pid int, memMB int64, cpuCores float64) LimiterResult {
 	return LimiterResult{

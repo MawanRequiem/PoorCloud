@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // ponytail: three-tier fallback using only exec.Command + /sys/fs/cgroup. No external deps.
@@ -75,8 +76,7 @@ func detectLinuxLimiter() string {
 // Returns nil ONLY when native cgroups v2 limits are actually applied.
 // Does NOT fall back to POSIX — the caller handles fallback with honest method labeling.
 func applyCgroupsV2(pid int, memMB int64, cpuCores float64) error {
-	uid := os.Getuid()
-	userCgroup := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/localcloud-%d", uid, pid)
+	userCgroup := "/sys/fs/cgroup" + ownedCgroupPath(pid)
 	if err := os.MkdirAll(userCgroup, 0755); err != nil {
 		return fmt.Errorf("cgroups v2 mkdir failed: %w", err)
 	}
@@ -85,6 +85,22 @@ func applyCgroupsV2(pid int, memMB int64, cpuCores float64) error {
 	}
 	fmt.Printf("[OS Limiter] Linux (cgroups v2 native): Restricted PID %d to %d MB RAM, %0.1f CPU\n", pid, memMB, cpuCores)
 	return nil
+}
+
+func ownedCgroupPath(pid int) string {
+	return fmt.Sprintf("/user.slice/user-%d.slice/localcloud-%d", os.Getuid(), pid)
+}
+
+func setLinuxOwnedCPUCap(pid int, cores float64) error {
+	group := ownedCgroupPath(pid)
+	membership, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	if err != nil {
+		return err
+	}
+	if !strings.Contains("\n"+string(membership)+"\n", "\n0::"+group+"\n") {
+		return fmt.Errorf("process is no longer in its owned cgroup")
+	}
+	return setCgroupCPUCap("/sys/fs/cgroup"+group+"/cpu.max", cores)
 }
 
 func writeCgroupV2Limits(dir string, pid int, memMB int64, cpuCores float64) error {

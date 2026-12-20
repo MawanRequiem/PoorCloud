@@ -3,6 +3,7 @@
 package process
 
 import (
+	"errors"
 	"fmt"
 	"golang.org/x/sys/windows"
 	"math"
@@ -46,6 +47,7 @@ type jobObjectCpuRateControlInfo struct {
 }
 
 var activeJobs sync.Map
+var windowsJobMu sync.Mutex // serializes updates with termination and handle close
 
 // applyWindowsLimits creates a Job Object and assigns the process to it.
 func applyWindowsLimits(pid int, memMB int64, cpuCores float64) LimiterResult {
@@ -94,27 +96,13 @@ func applyWindowsLimits(pid int, memMB int64, cpuCores float64) LimiterResult {
 
 	// CPU limit: rate in hundredths of a percent (1-10000) of entire machine
 	if cpuCores > 0 {
-		numCPU := float64(runtime.NumCPU())
-		if numCPU < 1 {
-			numCPU = 1
-		}
-		rate := uint32(math.Round((cpuCores / numCPU) * 10000.0))
-		if rate < 1 {
-			rate = 1
-		}
-		if rate > 10000 {
-			rate = 10000
-		}
-
-		cpuInfo := &jobObjectCpuRateControlInfo{}
-		cpuInfo.ControlFlags = cpuRateControlEnable | cpuRateControlHardCap
-		cpuInfo.CpuRate = rate
+		cpuInfo := windowsCPUCap(cpuCores)
 
 		ret, _, err = procSetInformationJobObject.Call(
 			jobHandle,
 			jobObjectCpuRateControlInformation,
-			uintptr(unsafe.Pointer(cpuInfo)),
-			uintptr(unsafe.Sizeof(*cpuInfo)),
+			uintptr(unsafe.Pointer(&cpuInfo)),
+			uintptr(unsafe.Sizeof(cpuInfo)),
 		)
 		if ret == 0 {
 			procCloseHandle.Call(processHandle)
@@ -130,12 +118,57 @@ func applyWindowsLimits(pid int, memMB int64, cpuCores float64) LimiterResult {
 	return LimiterResult{Status: "enforced", Method: "windows_job"}
 }
 
+func windowsCPUCap(cores float64) jobObjectCpuRateControlInfo {
+	rate := math.Round(cores * 10000 / float64(runtime.NumCPU()))
+	return jobObjectCpuRateControlInfo{cpuRateControlEnable | cpuRateControlHardCap, uint32(min(10000, max(1, rate)))}
+}
+
+func setWindowsJobCPUCap(pid int, cores float64) error {
+	windowsJobMu.Lock()
+	defer windowsJobMu.Unlock()
+	value, ok := activeJobs.Load(pid)
+	if !ok {
+		return fmt.Errorf("process has no owned Job Object")
+	}
+	job := windows.Handle(value.(uintptr))
+	query := func() (info jobObjectCpuRateControlInfo, err error) {
+		err = windows.QueryInformationJobObject(job, jobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil)
+		return
+	}
+	set := func(info jobObjectCpuRateControlInfo) error {
+		_, err := windows.SetInformationJobObject(job, jobObjectCpuRateControlInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
+		return err
+	}
+	before, err := query()
+	if err != nil {
+		return fmt.Errorf("read existing Job Object CPU limit: %w", err)
+	}
+	verify := func(want jobObjectCpuRateControlInfo) error {
+		if err := set(want); err != nil {
+			return err
+		}
+		got, err := query()
+		if err == nil && got != want {
+			err = fmt.Errorf("Job Object CPU limit readback differs from requested cap")
+		}
+		return err
+	}
+	if err := verify(windowsCPUCap(cores)); err != nil {
+		if rollback := verify(before); rollback != nil {
+			return errors.Join(ErrLimitStateUnknown, err, fmt.Errorf("restore previous Job Object CPU cap: %w", rollback))
+		}
+		return err
+	}
+	return nil
+}
+
 // cleanupWindowsJob terminates all processes in the Job Object for the given PID.
 func cleanupWindowsJob(pid int) {
-	if h, ok := activeJobs.Load(pid); ok {
+	windowsJobMu.Lock()
+	defer windowsJobMu.Unlock()
+	if h, ok := activeJobs.LoadAndDelete(pid); ok {
 		handle := h.(uintptr)
 		procTerminateJobObject.Call(handle, 1)
 		procCloseHandle.Call(handle)
-		activeJobs.Delete(pid)
 	}
 }

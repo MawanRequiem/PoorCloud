@@ -2,6 +2,7 @@ package projects
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"localcloud/engine/scanner"
@@ -40,6 +41,23 @@ func TestLegacySettingsPreserveSingleServiceAndApplyLimits(t *testing.T) {
 	want := scannerCommand(scanner.PackageServiceCommand("npm", "vite", "start"))
 	if !reflect.DeepEqual(svc.DevCommand, want) {
 		t.Fatalf("wrong command: %+v", svc.DevCommand)
+	}
+}
+
+func TestPrepareLiveLimitsRejectsReplacementService(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	registry.mu.Lock()
+	registry.projects["project"] = &Project{ProjectID: "project", RunID: "application", ConfigRevision: 2, serviceRuns: map[string]*managedService{
+		"web": {runID: "replacement", status: "running", config: ServiceConfig{ServiceID: "web", CPUCores: 1, MemoryMB: 512}},
+	}}
+	registry.mu.Unlock()
+	request := LiveLimitRequest{ProjectID: "project", ServiceID: "web", ApplicationRunID: "application", ServiceRunID: "previous", ConfigRevision: 2, CPUCores: 0.5, MemoryMB: 512}
+	if _, err := PrepareLiveLimits(request); err == nil || !strings.Contains(err.Error(), "service run changed") {
+		t.Fatalf("replacement service was not rejected: %v", err)
+	}
+	request.ServiceRunID, request.ConfigRevision = "replacement", 1
+	if _, err := PrepareLiveLimits(request); err == nil || !strings.Contains(err.Error(), "settings changed") {
+		t.Fatalf("stale config was not rejected: %v", err)
 	}
 }
 

@@ -78,6 +78,7 @@ type RunningCommand struct {
 	done      chan struct{}
 	logsDone  chan struct{}
 	exited    bool
+	limits    LimiterResult
 }
 
 // forbiddenExecutables are shells that must never be invoked.
@@ -311,6 +312,7 @@ func StartCommand(ctx context.Context, cfg CommandConfig, onEvent func(event str
 	// invoke the limiter when an actual limit was configured.
 	if cfg.MemoryMB > 0 || cfg.CPUCores > 0 || runtime.GOOS == "windows" {
 		res := ApplyLimits(rc.PID, cfg.MemoryMB, cfg.CPUCores)
+		rc.limits = res
 		payload := map[string]interface{}{
 			"status": res.Status,
 			"method": res.Method,
