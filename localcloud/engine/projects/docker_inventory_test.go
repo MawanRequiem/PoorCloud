@@ -2,9 +2,91 @@ package projects
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
+
+// Run explicitly with POORCLOUD_TEST_DOCKER set to an already-local test image
+// that provides /bin/sleep. The test never pulls or mounts anything.
+func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
+	image := os.Getenv("POORCLOUD_TEST_DOCKER")
+	if image == "" {
+		t.Skip("set POORCLOUD_TEST_DOCKER to a local disposable test image")
+	}
+	ctx := t.Context()
+	endpoint, err := dockerEndpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon, err := dockerDaemonIdentity(ctx, endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := dockerCommand(ctx, "--host", endpoint, "container", "create", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint=/bin/sleep", "--", image, "120")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strings.TrimSpace(string(created))
+	if !dockerFullID.MatchString(id) {
+		t.Fatalf("fixture did not return a full ID: %q", id)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if current, err := dockerDaemonIdentity(ctx, endpoint); err != nil || current != daemon {
+			t.Errorf("Docker fixture %s left in place: daemon changed or unavailable: %v", id, err)
+			return
+		}
+		if _, err := dockerCommand(ctx, "--host", endpoint, "container", "rm", "--force", id); err != nil {
+			t.Errorf("remove Docker fixture %s: %v", id, err)
+		}
+	})
+	var object DockerObject
+	inventory, err := ListDockerInfrastructure(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range inventory {
+		if candidate.Kind == "container" && candidate.ID == id {
+			object = candidate
+			break
+		}
+	}
+	if object.Daemon != daemon {
+		t.Fatal("fixture missing from reviewed inventory")
+	}
+	ResetForTesting(t.TempDir())
+	project, err := RegisterProject(testScan("docker-fixture"), testConfig(3220, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRunning := func(want string) {
+		t.Helper()
+		got, err := dockerCommand(ctx, "--host", endpoint, "container", "inspect", "--format", "{{.State.Running}}", id)
+		if err != nil || strings.TrimSpace(string(got)) != want {
+			t.Fatalf("running = %q, want %s: %v", got, want, err)
+		}
+	}
+	if err := DockerContainerAction(ctx, object, "start"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetDockerLink(ctx, project, object, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := DockerContainerAction(ctx, object, "stop"); err == nil || !strings.Contains(err.Error(), "linked to projects") {
+		t.Fatalf("linked stop returned %v", err)
+	}
+	if err := RemoveProject(project); err != nil {
+		t.Fatal(err)
+	}
+	checkRunning("true")
+	if err := DockerContainerAction(ctx, object, "stop"); err != nil {
+		t.Fatal(err)
+	}
+	checkRunning("false")
+}
 
 func TestDockerActionRequiresReviewedDaemonAndIdentity(t *testing.T) {
 	object := DockerObject{ID: strings.Repeat("a", 64), Kind: "container", Daemon: "daemon-one"}
