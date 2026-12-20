@@ -1,7 +1,9 @@
 package projects
 
 import (
+	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -41,6 +43,54 @@ func TestLegacySettingsPreserveSingleServiceAndApplyLimits(t *testing.T) {
 	want := scannerCommand(scanner.PackageServiceCommand("npm", "vite", "start"))
 	if !reflect.DeepEqual(svc.DevCommand, want) {
 		t.Fatalf("wrong command: %+v", svc.DevCommand)
+	}
+}
+
+func TestLiveCPUApplyPreservesOwnerAndRollsBackOnSaveFailure(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires Windows Job Objects")
+	}
+	id, _ := applicationFixture(t, true, nil)
+	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := SnapshotProject(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := p.serviceRuns["backend"]
+	frontend := p.serviceRuns["frontend"]
+	if backend == nil || frontend == nil {
+		t.Fatal("pair did not start")
+	}
+	request := LiveLimitRequest{ProjectID: id, ServiceID: "backend", ApplicationRunID: p.RunID, ServiceRunID: backend.runID, ConfigRevision: p.ConfigRevision, CPUCores: 0.5, MemoryMB: backend.config.MemoryMB}
+	impact, err := PrepareLiveLimits(request)
+	if err != nil || impact.CPU != "live" || impact.Memory != "unchanged" {
+		t.Fatalf("unexpected impact: %+v, %v", impact, err)
+	}
+	if err := ApplyLiveLimits(request); err != nil {
+		t.Fatal(err)
+	}
+	after, err := SnapshotProject(id)
+	if err != nil || after.serviceRuns["backend"] != backend || after.serviceRuns["frontend"] != frontend || after.ConfigRevision != p.ConfigRevision+1 || after.ProcessStatus != "running" {
+		t.Fatalf("live update changed process identities or failed to save: %v", err)
+	}
+	for _, service := range after.Config.Services {
+		if service.ServiceID == "backend" && service.CPUCores != 0.5 || service.ServiceID == "frontend" && service.CPUCores != frontend.config.CPUCores {
+			t.Fatalf("saved unexpected cap for %s: %v", service.ServiceID, service.CPUCores)
+		}
+	}
+	request.ConfigRevision, request.CPUCores = after.ConfigRevision, 0.25
+	registry.mu.Lock()
+	registry.loadErr = fmt.Errorf("injected read-only storage")
+	registry.mu.Unlock()
+	t.Cleanup(func() { registry.mu.Lock(); registry.loadErr = nil; registry.mu.Unlock() })
+	if err := ApplyLiveLimits(request); err == nil || !strings.Contains(err.Error(), "injected read-only storage") {
+		t.Fatalf("save failure was not returned: %v", err)
+	}
+	impact, err = PrepareLiveLimits(request)
+	if err != nil || impact.CurrentCPUCores != 0.5 || impact.CPU != "live" {
+		t.Fatalf("failed save changed persisted cap or left enforcement uncertain: %+v, %v", impact, err)
 	}
 }
 
