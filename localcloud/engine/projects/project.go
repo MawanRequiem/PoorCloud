@@ -3,6 +3,7 @@ package projects
 import (
 	"context"
 	"fmt"
+	"os"
 	"reflect"
 	"sort"
 	"sync"
@@ -1058,7 +1059,20 @@ func ShutdownAllProjects() {
 
 func RemoveProject(projectID string) error {
 	_ = StopProject(projectID)
-	return UnregisterProject(projectID)
+	p, err := SnapshotProject(projectID)
+	if err != nil {
+		return err
+	}
+	if err := UnregisterProject(projectID); err != nil {
+		return err
+	}
+	for serviceID := range p.Builds {
+		directory, err := goBuildDirectory(projectID, serviceID)
+		if err == nil {
+			_ = os.RemoveAll(directory)
+		}
+	}
+	return nil
 }
 
 // UpdateProjectConfig edits run settings for a stopped project. Editing a

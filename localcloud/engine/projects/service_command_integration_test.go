@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"localcloud/engine/core"
+	"localcloud/engine/operations"
 	"localcloud/engine/process"
 )
 
@@ -334,6 +335,38 @@ func TestR03RealFixtureMatrix(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestR04GoProductionLaunchKeepsLastSuccessfulBuild(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("Go runtime unavailable")
+	}
+	r04Reset(t)
+	root := t.TempDir()
+	writeManifest(t, root, "go.mod", "module example.test/service\n\ngo 1.22\n")
+	writeManifest(t, root, "main.go", `package main
+import ("net"; "net/http"; "os")
+func main() {
+	http.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("production")) })
+	if err := http.ListenAndServe(net.JoinHostPort(os.Getenv("HOST"), os.Getenv("PORT")), nil); err != nil { os.Exit(1) }
+}`)
+	service := r03Service(root, ServiceRuntimeGo, ServiceRoleWeb, r03FreePort(t))
+	service.PreviewKind = PreviewKindCommand
+	service.Recipe = &RecipeConfig{ID: "go", GoPackage: "."}
+	id := r04Register(t, ProjectConfig{Run: processRunConfig(root), Services: []ServiceConfig{service}})
+	if build := r04Build(t, id, service.ServiceID, 1); build.Status != string(operations.StatusSucceeded) {
+		t.Fatalf("Go build: %+v", build)
+	}
+	writeManifest(t, root, "main.go", "package main\ninvalid syntax\n")
+	if build := r04Build(t, id, service.ServiceID, 1); build.Status != string(operations.StatusFailed) {
+		t.Fatalf("invalid Go source unexpectedly built: %+v", build)
+	}
+	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r04Get(t, serviceURL(service), http.StatusOK); got != "production" {
+		t.Fatalf("saved Go binary response = %q", got)
+	}
 }
 
 func TestR03ExplicitCustomProgramAndPortConflict(t *testing.T) {

@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"localcloud/engine/core"
 	"localcloud/engine/operations"
@@ -121,6 +124,30 @@ func buildArtifactDirectory(projectID, serviceID string) (string, error) {
 	}
 	digest := sha256.Sum256([]byte(projectID + "\x00" + serviceID))
 	return filepath.Join(storageRoot, "artifacts", hex.EncodeToString(digest[:16])), nil
+}
+
+func goBuildDirectory(projectID, serviceID string) (string, error) {
+	storage, err := core.GetStorageDir()
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256([]byte(projectID + "\x00" + serviceID))
+	return filepath.Join(storage, "go-builds", hex.EncodeToString(digest[:16])), nil
+}
+
+func goBuildExecutable(projectID, serviceID, operationID string) (string, error) {
+	if id, err := uuid.Parse(operationID); err != nil || id.String() != operationID {
+		return "", fmt.Errorf("service %s requires a current successful Go build", serviceID)
+	}
+	directory, err := goBuildDirectory(projectID, serviceID)
+	if err != nil {
+		return "", err
+	}
+	name := operationID
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(directory, name), nil
 }
 
 func staticRuntime(key buildKey, directory string) (*staticArtifactRuntime, error) {
@@ -259,17 +286,10 @@ func BuildService(projectID, serviceID string, expectedRevision int64) (operatio
 	if err != nil {
 		return operations.OperationState{}, err
 	}
-	command, err := CompileServiceCommand(projectID, *selected, ServiceCommandBuild, endpoint, runtimeResolution)
-	if err != nil {
-		if runtimeResolution.Lease != nil {
-			runtimeResolution.Lease.Release()
-		}
-		return operations.OperationState{}, err
-	}
 	transferred := false
 	defer func() {
-		if !transferred && command.Cleanup != nil {
-			command.Cleanup()
+		if !transferred && runtimeResolution.Lease != nil {
+			runtimeResolution.Lease.Release()
 		}
 	}()
 
@@ -285,16 +305,42 @@ func BuildService(projectID, serviceID string, expectedRevision int64) (operatio
 		cancel()
 		return operations.OperationState{}, err
 	}
-	release, err := reserveServiceBuild(projectID, handle.Done(), handle.Cancel)
-	if err != nil {
+	fail := func(err error) (operations.OperationState, error) {
 		_ = handle.Finish(operations.StatusFailed, "build_rejected", err.Error())
 		cancel()
 		return operations.OperationState{}, err
+	}
+	if selected.Recipe != nil && selected.Recipe.ID == "go" {
+		path, err := goBuildExecutable(projectID, serviceID, handle.Snapshot().ID)
+		if err != nil {
+			return fail(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			return fail(err)
+		}
+		runtimeResolution.PreviewOutputPath = path
+	}
+	command, err := CompileServiceCommand(projectID, *selected, ServiceCommandBuild, endpoint, runtimeResolution)
+	if err != nil {
+		return fail(err)
+	}
+	release, err := reserveServiceBuild(projectID, handle.Done(), handle.Cancel)
+	if err != nil {
+		return fail(err)
 	}
 	transferred = true
 	go func() {
 		defer cancel()
 		err, superseded := runBuildOperation(projectID, *selected, handle, command, endpointSnapshot, endpointGeneration)
+		if path := runtimeResolution.PreviewOutputPath; path != "" {
+			if err != nil {
+				_ = os.Remove(path)
+			} else if previous := projectSnapshot.Builds[serviceID].BuildOperationID; previous != "" {
+				if oldPath, pathErr := goBuildExecutable(projectID, serviceID, previous); pathErr == nil {
+					_ = os.Remove(oldPath)
+				}
+			}
+		}
 		release()
 		finishBuildOperation(handle, err, superseded)
 	}()

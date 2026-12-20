@@ -352,7 +352,7 @@ func compileGoRecipe(config ServiceConfig, purpose ServiceCommandPurpose, runtim
 			return "", nil, nil, fmt.Errorf("service %s: %w", config.ServiceID, err)
 		}
 		info, statErr := os.Stat(outputPath)
-		if statErr != nil || info.IsDir() || info.Mode()&0111 == 0 {
+		if statErr != nil || !info.Mode().IsRegular() || runtime.GOOS != "windows" && info.Mode()&0111 == 0 {
 			return "", nil, nil, fmt.Errorf("service %s preview executable %s is missing or not executable; build it first", config.ServiceID, outputPath)
 		}
 		return outputPath, nil, map[string]string{}, nil

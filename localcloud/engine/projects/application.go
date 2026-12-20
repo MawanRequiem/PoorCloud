@@ -108,6 +108,20 @@ func PrepareApplicationConfig(scan *scanner.ApplicationScanResult, cfg ProjectCo
 				service.BuildCommand = scannerCommand(candidate.BuildCommand)
 				service.PreviewCommand = scannerCommand(candidate.PreviewCommand)
 			}
+			switch service.PreviewKind {
+			case PreviewKindStatic:
+				if service.Role == ServiceRoleBackend || service.BuildCommand == nil && (service.Recipe == nil || service.Recipe.BuildScript == "") {
+					service.PreviewKind = ""
+				}
+			case PreviewKindCommand:
+				if service.Recipe != nil {
+					if service.Recipe.ID != "go" && (service.Recipe.BuildScript == "" || service.Recipe.PreviewScript == "") {
+						service.PreviewKind = ""
+					}
+				} else if service.BuildCommand == nil || service.PreviewCommand == nil {
+					service.PreviewKind = ""
+				}
+			}
 			services = append(services, service)
 		}
 		cfg.Services = services
@@ -383,6 +397,19 @@ func commandForService(ctx context.Context, projectID string, cfg ServiceConfig,
 	}()
 	if cfg.Runtime == ServiceRuntimePython && cfg.Recipe != nil && purpose != ServiceCommandBuild {
 		if err := ProbePythonRuntimeForService(ctx, cfg, runtimeResolution, purpose); err != nil {
+			return process.CommandConfig{}, err
+		}
+	}
+	if cfg.Recipe != nil && cfg.Recipe.ID == "go" && purpose == ServiceCommandPreview {
+		p, err := SnapshotProject(projectID)
+		if err != nil {
+			return process.CommandConfig{}, err
+		}
+		if err := checkConfiguredBuild(p, cfg); err != nil {
+			return process.CommandConfig{}, err
+		}
+		runtimeResolution.PreviewOutputPath, err = goBuildExecutable(projectID, cfg.ServiceID, p.Builds[cfg.ServiceID].BuildOperationID)
+		if err != nil {
 			return process.CommandConfig{}, err
 		}
 	}
