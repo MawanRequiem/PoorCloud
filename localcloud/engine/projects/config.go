@@ -913,13 +913,17 @@ type ProjectConfig struct {
 	// Vercel delivery extension.
 	VercelDelivery *VercelDeliveryConfig `json:"vercelDelivery,omitempty"`
 	// AuthorizedRoots are the folder selections explicitly authorized by the user.
-	AuthorizedRoots []string `json:"authorizedRoots,omitempty"`
+	AuthorizedRoots []string    `json:"authorizedRoots,omitempty"`
+	URLActions      []URLAction `json:"urlActions,omitempty"`
 }
 
 // MaxServicesPerProject enforces the v1 limit: reject more than two services.
 const MaxServicesPerProject = 2
 
 func (c *ProjectConfig) NormalizeAndValidate() error {
+	if err := validateURLActions(c.URLActions); err != nil {
+		return err
+	}
 	// Section 2.2: Reject more than two services in v1
 	if len(c.Services) > MaxServicesPerProject {
 		return fmt.Errorf("a project may contain at most %d services, got %d", MaxServicesPerProject, len(c.Services))

@@ -802,6 +802,26 @@ export namespace projects {
 		    return a;
 		}
 	}
+	export class URLAction {
+	    id: string;
+	    kind: string;
+	    path?: string;
+	    key?: string;
+	    destination?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new URLAction(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.kind = source["kind"];
+	        this.path = source["path"];
+	        this.key = source["key"];
+	        this.destination = source["destination"];
+	    }
+	}
 	export class VercelDeliveryConfig {
 	    deliveryMode: string;
 	    sourceServiceID?: string;
@@ -983,6 +1003,7 @@ export namespace projects {
 	    backendEndpoint?: BackendEndpointConfig;
 	    vercelDelivery?: VercelDeliveryConfig;
 	    authorizedRoots?: string[];
+	    urlActions?: URLAction[];
 
 	    static createFrom(source: any = {}) {
 	        return new ProjectConfig(source);
@@ -998,6 +1019,7 @@ export namespace projects {
 	        this.backendEndpoint = this.convertValues(source["backendEndpoint"], BackendEndpointConfig);
 	        this.vercelDelivery = this.convertValues(source["vercelDelivery"], VercelDeliveryConfig);
 	        this.authorizedRoots = source["authorizedRoots"];
+	        this.urlActions = this.convertValues(source["urlActions"], URLAction);
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1242,6 +1264,23 @@ export namespace projects {
 	}
 
 
+
+	export class URLActionResult {
+	    id: string;
+	    status: string;
+	    message?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new URLActionResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.status = source["status"];
+	        this.message = source["message"];
+	    }
+	}
 
 }
 

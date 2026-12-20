@@ -202,6 +202,10 @@ export function RetryPublishing(arg1) {
   return window['go']['main']['App']['RetryPublishing'](arg1);
 }
 
+export function RunURLActions(arg1, arg2) {
+  return window['go']['main']['App']['RunURLActions'](arg1, arg2);
+}
+
 export function SaveApplication(arg1, arg2) {
   return window['go']['main']['App']['SaveApplication'](arg1, arg2);
 }

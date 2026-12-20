@@ -83,6 +83,7 @@ func cloneProjectConfig(cfg ProjectConfig) ProjectConfig {
 		cfg.VercelDelivery = &delivery
 	}
 	cfg.AuthorizedRoots = slices.Clone(cfg.AuthorizedRoots)
+	cfg.URLActions = slices.Clone(cfg.URLActions)
 	return cfg
 }
 

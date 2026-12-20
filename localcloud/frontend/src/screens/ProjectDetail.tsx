@@ -37,6 +37,7 @@ import {
   ApplyLiveLimits,
   PrepareLiveLimits,
   RestartWithLimits,
+  RunURLActions,
 } from "../../wailsjs/go/main/App";
 import { useT } from "../i18n";
 import type { ProjectState } from "../types";
@@ -161,6 +162,17 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     project.config?.health?.startupSeconds || 45
   );
 
+  const [draftActions, setDraftActions] = useState<projects.URLAction[]>(project.config?.urlActions ?? []);
+  const [actionResults, setActionResults] = useState<projects.URLActionResult[]>([]);
+  const [actionsBusy, setActionsBusy] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const runURLActions = async () => {
+    setActionsBusy(true);
+    setActionError("");
+    try { setActionResults(await RunURLActions(project.projectID, project.configRevision) ?? []); }
+    catch (err) { setActionError(String(err)); }
+    finally { setActionsBusy(false); }
+  };
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsSuccess, setSettingsSuccess] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
@@ -216,6 +228,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     setDraftHealthPath(project.config?.health?.path || "/");
     setDraftHealthStatus(project.config?.health?.expectedStatus || 200);
     setDraftHealthStartup(project.config?.health?.startupSeconds || 45);
+    setDraftActions(project.config?.urlActions ?? []);
   }, [project.projectID, project.configRevision]);
 
   const isSettingsDirty =
@@ -229,7 +242,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     (draftPubMode === "named" && draftPubHostname !== (project.config?.publishing?.hostname || "")) ||
     draftHealthPath !== (project.config?.health?.path || "/") ||
     draftHealthStatus !== (project.config?.health?.expectedStatus || 200) ||
-    draftHealthStartup !== (project.config?.health?.startupSeconds || 45);
+    draftHealthStartup !== (project.config?.health?.startupSeconds || 45) ||
+    JSON.stringify(draftActions) !== JSON.stringify(project.config?.urlActions ?? []);
 
   useUnsavedNavigation(isSettingsDirty);
   draftDirty.current = isSettingsDirty;
@@ -247,6 +261,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     setDraftHealthPath(project.config?.health?.path || "/");
     setDraftHealthStatus(project.config?.health?.expectedStatus || 200);
     setDraftHealthStartup(project.config?.health?.startupSeconds || 45);
+    setDraftActions(project.config?.urlActions ?? []);
     setSettingsError(null);
   };
 
@@ -291,6 +306,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
           zoneID: project.config?.publishing?.zoneID,
         },
         frontend: project.config?.frontend,
+        urlActions: draftActions,
       };
 
       await UpdateProjectSettings(project.projectID, fullConfig as any, draftRevision.current);
@@ -489,6 +505,12 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               </section>
             )}
 
+            {!!project.config?.urlActions?.length && <section className="rounded-xl border border-line bg-surface p-4 space-y-2">
+              <h3 className="font-semibold">Endpoint actions</h3>
+              <button type="button" className="panel-button" disabled={actionsBusy} onClick={()=>void runURLActions()}>{actionsBusy?'Running…':'Run pending URL actions'}</button>
+              {actionError && <p role="alert" className="text-bad-fg">{actionError}</p>}
+              {actionResults.map(result=><p key={result.id} role="status">{project.config?.urlActions?.find(action=>action.id===result.id)?.key || project.config?.urlActions?.find(action=>action.id===result.id)?.destination || result.id} · {result.status} {result.message}</p>)}
+            </section>}
             {project.needsAttention && (
               <div className="flex items-start gap-3 rounded-xl border border-warn/30 bg-warn/10 p-4 text-[13px] text-warn-fg" role="alert">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
@@ -827,6 +849,17 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 </button>
               </div>
             </div>
+
+            <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
+              <h3 className="font-semibold">Endpoint change actions</h3>
+              <p className="text-muted">Run only after a public endpoint passes its health check. Environment changes edit an existing exact key in an authorized workspace. Webhooks receive only the verified URL.</p>
+              {draftActions.map((item,index)=><fieldset key={item.id} disabled={settingsLocked||settingsSaving} className="grid gap-2 rounded-lg border border-line p-3">
+                <label className="grid gap-1">Action<select className="panel-input" value={item.kind} onChange={e=>setDraftActions(old=>old.map((a,i)=>i===index?{...a,kind:e.target.value}:a))}><option value="env">Update environment file</option><option value="webhook">HTTPS webhook</option></select></label>
+                {item.kind==='env'?<><label className="grid gap-1">Absolute environment file<input className="panel-input" value={item.path??''} onChange={e=>setDraftActions(old=>old.map((a,i)=>i===index?{...a,path:e.target.value}:a))}/></label><label className="grid gap-1">Exact variable key<input className="panel-input" value={item.key??''} onChange={e=>setDraftActions(old=>old.map((a,i)=>i===index?{...a,key:e.target.value}:a))}/></label></>:<label className="grid gap-1">Webhook HTTPS URL<input className="panel-input" type="url" value={item.destination??''} onChange={e=>setDraftActions(old=>old.map((a,i)=>i===index?{...a,destination:e.target.value}:a))}/></label>}
+                <button type="button" className="panel-button" onClick={()=>setDraftActions(old=>old.filter(a=>a.id!==item.id))}>Remove action</button>
+              </fieldset>)}
+              <button type="button" className="panel-button" disabled={settingsLocked||settingsSaving||draftActions.length>=16} onClick={()=>setDraftActions(old=>[...old,{id:crypto.randomUUID(),kind:'env'}])}>Add URL action</button>
+            </section>
 
             {/* Save Action Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl border border-line bg-surface">

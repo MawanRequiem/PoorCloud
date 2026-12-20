@@ -202,7 +202,26 @@ func (a *App) tunnelStatus(id, status, url string, err error) {
 	}
 	wailsRuntime.EventsEmit(a.appContext(), "tunnel-status", map[string]any{"projectID": id, "status": status, "url": url, "error": message})
 	if status == "CONNECTED" && err == nil {
-		go a.autoSync(id)
+		go func() {
+			defer a.autoSync(id)
+			if !projects.WaitForProjectIdle(a.appContext(), id) {
+				return
+			}
+			p, err := projects.SnapshotProject(id)
+			if err != nil || len(p.Config.URLActions) == 0 {
+				return
+			}
+			results, err := projects.RunURLActions(a.appContext(), id, p.ConfigRevision)
+			if err != nil {
+				wailsRuntime.EventsEmit(a.appContext(), "recovery-status", map[string]any{"projectID": id, "error": true, "message": err.Error()})
+				return
+			}
+			for _, result := range results {
+				if result.Status != "succeeded" {
+					wailsRuntime.EventsEmit(a.appContext(), "recovery-status", map[string]any{"projectID": id, "error": true, "message": result.ID + ": " + result.Status})
+				}
+			}
+		}()
 	}
 }
 

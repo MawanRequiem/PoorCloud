@@ -424,6 +424,10 @@ func (a *App) RegisterAndStartApplication(scan *scanner.ApplicationScanResult, c
 	return id, nil
 }
 
+func (a *App) RunURLActions(projectID string, revision int64) ([]projects.URLActionResult, error) {
+	return projects.RunURLActions(a.appContext(), projectID, revision)
+}
+
 func (a *App) GetServiceLogs(projectID, serviceID string) []process.LogLineEntry {
 	return process.ReplayLogs(projectID, serviceID, true)
 }
