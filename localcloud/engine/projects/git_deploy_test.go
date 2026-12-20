@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"localcloud/engine/core"
 )
 
 func TestGitCloneRejectsCredentialsAndExistingFiles(t *testing.T) {
@@ -26,6 +28,72 @@ func TestGitCloneRejectsCredentialsAndExistingFiles(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(root, "keep"))
 	if err != nil || string(data) != "original" {
 		t.Fatalf("existing file changed: %q, %v", data, err)
+	}
+}
+
+func TestGitDeploymentRetriesCheckedOutRevision(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	r04Reset(t)
+	remote := t.TempDir()
+	checkout := filepath.Join(t.TempDir(), "checkout")
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, output)
+		}
+	}
+	commit := func(content string) {
+		t.Helper()
+		r04WriteContent(t, remote, content)
+		git(remote, "add", "content.txt")
+		git(remote, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-m", content)
+	}
+	git(remote, "init", "-b", "main")
+	commit("A")
+	git(remote, "clone", "--branch", "main", remote, checkout)
+	if err := os.WriteFile(filepath.Join(checkout, ".git", "info", "exclude"), []byte("/dist/\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id := r04Register(t, r04StaticConfig(t, checkout, false))
+	r04Build(t, id, "static", 1)
+	ctx := t.Context()
+	preview, err := StartPreview(ctx, id, "static", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit("FAIL")
+	prepare := func() GitUpdate {
+		t.Helper()
+		review, err := PrepareGitDeployment(ctx, id, []string{"static"}, "main", "origin", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return review
+	}
+	first := prepare()
+	if err := ApplyGitDeployment(ctx, first.ReviewID, ApplicationCallbacks{}); err == nil || !strings.Contains(err.Error(), "deployment of static failed") {
+		t.Fatalf("first deployment: %v", err)
+	}
+	if got := r04Get(t, preview.URL, 200); got != "A" {
+		t.Fatalf("failed deployment replaced previous build: %q", got)
+	}
+	retry := prepare()
+	if retry.Current != first.Incoming || retry.Current != retry.Incoming {
+		t.Fatalf("expected retry of checked-out revision: %+v", retry)
+	}
+	if err := ApplyGitDeployment(ctx, retry.ReviewID, ApplicationCallbacks{}); err == nil || !strings.Contains(err.Error(), "deployment of static failed") {
+		t.Fatalf("retry did not run build: %v", err)
+	}
+	history, err := core.ListActivity("deployments", id)
+	if err != nil || len(history) != 2 || history[0].OperationID != retry.ReviewID || history[0].Status != "failed" {
+		t.Fatalf("retry missing from deployment history: %+v, %v", history, err)
+	}
+	if got := r04Get(t, preview.URL, 200); got != "A" {
+		t.Fatalf("failed retry replaced previous build: %q", got)
 	}
 }
 

@@ -241,10 +241,6 @@ func ApplyGitDeployment(ctx context.Context, reviewID string, cb ApplicationCall
 		token.Release()
 		return err
 	}
-	if review.Current == review.Incoming {
-		token.Release()
-		return nil
-	}
 	defer func() {
 		status := "succeeded"
 		if result != nil {
@@ -261,7 +257,7 @@ func ApplyGitDeployment(ctx context.Context, reviewID string, cb ApplicationCall
 	}
 	for _, id := range review.ServiceIDs {
 		if err := deployGitService(ctx, review, id, cb); err != nil {
-			return fmt.Errorf("checkout updated to %s; deployment of %s failed: %w", review.Incoming, id, err)
+			return fmt.Errorf("checkout at %s; deployment of %s failed: %w", review.Incoming, id, err)
 		}
 	}
 	return nil
@@ -317,6 +313,9 @@ func applyGitUpdate(ctx context.Context, reviewed GitUpdate) error {
 	}
 	if current != reviewed.Current {
 		return fmt.Errorf("checkout changed since review")
+	}
+	if current == reviewed.Incoming {
+		return nil // Retry deployment without mutating the checkout.
 	}
 	if _, err := gitOutput(ctx, reviewed.Root, "merge-base", "--is-ancestor", current, reviewed.Incoming); err != nil {
 		return fmt.Errorf("incoming commit is not a fast-forward")
