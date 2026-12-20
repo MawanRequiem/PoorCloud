@@ -5,13 +5,10 @@ import {
   Sun,
   Moon,
   Monitor,
-  Bell,
   HardDrive,
   Cpu,
-  Globe,
   Key,
   Terminal,
-  RefreshCw,
   Download,
   Trash2,
   Check,
@@ -57,7 +54,7 @@ export const Settings: React.FC<SettingsProps> = ({
 }) => {
   const t = useT();
   const { lang, setLang } = useLang();
-  const { theme, setTheme, previewTheme } = useTheme();
+  const { setTheme, previewTheme } = useTheme();
 
   const [activeTab, setActiveTab] = useState<TabKey>("general");
   const [configReadError, setConfigReadError] = useState<string | null>(null);
@@ -382,98 +379,59 @@ export const Settings: React.FC<SettingsProps> = ({
     onBack();
   };
 
-  return (
-    <div
-      className={`flex-1 min-h-screen bg-bg text-fg transition-[margin] duration-200 ${
-        sidebarOpen ? "ml-[220px]" : "ml-[56px]"
-      }`}
-    >
-      {/* Top Header */}
-      <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-line bg-bg px-6 py-4">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={handleBack}
-            aria-label={t.back}
-            className="shrink-0 cursor-pointer rounded-lg border border-line bg-surface p-2 text-muted transition-all hover:border-line-strong hover:text-fg"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </button>
-          <div>
-            <h1 className="text-lg font-bold tracking-tight">{t.settings}</h1>
-            <p className="text-xs text-muted">Manage global configuration, credentials and diagnostics</p>
-          </div>
-        </div>
-      </div>
+  const sections = [
+    { key: "general", name: t.settingsGeneral, icon: Monitor, dirty: isGeneralDirty },
+    { key: "defaults", name: t.settingsDefaults, icon: Layers, dirty: isDefaultsDirty },
+    { key: "connections", name: t.settingsConnections, icon: Key, dirty: false },
+    { key: "diagnostics", name: t.settingsDiagnostics, icon: Terminal, dirty: false },
+  ] as const;
 
-      <div className="p-6 max-w-4xl mx-auto">
+  return (
+    <div className={`workspace ${sidebarOpen ? "rail-open" : ""}`}>
+      <div className="page-frame text-sm text-fg [overflow-wrap:anywhere]">
+        <header className="mb-6 flex items-center gap-3">
+          <button onClick={handleBack} aria-label={t.back}
+            className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-lg border border-line bg-surface text-muted transition-colors hover:border-line-strong hover:text-fg">
+            <ArrowLeft size={18} aria-hidden />
+          </button>
+          <h1 className="text-[28px] font-semibold tracking-tight">{t.settings}</h1>
+        </header>
         {configReadError && (
-          <div className="mb-6 rounded-xl border border-bad/30 bg-bad/10 p-4 font-mono text-xs text-bad-fg flex items-start gap-3">
+          <div className="mb-6 rounded-xl border border-bad/30 bg-bad/10 p-4 text-[13px] text-bad-fg flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 shrink-0 text-bad" />
             <div>
-              <p className="font-bold">Configuration Read-Only Error</p>
+              <p className="font-semibold">Configuration Read-Only Error</p>
               <p className="mt-1 opacity-90">{configReadError}</p>
-              <p className="mt-1 text-[11px] opacity-75">Settings changes cannot be saved until configuration issues are resolved to avoid corrupting data.</p>
+              <p className="mt-1 text-xs opacity-75">Settings changes cannot be saved until configuration issues are resolved to avoid corrupting data.</p>
             </div>
           </div>
         )}
-        {/* Sub-Navigation Tabs */}
-        <div className="flex border-b border-line gap-2 mb-6">
-          <button
-            onClick={() => setActiveTab("general")}
-            className={`cursor-pointer px-4 py-2.5 text-xs font-semibold font-mono border-b-2 transition-colors ${
-              activeTab === "general"
-                ? "border-accent text-accent font-bold"
-                : "border-transparent text-muted hover:text-fg"
-            }`}
-          >
-            {t.settingsGeneral}
-          </button>
-          <button
-            onClick={() => setActiveTab("defaults")}
-            className={`cursor-pointer px-4 py-2.5 text-xs font-semibold font-mono border-b-2 transition-colors ${
-              activeTab === "defaults"
-                ? "border-accent text-accent font-bold"
-                : "border-transparent text-muted hover:text-fg"
-            }`}
-          >
-            {t.settingsDefaults}
-          </button>
-          <button
-            onClick={() => setActiveTab("connections")}
-            className={`cursor-pointer px-4 py-2.5 text-xs font-semibold font-mono border-b-2 transition-colors ${
-              activeTab === "connections"
-                ? "border-accent text-accent font-bold"
-                : "border-transparent text-muted hover:text-fg"
-            }`}
-          >
-            {t.settingsConnections}
-          </button>
-          <button
-            onClick={() => setActiveTab("diagnostics")}
-            className={`cursor-pointer px-4 py-2.5 text-xs font-semibold font-mono border-b-2 transition-colors ${
-              activeTab === "diagnostics"
-                ? "border-accent text-accent font-bold"
-                : "border-transparent text-muted hover:text-fg"
-            }`}
-          >
-            {t.settingsDiagnostics}
-          </button>
-        </div>
-
+        <div className="grid items-start gap-5 xl:grid-cols-[220px_minmax(0,1fr)] xl:gap-8">
+          <nav aria-label={t.settings} className="grid grid-cols-2 gap-1 rounded-2xl border border-line bg-surface p-1.5 md:flex md:flex-wrap xl:sticky xl:top-6 xl:grid xl:grid-cols-1">
+            {sections.map(({ key, name, icon: Icon, dirty }) => (
+              <button key={key} onClick={() => setActiveTab(key)} aria-current={activeTab === key ? "page" : undefined}
+                className={`flex min-h-10 cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors ${activeTab === key ? "bg-accent/10 text-accent" : "text-muted hover:bg-raised hover:text-fg"}`}>
+                <Icon size={16} aria-hidden className="shrink-0" />
+                {name}
+                {dirty && <span className="ml-auto size-1.5 shrink-0 rounded-full bg-warn" aria-hidden />}
+              </button>
+            ))}
+          </nav>
+          <div className="min-w-0 space-y-4">
         {/* TAB 1: GENERAL */}
         {activeTab === "general" && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             <div>
-              <h2 className="text-sm font-bold text-fg">{t.settingsGeneral}</h2>
-              <p className="text-xs text-muted mt-0.5">{t.generalSectionDesc}</p>
+              <h2 className="text-lg font-semibold tracking-tight text-fg">{t.settingsGeneral}</h2>
+              <p className="text-[13px] text-muted mt-1">{t.generalSectionDesc}</p>
             </div>
 
             {/* Appearance / Theme */}
-            <div className="rounded-xl border border-line bg-surface/50 p-5 space-y-4">
-              <label className="block text-xs font-bold font-mono uppercase text-muted">
+            <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
+              <label className="block text-sm font-semibold text-fg">
                 {t.theme}
               </label>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid gap-2 sm:grid-cols-3">
                 {[
                   { key: "system", label: t.themeSystem, icon: Monitor },
                   { key: "light", label: t.themeLight, icon: Sun },
@@ -482,10 +440,11 @@ export const Settings: React.FC<SettingsProps> = ({
                   <button
                     key={key}
                     type="button"
+                    aria-pressed={draftTheme === key}
                     onClick={() => setDraftTheme(key as Theme)}
-                    className={`flex items-center justify-center gap-2 rounded-lg border p-3 font-mono text-xs cursor-pointer transition-all ${
+                    className={`flex items-center justify-center gap-2 rounded-lg border min-h-10 px-2 py-2 text-[13px] cursor-pointer transition-colors ${
                       draftTheme === key
-                        ? "border-accent bg-accent/10 text-accent font-bold"
+                        ? "border-accent bg-accent/10 text-accent font-semibold"
                         : "border-line bg-bg text-muted hover:border-line-strong hover:text-fg"
                     }`}
                   >
@@ -497,11 +456,11 @@ export const Settings: React.FC<SettingsProps> = ({
             </div>
 
             {/* Language */}
-            <div className="rounded-xl border border-line bg-surface/50 p-5 space-y-4">
-              <label className="block text-xs font-bold font-mono uppercase text-muted">
+            <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
+              <label className="block text-sm font-semibold text-fg">
                 Language / Bahasa
               </label>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-2 sm:grid-cols-2">
                 {[
                   { key: "en", label: "English" },
                   { key: "id", label: "Bahasa Indonesia" },
@@ -509,10 +468,11 @@ export const Settings: React.FC<SettingsProps> = ({
                   <button
                     key={key}
                     type="button"
+                    aria-pressed={draftLang === key}
                     onClick={() => setDraftLang(key as "en" | "id")}
-                    className={`flex items-center justify-center gap-2 rounded-lg border p-3 font-mono text-xs cursor-pointer transition-all ${
+                    className={`flex items-center justify-center gap-2 rounded-lg border min-h-10 px-2 py-2 text-[13px] cursor-pointer transition-colors ${
                       draftLang === key
-                        ? "border-accent bg-accent/10 text-accent font-bold"
+                        ? "border-accent bg-accent/10 text-accent font-semibold"
                         : "border-line bg-bg text-muted hover:border-line-strong hover:text-fg"
                     }`}
                   >
@@ -523,29 +483,29 @@ export const Settings: React.FC<SettingsProps> = ({
             </div>
 
             {/* Notifications */}
-            <div className="rounded-xl border border-line bg-surface/50 p-5 space-y-3">
+            <div className="rounded-2xl border border-line bg-surface p-5 space-y-3">
               <div>
-                <label className="block text-xs font-bold font-mono uppercase text-muted">
+                <label className="block text-sm font-semibold text-fg">
                   {t.notifications}
                 </label>
-                <p className="text-[11px] text-faint mt-1 font-mono">{t.toastNotice}</p>
+                <p className="text-xs text-muted mt-1">{t.toastNotice}</p>
               </div>
-              <div className="space-y-2 pt-2">
-                <label className="flex items-center gap-3 text-xs font-mono text-fg cursor-pointer">
+              <div className="divide-y divide-line">
+                <label className="flex items-center gap-3 min-h-10 text-sm text-fg cursor-pointer">
                   <input
                     type="checkbox"
                     checked={draftNotifyTunnel}
                     onChange={(e) => setDraftNotifyTunnel(e.target.checked)}
-                    className="rounded border-line bg-bg text-accent focus:ring-accent"
+                    className="size-4 shrink-0 cursor-pointer rounded accent-accent"
                   />
                   {t.notifyTunnel}
                 </label>
-                <label className="flex items-center gap-3 text-xs font-mono text-fg cursor-pointer">
+                <label className="flex items-center gap-3 min-h-10 text-sm text-fg cursor-pointer">
                   <input
                     type="checkbox"
                     checked={draftNotifyCrash}
                     onChange={(e) => setDraftNotifyCrash(e.target.checked)}
-                    className="rounded border-line bg-bg text-accent focus:ring-accent"
+                    className="size-4 shrink-0 cursor-pointer rounded accent-accent"
                   />
                   {t.notifyCrash}
                 </label>
@@ -553,20 +513,20 @@ export const Settings: React.FC<SettingsProps> = ({
             </div>
 
             {/* General Actions */}
-            <div className="flex items-center justify-between pt-2">
-              <div className="flex items-center gap-2 text-xs font-mono">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <div role="status" className="flex items-center gap-2 text-[13px]">
                 {generalSuccess && (
                   <span className="flex items-center gap-1 text-ok-fg">
                     <Check className="h-3.5 w-3.5" /> {t.saved}
                   </span>
                 )}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={handleDiscardGeneral}
                   disabled={!isGeneralDirty || generalSaving}
-                  className="rounded-lg border border-line px-4 py-2 font-mono text-xs text-muted hover:border-line-strong hover:text-fg disabled:opacity-40"
+                  className="rounded-lg border border-line px-4 py-2 text-[13px] text-muted hover:border-line-strong hover:text-fg disabled:opacity-40"
                 >
                   {t.discardChanges}
                 </button>
@@ -574,7 +534,7 @@ export const Settings: React.FC<SettingsProps> = ({
                   type="button"
                   onClick={handleSaveGeneral}
                   disabled={!isGeneralDirty || generalSaving}
-                  className="rounded-lg bg-accent px-4 py-2 font-mono text-xs font-bold text-white hover:bg-accent-strong disabled:opacity-40"
+                  className="rounded-lg bg-accent px-4 h-10 text-[13px] font-semibold text-on-accent hover:bg-accent-strong disabled:opacity-40"
                 >
                   {generalSaving ? t.saving : t.saveChanges}
                 </button>
@@ -585,11 +545,11 @@ export const Settings: React.FC<SettingsProps> = ({
 
         {/* TAB 2: DEFAULTS */}
         {activeTab === "defaults" && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             <div>
-              <h2 className="text-sm font-bold text-fg">{t.settingsDefaults}</h2>
-              <p className="text-xs text-muted mt-0.5">{t.defaultsSectionDesc}</p>
-              <p className="mt-2 text-xs font-mono text-warn-fg bg-warn/10 border border-warn/20 rounded-lg p-3">
+              <h2 className="text-lg font-semibold tracking-tight text-fg">{t.settingsDefaults}</h2>
+              <p className="text-[13px] text-muted mt-1">{t.defaultsSectionDesc}</p>
+              <p className="mt-2 text-[13px] text-muted bg-raised border border-line rounded-lg p-3">
                 {t.defaultsNote}
               </p>
             </div>
@@ -601,11 +561,11 @@ export const Settings: React.FC<SettingsProps> = ({
             )}
 
             {/* Runtime preference */}
-            <div className="rounded-xl border border-line bg-surface/50 p-5 space-y-4">
-              <label className="block text-xs font-bold font-mono uppercase text-muted">
+            <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
+              <label className="block text-sm font-semibold text-fg">
                 {t.defaultRuntime}
               </label>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid gap-2 sm:grid-cols-3">
                 {[
                   { key: "auto", label: t.runtimeAuto },
                   { key: "node", label: "Node.js" },
@@ -614,10 +574,11 @@ export const Settings: React.FC<SettingsProps> = ({
                   <button
                     key={key}
                     type="button"
+                    aria-pressed={draftDefaultRuntime === key}
                     onClick={() => setDraftDefaultRuntime(key)}
-                    className={`flex items-center justify-center gap-2 rounded-lg border p-3 font-mono text-xs cursor-pointer transition-all ${
+                    className={`flex items-center justify-center gap-2 rounded-lg border min-h-10 px-2 py-2 text-[13px] cursor-pointer transition-colors ${
                       draftDefaultRuntime === key
-                        ? "border-accent bg-accent/10 text-accent font-bold"
+                        ? "border-accent bg-accent/10 text-accent font-semibold"
                         : "border-line bg-bg text-muted hover:border-line-strong hover:text-fg"
                     }`}
                   >
@@ -628,20 +589,20 @@ export const Settings: React.FC<SettingsProps> = ({
             </div>
 
             {/* Memory Limit */}
-            <div className="rounded-xl border border-line bg-surface/50 p-5 space-y-3">
-              <div className="flex justify-between items-center">
-                <label className="text-xs font-bold font-mono uppercase text-muted flex items-center gap-2">
+            <div className="rounded-2xl border border-line bg-surface p-5 space-y-3">
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <label className="text-sm font-semibold text-fg flex items-center gap-2">
                   <HardDrive className="h-4 w-4" /> {t.memoryLimit}
                 </label>
                 <div className="flex items-center gap-1 font-mono text-xs">
                   <input
                     type="number"
-                    value={draftDefaultMem}
+                    aria-label={t.memoryLimit} value={draftDefaultMem}
                     min={256}
                     max={systemRAM}
                     step={128}
                     onChange={(e) => setDraftDefaultMem(Number(e.target.value))}
-                    className="w-20 rounded border border-line bg-bg px-2 py-1 text-right text-fg focus:border-accent focus:outline-none"
+                    className="w-24 h-10 rounded-lg border border-line bg-bg px-2 py-1 text-right text-fg focus:border-accent focus:outline-none"
                   />
                   <span className="text-muted">MB</span>
                 </div>
@@ -651,31 +612,31 @@ export const Settings: React.FC<SettingsProps> = ({
                 min={256}
                 max={systemRAM}
                 step={128}
-                value={draftDefaultMem}
+                aria-label={t.memoryLimit} value={draftDefaultMem}
                 onChange={(e) => setDraftDefaultMem(Number(e.target.value))}
-                className="w-full accent-accent"
+                className="w-full h-5 cursor-pointer accent-accent"
               />
-              <div className="flex justify-between text-[10px] font-mono text-faint">
+              <div className="flex justify-between text-xs font-mono text-muted">
                 <span>256 MB</span>
                 <span>Max: {systemRAM} MB</span>
               </div>
             </div>
 
             {/* CPU Cores */}
-            <div className="rounded-xl border border-line bg-surface/50 p-5 space-y-3">
-              <div className="flex justify-between items-center">
-                <label className="text-xs font-bold font-mono uppercase text-muted flex items-center gap-2">
+            <div className="rounded-2xl border border-line bg-surface p-5 space-y-3">
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <label className="text-sm font-semibold text-fg flex items-center gap-2">
                   <Cpu className="h-4 w-4" /> {t.cpuCores}
                 </label>
                 <div className="flex items-center gap-1 font-mono text-xs">
                   <input
                     type="number"
-                    value={draftDefaultCPU}
+                    aria-label={t.cpuCores} value={draftDefaultCPU}
                     min={0.25}
                     max={cpuMax}
                     step={0.25}
                     onChange={(e) => setDraftDefaultCPU(Number(e.target.value))}
-                    className="w-20 rounded border border-line bg-bg px-2 py-1 text-right text-fg focus:border-accent focus:outline-none"
+                    className="w-24 h-10 rounded-lg border border-line bg-bg px-2 py-1 text-right text-fg focus:border-accent focus:outline-none"
                   />
                   <span className="text-muted">Cores</span>
                 </div>
@@ -685,31 +646,31 @@ export const Settings: React.FC<SettingsProps> = ({
                 min={0.25}
                 max={cpuMax}
                 step={0.25}
-                value={draftDefaultCPU}
+                aria-label={t.cpuCores} value={draftDefaultCPU}
                 onChange={(e) => setDraftDefaultCPU(Number(e.target.value))}
-                className="w-full accent-accent"
+                className="w-full h-5 cursor-pointer accent-accent"
               />
-              <div className="flex justify-between text-[10px] font-mono text-faint">
+              <div className="flex justify-between text-xs font-mono text-muted">
                 <span>0.25</span>
                 <span>Max: {cpuMax} Cores</span>
               </div>
             </div>
 
             {/* Defaults Actions */}
-            <div className="flex items-center justify-between pt-2">
-              <div className="flex items-center gap-2 text-xs font-mono">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <div role="status" className="flex items-center gap-2 text-[13px]">
                 {defaultsSuccess && (
                   <span className="flex items-center gap-1 text-ok-fg">
                     <Check className="h-3.5 w-3.5" /> {t.saved}
                   </span>
                 )}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={handleDiscardDefaults}
                   disabled={!isDefaultsDirty || defaultsSaving}
-                  className="rounded-lg border border-line px-4 py-2 font-mono text-xs text-muted hover:border-line-strong hover:text-fg disabled:opacity-40"
+                  className="rounded-lg border border-line px-4 py-2 text-[13px] text-muted hover:border-line-strong hover:text-fg disabled:opacity-40"
                 >
                   {t.discardChanges}
                 </button>
@@ -717,7 +678,7 @@ export const Settings: React.FC<SettingsProps> = ({
                   type="button"
                   onClick={handleSaveDefaults}
                   disabled={!isDefaultsDirty || defaultsSaving}
-                  className="rounded-lg bg-accent px-4 py-2 font-mono text-xs font-bold text-white hover:bg-accent-strong disabled:opacity-40"
+                  className="rounded-lg bg-accent px-4 h-10 text-[13px] font-semibold text-on-accent hover:bg-accent-strong disabled:opacity-40"
                 >
                   {defaultsSaving ? t.saving : t.saveChanges}
                 </button>
@@ -728,16 +689,16 @@ export const Settings: React.FC<SettingsProps> = ({
 
         {/* TAB 3: CONNECTIONS */}
         {activeTab === "connections" && (
-          <div className="space-y-6">
-            <div className="flex items-center justify-between">
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-sm font-bold text-fg">{t.settingsConnections}</h2>
-                <p className="text-xs text-muted mt-0.5">{t.connectionsSectionDesc}</p>
+                <h2 className="text-lg font-semibold tracking-tight text-fg">{t.settingsConnections}</h2>
+                <p className="text-[13px] text-muted mt-1">{t.connectionsSectionDesc}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAddConn(!showAddConn)}
-                className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-2 font-mono text-xs font-bold text-white hover:bg-accent-strong"
+                className="flex items-center gap-1.5 rounded-lg bg-accent px-3 h-10 text-[13px] font-semibold text-on-accent hover:bg-accent-strong"
               >
                 <Plus className="h-3.5 w-3.5" />
                 {t.connectProvider}
@@ -752,26 +713,26 @@ export const Settings: React.FC<SettingsProps> = ({
 
             {/* Add Connection Form */}
             {showAddConn && (
-              <div className="rounded-xl border border-line bg-surface p-5 space-y-4">
-                <h3 className="text-xs font-bold font-mono uppercase text-fg">New Provider Connection</h3>
-                <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
+                <h3 className="text-sm font-semibold text-fg">New Provider Connection</h3>
+                <div className="grid gap-2 sm:grid-cols-2">
                   <div>
-                    <label className="block text-[11px] font-bold text-muted font-mono uppercase">Provider</label>
+                    <label htmlFor="settings-provider" className="block text-xs font-medium text-muted">Provider</label>
                     <select
-                      value={newProvider}
+                      id="settings-provider" value={newProvider}
                       onChange={(e) => setNewProvider(e.target.value as any)}
-                      className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs text-fg focus:border-accent focus:outline-none"
+                      className="mt-1 min-w-0 w-full rounded-lg border border-line bg-bg px-3 h-10 text-[13px] text-fg focus:border-accent focus:outline-none"
                     >
                       <option value="vercel">Vercel</option>
                       <option value="cloudflare">Cloudflare</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-muted font-mono uppercase">{t.storageMode}</label>
+                    <label htmlFor="settings-storage" className="block text-xs font-medium text-muted">{t.storageMode}</label>
                     <select
-                      value={newStorageMode}
+                      id="settings-storage" value={newStorageMode}
                       onChange={(e) => setNewStorageMode(e.target.value as any)}
-                      className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs text-fg focus:border-accent focus:outline-none"
+                      className="mt-1 min-w-0 w-full rounded-lg border border-line bg-bg px-3 h-10 text-[13px] text-fg focus:border-accent focus:outline-none"
                     >
                       <option value="secure">{t.storageSecure}</option>
                       <option value="session">{t.storageSession}</option>
@@ -779,20 +740,20 @@ export const Settings: React.FC<SettingsProps> = ({
                   </div>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-muted font-mono uppercase">API Token</label>
+                  <label htmlFor="settings-token" className="block text-xs font-medium text-muted">API Token</label>
                   <input
                     type="password"
                     placeholder="Enter API token"
-                    value={newToken}
+                    id="settings-token" value={newToken}
                     onChange={(e) => setNewToken(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs text-fg focus:border-accent focus:outline-none"
+                    className="mt-1 min-w-0 w-full rounded-lg border border-line bg-bg px-3 h-10 text-[13px] text-fg focus:border-accent focus:outline-none"
                   />
                 </div>
-                <div className="flex justify-end gap-2 pt-2">
+                <div className="flex flex-wrap justify-end gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => setShowAddConn(false)}
-                    className="rounded-lg border border-line px-3 py-1.5 font-mono text-xs text-muted hover:text-fg"
+                    className="rounded-lg border border-line px-3 h-10 text-[13px] text-[13px] text-muted hover:text-fg"
                   >
                     {t.cancel}
                   </button>
@@ -800,7 +761,7 @@ export const Settings: React.FC<SettingsProps> = ({
                     type="button"
                     onClick={handleConnectProvider}
                     disabled={connActionLoading}
-                    className="rounded-lg bg-accent px-4 py-1.5 font-mono text-xs font-bold text-white hover:bg-accent-strong disabled:opacity-50"
+                    className="rounded-lg bg-accent px-4 h-10 text-[13px] font-semibold text-on-accent hover:bg-accent-strong disabled:opacity-50"
                   >
                     {connActionLoading ? "Connecting…" : "Store & Connect"}
                   </button>
@@ -810,11 +771,11 @@ export const Settings: React.FC<SettingsProps> = ({
 
             {/* List Connections */}
             {connectionsLoading ? (
-              <div className="py-8 text-center font-mono text-xs text-muted">Loading connections…</div>
+              <div className="py-8 text-center text-[13px] text-muted">Loading connections…</div>
             ) : connections.length === 0 ? (
-              <div className="rounded-xl border border-line bg-surface/30 p-8 text-center">
+              <div className="rounded-2xl border border-line bg-surface p-8 text-center">
                 <Shield className="h-8 w-8 text-muted mx-auto mb-2 opacity-50" />
-                <p className="font-mono text-xs text-muted">{t.noConnections}</p>
+                <p className="text-[13px] text-muted">{t.noConnections}</p>
               </div>
             ) : (
               <div className="space-y-3">
@@ -827,16 +788,16 @@ export const Settings: React.FC<SettingsProps> = ({
                   return (
                     <div
                       key={c.connectionID}
-                      className="flex items-center justify-between rounded-xl border border-line bg-surface/60 p-4"
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-4"
                     >
                       <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-xs text-fg uppercase font-mono">{c.provider}</span>
-                          <span className="rounded border border-accent/20 bg-accent/10 px-2 py-0.5 font-mono text-[10px] text-accent">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-fg capitalize">{c.provider}</span>
+                          <span className="rounded border border-accent/20 bg-accent/10 px-2 py-0.5 text-xs text-accent">
                             {c.storageMode === "secure" ? t.storageSecure : t.storageSession}
                           </span>
                         </div>
-                        <div className="flex items-center gap-3 font-mono text-[11px] text-faint">
+                        <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
                           <span>ID: {c.connectionID}</span>
                           <span>·</span>
                           <span>
@@ -852,7 +813,7 @@ export const Settings: React.FC<SettingsProps> = ({
                       <button
                         onClick={() => handleDisconnectProvider(c.connectionID)}
                         disabled={connActionLoading}
-                        className="flex items-center gap-1 rounded-lg border border-bad/30 bg-bad/10 px-3 py-1.5 font-mono text-xs text-bad-fg hover:bg-bad/20 disabled:opacity-50"
+                        className="flex items-center gap-1 rounded-lg border border-bad/30 bg-bad/10 px-3 h-10 text-[13px] text-[13px] text-bad-fg hover:bg-bad/20 disabled:opacity-50"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         {t.disconnectProvider}
@@ -867,15 +828,15 @@ export const Settings: React.FC<SettingsProps> = ({
 
         {/* TAB 4: DIAGNOSTICS */}
         {activeTab === "diagnostics" && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             <div>
-              <h2 className="text-sm font-bold text-fg">{t.settingsDiagnostics}</h2>
-              <p className="text-xs text-muted mt-0.5">{t.diagnosticsSectionDesc}</p>
+              <h2 className="text-lg font-semibold tracking-tight text-fg">{t.settingsDiagnostics}</h2>
+              <p className="text-[13px] text-muted mt-1">{t.diagnosticsSectionDesc}</p>
             </div>
 
             {toolMsg && (
               <div
-                className={`rounded-lg border p-3 text-xs font-mono ${
+                className={`rounded-lg border p-3 text-[13px] ${
                   toolMsg.ok
                     ? "border-ok/30 bg-ok/10 text-ok-fg"
                     : "border-bad/30 bg-bad/10 text-bad-fg"
@@ -886,64 +847,64 @@ export const Settings: React.FC<SettingsProps> = ({
             )}
 
             {/* System Specs */}
-            <div className="rounded-xl border border-line bg-surface/50 p-5 space-y-3">
-              <label className="block text-xs font-bold font-mono uppercase text-muted">
+            <div className="rounded-2xl border border-line bg-surface p-5 space-y-3">
+              <label className="block text-sm font-semibold text-fg">
                 System Hardware & Host
               </label>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 font-mono text-xs">
-                <div className="bg-bg p-3 rounded-lg border border-line">
-                  <span className="text-[10px] text-faint uppercase block">OS / Kernel</span>
-                  <span className="font-semibold text-fg">{sysInfo?.os || "Linux"}</span>
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <div className="rounded-lg bg-bg p-3">
+                  <span className="mb-1 block text-xs text-muted">OS / Kernel</span>
+                  <span className="font-semibold text-fg">{sysInfo?.os || "—"}</span>
                 </div>
-                <div className="bg-bg p-3 rounded-lg border border-line">
-                  <span className="text-[10px] text-faint uppercase block">Architecture</span>
-                  <span className="font-semibold text-fg">{sysInfo?.arch || "amd64"}</span>
+                <div className="rounded-lg bg-bg p-3">
+                  <span className="mb-1 block text-xs text-muted">Architecture</span>
+                  <span className="font-semibold text-fg">{sysInfo?.arch || "—"}</span>
                 </div>
-                <div className="bg-bg p-3 rounded-lg border border-line">
-                  <span className="text-[10px] text-faint uppercase block">Total RAM</span>
+                <div className="rounded-lg bg-bg p-3">
+                  <span className="mb-1 block text-xs text-muted">Total RAM</span>
                   <span className="font-semibold text-fg">{systemRAM} MB</span>
                 </div>
-                <div className="bg-bg p-3 rounded-lg border border-line">
-                  <span className="text-[10px] text-faint uppercase block">CPU Cores</span>
+                <div className="rounded-lg bg-bg p-3">
+                  <span className="mb-1 block text-xs text-muted">CPU Cores</span>
                   <span className="font-semibold text-fg">{cpuMax} Cores</span>
                 </div>
               </div>
             </div>
 
             {/* Cloudflare Tool */}
-            <div className="rounded-xl border border-line bg-surface/50 p-5 space-y-3 font-mono text-xs">
-              <div className="flex items-center justify-between">
+            <div className="rounded-2xl border border-line bg-surface p-5 space-y-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <span className="font-bold text-fg">Cloudflared Binary</span>
-                  <p className="text-[11px] text-muted">Used for zero-config HTTP reverse tunneling</p>
+                  <span className="font-semibold text-fg">Cloudflared Binary</span>
+                  <p className="text-xs text-muted">Used for zero-config HTTP reverse tunneling</p>
                 </div>
                 <button
                   type="button"
                   onClick={handleInstallCloudflared}
                   disabled={installingCf || !!connectorOperation}
-                  className="flex items-center gap-1.5 rounded-lg border border-accent/30 bg-accent/10 px-3 py-1.5 text-accent hover:bg-accent/20 font-bold"
+                  className="flex items-center gap-1.5 rounded-lg border border-accent/30 bg-accent/10 px-3 h-10 text-[13px] text-accent hover:bg-accent/20 font-semibold"
                 >
                   <Download className="h-3.5 w-3.5" />
                   {installingCf || connectorOperation ? "Installing…" : "Install / Update cloudflared"}
                 </button>
               </div>
-              {connectorOperation && <button type="button" className="rounded-lg border border-line px-3 py-1.5" onClick={() => { void CancelOperation(connectorOperation).catch(err => setToolMsg({ text: String(err), ok: false })); }}>Cancel installation</button>}
+              {connectorOperation && <button type="button" className="rounded-lg border border-line px-3 h-10 text-[13px]" onClick={() => { void CancelOperation(connectorOperation).catch(err => setToolMsg({ text: String(err), ok: false })); }}>Cancel installation</button>}
               <div className="pt-2">
-                <label className="block text-[10px] font-bold text-faint uppercase">
+                <label htmlFor="settings-path" className="block text-xs font-medium text-muted">
                   {t.cloudflaredPathLabel}
                 </label>
-                <div className="flex gap-2 mt-1">
+                <div className="flex flex-wrap gap-2 mt-1">
                   <input
                     type="text"
                     placeholder="/usr/local/bin/cloudflared (optional override)"
-                    value={cloudflaredDraftPath}
+                    id="settings-path" value={cloudflaredDraftPath}
                     onChange={(e) => setCloudflaredDraftPath(e.target.value)}
-                    className="flex-1 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none text-xs"
+                    className="h-10 min-w-0 flex-1 basis-48 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none text-xs"
                   />
                   <button
                     type="button"
                     onClick={handleSaveCloudflaredOverride}
-                    className="rounded-lg border border-line bg-surface px-4 py-2 hover:border-line-strong"
+                    className="rounded-lg border border-line bg-surface px-4 h-10 text-[13px] hover:border-line-strong"
                   >
                     Save Override
                   </button>
@@ -952,17 +913,17 @@ export const Settings: React.FC<SettingsProps> = ({
             </div>
 
             {/* Bun Portable Tool */}
-            <div className="rounded-xl border border-line bg-surface/50 p-5 space-y-3 font-mono text-xs">
-              <div className="flex items-center justify-between">
+            <div className="rounded-2xl border border-line bg-surface p-5 space-y-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <span className="font-bold text-fg">Bun Portable Runtime</span>
-                  <p className="text-[11px] text-muted">Fast JavaScript runtime fallback for systems without Node</p>
+                  <span className="font-semibold text-fg">Bun Portable Runtime</span>
+                  <p className="text-xs text-muted">Fast JavaScript runtime fallback for systems without Node</p>
                 </div>
                 <button
                   type="button"
                   onClick={handleInstallBun}
                   disabled={installingBun}
-                  className="flex items-center gap-1.5 rounded-lg border border-accent/30 bg-accent/10 px-3 py-1.5 text-accent hover:bg-accent/20 font-bold"
+                  className="flex items-center gap-1.5 rounded-lg border border-accent/30 bg-accent/10 px-3 h-10 text-[13px] text-accent hover:bg-accent/20 font-semibold"
                 >
                   <Download className="h-3.5 w-3.5" />
                   {installingBun ? "Downloading…" : "Download Bun Portable"}
@@ -971,12 +932,12 @@ export const Settings: React.FC<SettingsProps> = ({
             </div>
 
             {/* About & Version */}
-            <div className="rounded-xl border border-line bg-surface/50 p-5 space-y-2 font-mono text-xs">
-              <div className="flex justify-between items-center">
+            <div className="rounded-2xl border border-line bg-surface p-5 space-y-2 text-sm">
+              <div className="flex flex-wrap justify-between items-center gap-2">
                 <span className="text-muted">{t.appVersionLabel}:</span>
-                <span className="font-bold text-fg">{APP_VERSION}</span>
+                <span className="font-semibold text-fg">{APP_VERSION}</span>
               </div>
-              <div className="flex justify-between items-center">
+              <div className="flex flex-wrap justify-between items-center gap-2">
                 <span className="text-muted">{t.repoLabel}:</span>
                 <a
                   href={REPO_URL}
@@ -989,12 +950,14 @@ export const Settings: React.FC<SettingsProps> = ({
                   MawanRequiem/PoorCloud <ExternalLink className="h-3 w-3" />
                 </a>
               </div>
-              <div className="pt-2 text-[11px] text-faint text-center border-t border-line mt-2">
+              <div className="pt-2 text-xs text-muted text-center border-t border-line mt-2">
                 {t.madeWith}
               </div>
             </div>
           </div>
         )}
+          </div>
+        </div>
       </div>
     </div>
   );

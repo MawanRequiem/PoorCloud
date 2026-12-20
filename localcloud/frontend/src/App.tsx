@@ -36,20 +36,26 @@ function App() {
   const t = useT();
   const [projects, setProjects] = useState<ProjectState[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [selectedProjectID, setSelectedProjectID] = useState<string | null>(null);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
   const [currentView, setCurrentView] = useState<AppView>("dashboard");
   const [confirmStopID, setConfirmStopID] = useState<string | null>(null);
   const selectedProject = projects.find((p) => p.projectID === selectedProjectID);
-  // Pinned-open by default; the chevron collapses it. Choice persists.
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(
-    () => !window.matchMedia("(max-width: 540px)").matches && localStorage.getItem("lc-sidebar-open") !== "false",
-  );
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 760px)').matches);
+  const [pinned, setPinned] = useState(() => localStorage.getItem('lc-sidebar-open') !== 'false');
+  const [drawer, setDrawer] = useState(false);
+  const sidebarOpen = narrow ? drawer : pinned;
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 760px)');
+    const change = () => { setNarrow(query.matches); setDrawer(false); };
+    query.addEventListener('change', change);
+    return () => query.removeEventListener('change', change);
+  }, []);
   const toggleSidebar = () => {
-    setSidebarOpen((prev) => {
-      localStorage.setItem("lc-sidebar-open", String(!prev));
-      return !prev;
-    });
+    if (narrow) return setDrawer(!drawer);
+    localStorage.setItem('lc-sidebar-open', String(!pinned));
+    setPinned(!pinned);
   };
 
   // OOM recovery state: strictly targeted to the affected project & run
@@ -135,9 +141,10 @@ function App() {
       if (request === refreshSequence.current) {
         setProjects(list || []);
         setLoaded(true);
+        setLoadFailed(false);
       }
     } catch {
-      // Wails bindings may not be regenerated yet during dev
+      if (request === refreshSequence.current) setLoadFailed(true);
     }
   };
 
@@ -156,7 +163,7 @@ function App() {
   };
 
   const handleAddProject = () => {
-    setSelectedProjectID(null);
+    setDrawer(false);
     setAddProjectOpen(true);
   };
 
@@ -257,23 +264,42 @@ function App() {
 
   const handleSelectProject = (projectID: string) => {
     if (!canNavigate()) return;
+    setDrawer(false);
     setSelectedProjectID(projectID);
     setCurrentView("project-detail");
   };
 
+  const loading = (
+    <div className={`workspace ${sidebarOpen ? 'rail-open' : ''}`} role="status">
+      <div className="page-frame space-y-4 text-muted">
+        {t.loadingProjects}
+        <div className="h-24 rounded-2xl bg-surface motion-safe:animate-pulse" />
+        <div className="h-48 rounded-2xl bg-surface motion-safe:animate-pulse" />
+      </div>
+    </div>
+  );
   return (
-    <>
+    <div onKeyDown={e => {if (drawer && e.key === 'Escape') setDrawer(false)}}>
+      {drawer && <button tabIndex={-1} aria-label={t.collapseMenu} className="fixed inset-0 z-20 bg-black/50" onClick={toggleSidebar} />}
       <Sidebar
+        view={currentView}
         projects={projects}
         selectedProjectID={selectedProjectID}
         open={sidebarOpen}
         onToggle={toggleSidebar}
         onSelectProject={handleSelectProject}
         onAddProject={handleAddProject}
-        onOpenSettings={() => {if(canNavigate())setCurrentView("settings")}}
-        onNavigateDashboard={() => {if(canNavigate())setCurrentView("dashboard")}}
+        onOpenSettings={() => {setDrawer(false); if(canNavigate())setCurrentView("settings")}}
+        onNavigateDashboard={() => {setDrawer(false); if(canNavigate())setCurrentView("dashboard")}}
       />
 
+      <div inert={drawer}>
+      {loadFailed && (
+        <div role="alert" className={`workspace ${sidebarOpen ? 'rail-open' : ''} !min-h-0 flex flex-wrap items-center gap-3 bg-bad/10 px-6 py-3 text-bad-fg`}>
+          {t.loadProjectsError}
+          <button className="rounded-lg border border-current px-3 py-2 font-medium" onClick={refreshProjects}>{t.retryLoad}</button>
+        </div>
+      )}
       {currentView === "settings" && (
         <Settings
           sidebarOpen={sidebarOpen}
@@ -283,7 +309,7 @@ function App() {
       )}
 
       {currentView === "project-detail" && selectedProject && (
-        <Suspense fallback={<p className="p-6">Loading project…</p>}><ProjectDetail
+        <Suspense fallback={loading}><ProjectDetail
           project={selectedProject}
           sidebarOpen={sidebarOpen}
           onBack={() => setCurrentView("dashboard")}
@@ -293,7 +319,8 @@ function App() {
         /></Suspense>
       )}
 
-      {currentView === "dashboard" && (
+      {currentView === "dashboard" && !loaded && !loadFailed && loading}
+      {currentView === "dashboard" && loaded && (
         <Dashboard
           recovery={recovery}
           sidebarOpen={sidebarOpen}
@@ -307,6 +334,7 @@ function App() {
         />
       )}
 
+      </div>
       <ConfirmModal
         open={confirmStopID !== null}
         title={t.confirmStopTitle(
@@ -343,7 +371,7 @@ function App() {
       />
 
       <Toasts />
-    </>
+    </div>
   );
 }
 

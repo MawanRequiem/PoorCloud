@@ -237,10 +237,10 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <motion.div
         ref={dialogRef} role="dialog" aria-modal="true" aria-label="Connect Vercel frontend"
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        exit={{ opacity: 0, scale: 0.95 }}
-        className="max-h-full w-full max-w-xl overflow-y-auto rounded-lg border border-line bg-surface p-6 [overflow-wrap:anywhere]"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.14 }}
+        className="max-h-full w-full max-w-xl overflow-y-auto rounded-2xl border border-line bg-surface p-4 text-sm shadow-xl sm:p-6 [overflow-wrap:anywhere]"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-line pb-4">
@@ -249,8 +249,8 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
               <Globe className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-fg">Connect Vercel Frontend</h2>
-              <p className="font-mono text-xs text-muted">
+              <h2 className="text-xl font-semibold tracking-tight text-fg">Vercel frontend</h2>
+              <p className="text-[13px] text-muted">
                 Link {project.name} to a deployed Vercel application
               </p>
             </div>
@@ -258,7 +258,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
           <button
             onClick={onClose}
             aria-label={t.close}
-            className="rounded-lg p-1.5 text-muted hover:bg-surface-elevated hover:text-fg"
+            className="grid size-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-raised hover:text-fg"
           >
             <X className="h-4 w-4" />
           </button>
@@ -266,36 +266,36 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
 
         {/* Notice on Endpoint */}
         <div className="mt-4 rounded-xl border border-line bg-bg/50 p-3 text-xs">
-          <div className="flex items-center justify-between font-mono">
-            <span className="text-muted">Local Backend Endpoint:</span>
-            <span className="font-semibold text-fg">
+          <div className="space-y-1">
+            <span className="text-muted">Backend URL</span>
+            <span className="block font-mono text-[13px] text-fg">
               {backendURL || "No public backend endpoint selected"}
             </span>
           </div>
           {project.config?.publishing.mode === "temporary" && (
-            <p className="mt-2 flex items-center gap-1 text-[11px] text-warn-fg">
+            <p className="mt-2 flex items-center gap-1 text-xs text-warn-fg">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              Temporary URL mode: this address changes on each launch. Recommended: Preview deployment.
+              Quick Tunnel URLs change on restart. Test with Preview first.
             </p>
           )}
         </div>
 
         {error && (
-          <div className="mt-3 rounded-lg border border-bad/30 bg-bad/10 p-3 text-xs text-bad-fg">
+          <div role="alert" className="mt-3 rounded-lg border border-bad/30 bg-bad/10 p-3 text-xs text-bad-fg">
             {error}
           </div>
         )}
 
         {/* Form fields */}
-        <div className="mt-4 space-y-3 font-mono text-xs">
+        <div className="mt-4 space-y-4 text-[13px]">
           <div>
-            <label className="block text-[11px] font-bold text-muted uppercase">
+            <label htmlFor="vercel-selectedConnectionID" className="block text-xs font-medium text-muted">
               Vercel Connection <span className="text-bad-fg">*</span>
             </label>
-            <select
+            <select id="vercel-selectedConnectionID"
               value={selectedConnectionID}
               onChange={(e) => setSelectedConnectionID(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
+              className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
             >
               {vercelConnections.map((c) => (
                 <option key={c.connectionID} value={c.connectionID}>
@@ -308,57 +308,56 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
 
           {selectedConnectionID === "__new__" && (
             <div>
-              <label className="block text-[11px] font-bold text-muted uppercase">
+              <label htmlFor="vercel-token" className="block text-xs font-medium text-muted">
                 Vercel API Token <span className="text-bad-fg">*</span>
               </label>
-              <input
+              <input id="vercel-token"
                 type="password"
                 placeholder="Enter Vercel Access Token"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
+                className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               />
-              <p className="mt-1 text-[10px] text-muted">
+              <p className="mt-1 text-xs text-muted">
                 Token will be securely stored in your OS keyring.
               </p>
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-[11px] font-bold text-muted uppercase">
+              <label htmlFor="vercel-projectID" className="block text-xs font-medium text-muted">
                 Vercel Project ID <span className="text-bad-fg">*</span>
               </label>
-              <input
+              <input id="vercel-projectID"
                 type="text"
                 placeholder="prj_..."
                 value={projectID}
                 onChange={(e) => setProjectID(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
+                className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-muted uppercase">
+              <label htmlFor="vercel-teamID" className="block text-xs font-medium text-muted">
                 Team ID (Optional)
               </label>
-              <input
+              <input id="vercel-teamID"
                 type="text"
                 placeholder="team_..."
                 value={teamID}
                 onChange={(e) => setTeamID(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
+                className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               />
             </div>
           </div>
 
           {/* Request Mode */}
           <div>
-            <label className="block text-[11px] font-bold text-muted uppercase">
-              Request Origin & Framework Key
-            </label>
-            <div className="mt-1 grid grid-cols-2 gap-2">
+            <p id="request-mode" className="text-xs font-medium text-muted">Request origin</p>
+            <div role="group" aria-labelledby="request-mode" className="mt-1.5 grid gap-2 sm:grid-cols-2">
               <button
                 type="button"
+                aria-pressed={requestMode === "browser"}
                 onClick={() => handleRequestModeChange("browser")}
                 className={`rounded-lg border px-3 py-2 text-left transition-colors ${
                   requestMode === "browser"
@@ -367,10 +366,11 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                 }`}
               >
                 <div>Browser (Client)</div>
-                <div className="text-[10px] text-faint">e.g. Next.js Client, Vite, SPA</div>
+                <div className="text-xs text-muted">e.g. Next.js Client, Vite, SPA</div>
               </button>
               <button
                 type="button"
+                aria-pressed={requestMode === "server"}
                 onClick={() => handleRequestModeChange("server")}
                 className={`rounded-lg border px-3 py-2 text-left transition-colors ${
                   requestMode === "server"
@@ -379,55 +379,55 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                 }`}
               >
                 <div>Server Route / Function</div>
-                <div className="text-[10px] text-faint">e.g. SSR, API route</div>
+                <div className="text-xs text-muted">e.g. SSR, API route</div>
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-[11px] font-bold text-muted uppercase">
+              <label htmlFor="vercel-target" className="block text-xs font-medium text-muted">
                 Target Environment
               </label>
-              <select
+              <select id="vercel-target"
                 value={target}
                 aria-label="Target Environment"
                 onChange={(e) => {
                   setTarget(e.target.value as "preview" | "production");
                   setAutoSync(false);
                 }}
-                className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
+                className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               >
                 <option value="preview">Preview (Recommended)</option>
                 <option value="production">Production</option>
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-muted uppercase">
+              <label htmlFor="vercel-envKey" className="block text-xs font-medium text-muted">
                 Environment Variable Name
               </label>
-              <input
+              <input id="vercel-envKey"
                 type="text"
                 value={envKey}
                 onChange={(e) => setEnvKey(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
+                className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               />
             </div>
           </div>
 
           {target === "preview" && (
             <div>
-              <label className="block text-[11px] font-bold text-muted uppercase">
+              <label htmlFor="vercel-branch" className="block text-xs font-medium text-muted">
                 Preview Git Branch (Required)
               </label>
-              <input
+              <input id="vercel-branch"
                 type="text"
                 placeholder="feature/my-preview"
                 aria-label="Preview Git branch"
                 required
                 value={branch}
                 onChange={(e) => setBranch(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
+                className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               />
             </div>
           )}
@@ -453,18 +453,18 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
         {/* Progress & Result */}
         {deployResult && (
           <div
-            className={`mt-4 rounded-xl border p-3 text-xs ${
+            role="status" className={`mt-4 rounded-xl border p-3 text-[13px] ${
               deployResult.status === "READY"
                 ? "border-ok/30 bg-ok/10 text-ok-fg"
                 : "border-accent/30 bg-accent/10 text-fg"
             }`}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 {deployResult.status === "READY" ? (
                   <Check className="h-4 w-4 text-ok-fg" />
                 ) : (
-                  <RefreshCw className="h-4 w-4 animate-spin text-accent" />
+                  <RefreshCw className="h-4 w-4 motion-safe:animate-spin text-accent" />
                 )}
                 <div>
                   <span className="font-bold">
@@ -473,7 +473,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                       : `Deployment In Progress (${deployResult.status || "BUILDING"})`}
                   </span>
                   {deployResult.deploymentID && (
-                    <div className="text-[10px] font-mono text-muted">
+                    <div className="text-xs font-mono text-muted">
                       ID: {deployResult.deploymentID}
                     </div>
                   )}
@@ -492,7 +492,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
               )}
             </div>
             {deployResult.status !== "READY" && (
-              <p className="mt-2 text-[11px] text-muted">
+              <p className="mt-2 text-xs text-muted">
                 Environment variable updated to backend URL. Waiting for Vercel build to complete...
               </p>
             )}
@@ -505,7 +505,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
             <button
               onClick={handleDisconnect}
               disabled={loading}
-              className="flex items-center gap-1.5 rounded-lg border border-bad/30 bg-bad/10 px-3 py-2 font-mono text-xs text-bad-fg hover:bg-bad/20"
+              className="flex items-center gap-1.5 rounded-lg border border-bad/30 bg-bad/10 px-3 h-10 text-[13px] text-bad-fg hover:bg-bad/20"
             >
               <Unlink className="h-3.5 w-3.5" />
               Disconnect
@@ -517,18 +517,18 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
           <div className="flex flex-wrap gap-2">
             <button
               onClick={onClose}
-              className="rounded-lg border border-line px-4 py-2 font-mono text-xs text-muted hover:border-line-strong hover:text-fg"
+              className="rounded-lg border border-line px-4 py-2 text-[13px] text-muted hover:border-line-strong hover:text-fg"
             >
               Cancel
             </button>
             <button
               onClick={handleSaveAndDeploy}
               disabled={loading || (!endpointReady && !canResume)}
-              className="flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 font-mono text-xs font-bold text-white hover:bg-accent-strong disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-lg bg-accent px-4 h-10 text-[13px] font-bold text-on-accent hover:bg-accent-strong disabled:opacity-50"
             >
               {loading ? (
                 <>
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  <RefreshCw className="h-3.5 w-3.5 motion-safe:animate-spin" />
                   Updating & Deploying…
                 </>
               ) : (

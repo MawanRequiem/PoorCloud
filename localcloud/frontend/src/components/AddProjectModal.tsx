@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { X } from "lucide-react";
+import { motion, AnimatePresence, MotionConfig } from "framer-motion";
+import { Check, X } from "lucide-react";
 import { DropZone } from "../screens/DropZone";
 import { ControlPanel } from "../screens/ControlPanel";
 import { Launching, type LaunchStepStates } from "../screens/Launching";
 import type { ScanResult, RunConfig, ProjectState } from "../types";
 import { StartProject, StopProject, GetProject, RetryPublishing } from "../../wailsjs/go/main/App";
 import { EventsOn } from "../../wailsjs/runtime/runtime";
-import { useT } from "../i18n";
+import { useDialogFocus } from "../lib/useDialogFocus";
+import { useLang, useT } from "../i18n";
 
 type Step = "dropzone" | "control" | "launching";
 
@@ -28,6 +29,8 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
   onViewProject,
 }) => {
   const t = useT();
+  const { lang } = useLang();
+  const labels = lang === "id" ? ["Folder", "Pengaturan", "Jalankan"] : ["Folder", "Configure", "Launch"];
   const [step, setStep] = useState<Step>("dropzone");
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [runConfig, setRunConfig] = useState<RunConfig | null>(null);
@@ -278,54 +281,54 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
     onClose();
   };
 
+  const close = step === "launching" && !isLaunchDone ? handleCancelLaunch : onClose;
+  const dialog = useRef<HTMLDivElement>(null);
+  useEffect(() => { dialog.current?.scrollTo?.(0, 0); }, [step]);
+
   return (
+    <MotionConfig reducedMotion="user">
     <AnimatePresence>
       {open && (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-6"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 20 }}
+            ref={dialog}
+            initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 20 }}
+            exit={{ opacity: 0, y: 8 }}
             transition={{ duration: 0.2, ease: "easeOut" }}
-            className="max-h-[90vh] w-full max-w-3xl overflow-y-auto"
+            className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-line bg-surface text-sm text-fg shadow-xl"
+            aria-label={t.addProject}
             role="dialog"
             aria-modal="true"
           >
-            <div className="relative rounded-xl border border-line bg-surface p-6">
-              <button
-                onClick={step === "launching" ? handleCancelLaunch : onClose}
-                aria-label={t.close}
-                className="absolute right-4 top-4 z-10 cursor-pointer rounded-lg p-1.5 text-muted transition-all hover:bg-line/40 hover:text-fg"
-              >
-                <X className="h-4 w-4" aria-hidden />
+            <DialogFocus dialog={dialog} close={close} />
+            <header className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-line bg-surface px-4 py-3 sm:px-6">
+              <ol className="flex items-center gap-2 sm:gap-3">
+                {stepOrder.map((item, i) => {
+                  const done = i < stepOrder.indexOf(step);
+                  return (
+                    <li key={item} aria-current={step === item ? "step" : undefined}
+                      className={`flex items-center gap-2 text-[13px] font-medium ${step === item ? "text-fg" : "text-muted"}`}>
+                      {i > 0 && <span className={`h-px w-4 sm:w-8 ${done || step === item ? "bg-accent" : "bg-line"}`} />}
+                      <span aria-hidden className={`grid size-6 place-items-center rounded-full text-xs font-semibold transition-colors ${step === item ? "bg-accent text-on-accent" : done ? "bg-accent/10 text-accent" : "bg-raised border border-line"}`}>
+                        {done ? <Check size={14} /> : i + 1}
+                      </span>
+                      <span className={step === item ? "" : "sr-only sm:not-sr-only"}>{labels[i]}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+              <button onClick={close} aria-label={step === "launching" && !isLaunchDone ? t.cancel : t.close}
+                className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-lg text-muted transition-colors hover:bg-raised hover:text-fg">
+                <X size={18} aria-hidden />
               </button>
-
-              {/* Step indicator */}
-              <div className="mb-6 flex items-center justify-center gap-2">
-                {["dropzone", "control", "launching"].map((s, i) => (
-                  <div key={s} className="flex items-center gap-2">
-                    <div
-                      className={`flex h-5 w-5 items-center justify-center rounded-full font-mono text-[9px] font-bold transition-all ${
-                        step === s
-                          ? "bg-accent text-white"
-                          : stepOrder.indexOf(step) > stepOrder.indexOf(s as Step)
-                            ? "bg-ok text-white"
-                            : "bg-line text-faint"
-                      }`}
-                      aria-current={step === s ? "step" : undefined}
-                    >
-                      {step > s || (step === "launching" && s === "dropzone") ? "✓" : i + 1}
-                    </div>
-                    {i < 2 && <div className="h-px w-8 bg-line" />}
-                  </div>
-                ))}
-              </div>
-
+            </header>
+            <div className="p-4 sm:p-6">
               <AnimatePresence mode="wait">
                 {step === "dropzone" && (
                   <motion.div
@@ -365,7 +368,7 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
                       failedReason={failedReason}
                       isFailed={isFailed}
                       canRunLocally={canRunLocally}
-                      onCancel={handleCancelLaunch}
+                      onCancel={close}
                       onRetry={handleRetry}
                       onRunLocally={handleRunLocally}
                       onEditSettings={handleEditSettings}
@@ -379,7 +382,14 @@ export const AddProjectModal: React.FC<AddProjectModalProps> = ({
         </motion.div>
       )}
     </AnimatePresence>
+    </MotionConfig>
   );
 };
+
+// The modal stays mounted between openings, so focus belongs to its visible subtree.
+function DialogFocus({ dialog, close }: { dialog: React.RefObject<HTMLDivElement | null>; close: () => void }) {
+  useDialogFocus(dialog, close);
+  return null;
+}
 
 export default AddProjectModal;

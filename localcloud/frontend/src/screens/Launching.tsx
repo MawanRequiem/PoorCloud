@@ -1,5 +1,5 @@
 import React from "react";
-import { Settings, CheckCircle, AlertTriangle, Play, FileText, ArrowLeft, RefreshCw, X } from "lucide-react";
+import { Circle, Loader2, CheckCircle, AlertTriangle, Play, FileText, ArrowLeft, RefreshCw, X } from "lucide-react";
 import { useT } from "../i18n";
 
 export type StepStatus = "pending" | "running" | "done" | "failed" | "skipped";
@@ -47,38 +47,15 @@ export const Launching: React.FC<LaunchingProps> = ({
     labelRunning: string;
     labelDone: string;
   }) => {
-    let dotClass = "bg-gray-700";
-    let textClass = "text-faint";
-    let suffix = "";
-
-    if (status === "done") {
-      dotClass = "bg-ok";
-      textClass = "text-fg";
-      suffix = " ✓";
-    } else if (status === "running") {
-      dotClass = "bg-accent animate-pulse";
-      textClass = "text-fg font-medium";
-    } else if (status === "failed") {
-      dotClass = "bg-bad";
-      textClass = "text-bad-fg font-semibold";
-      suffix = " ✗";
-    } else if (status === "skipped") {
-      textClass = "text-faint italic";
-      suffix = " (off)";
-    }
-
+    const Icon = status === "done" ? CheckCircle : status === "failed" ? AlertTriangle : status === "running" ? Loader2 : Circle;
+    const color = status === "failed" ? "text-bad-fg" : status === "done" ? "text-ok-fg" : status === "running" ? "text-accent motion-safe:animate-spin" : "text-muted";
     return (
-      <div className="flex items-center justify-between py-1">
-        <div className="flex items-center gap-3">
-          <span className={`h-2 w-2 rounded-full shrink-0 ${dotClass}`} aria-hidden />
-          <span className={textClass}>
-            {status === "done" ? labelDone : labelRunning}
-            {suffix}
-          </span>
-        </div>
-        {status === "running" && (
-          <span className="h-3 w-3 border-2 border-accent border-t-transparent rounded-full animate-spin shrink-0" />
-        )}
+      <div className="flex min-h-12 items-center gap-3 py-2">
+        <Icon aria-hidden className={`size-4 shrink-0 ${color}`} />
+        <span className={status === "failed" ? "text-bad-fg" : status === "pending" ? "text-muted" : "text-fg"}>
+          {status === "done" ? labelDone : labelRunning}
+          <span className="sr-only"> ({status})</span>
+        </span>
       </div>
     );
   };
@@ -96,20 +73,16 @@ export const Launching: React.FC<LaunchingProps> = ({
     (!isPublishingEnabled || steps.publishing === "done");
 
   return (
-    <div className="mx-auto flex w-full max-w-md flex-col py-2">
+    <div className="flex flex-col">
       <div className="mb-5 flex items-center justify-between">
-        <h2 className="flex items-center gap-2 text-base font-bold tracking-tight text-fg">
-          <Settings
-            className={`h-4 w-4 text-accent ${anyRunning ? "animate-spin" : ""}`}
-            aria-hidden
-          />
-          {t.goLive}
+        <h2 className="text-[26px] font-semibold tracking-tight" aria-live="polite">
+          {isFailed ? t.launchFailedTitle : allDone ? t.stepServerDone : t.starting}
         </h2>
         {/* Real cancellation is always available during active stages */}
-        {anyRunning && (
+        {anyRunning && !isFailed && (
           <button
             onClick={onCancel}
-            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono font-medium text-muted hover:text-bad-fg border border-line rounded-lg hover:border-bad/30 transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 h-10 text-[13px] font-medium text-muted hover:text-bad-fg border border-line rounded-lg hover:border-bad/30 transition-all cursor-pointer"
             aria-label={t.cancel}
           >
             <X className="h-3 w-3" />
@@ -118,7 +91,7 @@ export const Launching: React.FC<LaunchingProps> = ({
         )}
       </div>
 
-      <div className="space-y-2 rounded-xl border border-line/60 bg-surface/40 p-4 font-mono text-xs">
+      <div className="divide-y divide-line rounded-xl border border-line bg-bg px-4 text-sm">
         <StepRow
           status={steps.validate}
           labelRunning={t.stepValidate}
@@ -144,7 +117,7 @@ export const Launching: React.FC<LaunchingProps> = ({
       </div>
 
       {isFailed && (
-        <div className="mt-5 rounded-xl border border-bad/30 bg-bad/10 p-4 font-mono text-xs text-bad-fg">
+        <div className="mt-5 rounded-xl border border-bad/30 bg-bad/10 p-4 text-[13px] [overflow-wrap:anywhere] text-bad-fg">
           <div className="flex items-start gap-2 mb-2">
             <AlertTriangle className="h-4 w-4 text-bad shrink-0 mt-0.5" />
             <div>
@@ -157,7 +130,7 @@ export const Launching: React.FC<LaunchingProps> = ({
             {canRunLocally && onRunLocally && (
               <button
                 onClick={onRunLocally}
-                className="flex items-center gap-1.5 rounded-lg border border-ok/30 bg-ok/15 px-3 py-1.5 text-xs font-semibold text-ok-fg transition-all hover:bg-ok/25 cursor-pointer"
+                className="flex items-center gap-1.5 rounded-lg border border-ok/30 bg-ok/15 px-3 h-10 text-[13px] font-semibold text-ok-fg transition-all hover:bg-ok/25 cursor-pointer"
               >
                 <Play className="h-3 w-3 fill-current" />
                 {t.runLocally}
@@ -165,7 +138,7 @@ export const Launching: React.FC<LaunchingProps> = ({
             )}
             <button
               onClick={onRetry}
-              className="flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/15 px-3 py-1.5 text-xs font-semibold text-accent transition-all hover:bg-accent/30 cursor-pointer"
+              className="flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/15 px-3 h-10 text-[13px] font-semibold text-accent transition-all hover:bg-accent/30 cursor-pointer"
             >
               <RefreshCw className="h-3 w-3" />
               {t.retry}
@@ -173,7 +146,7 @@ export const Launching: React.FC<LaunchingProps> = ({
             {onEditSettings && (
               <button
                 onClick={onEditSettings}
-                className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-muted transition-all hover:border-line-strong hover:text-fg cursor-pointer"
+                className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 h-10 text-[13px] font-medium text-muted transition-all hover:border-line-strong hover:text-fg cursor-pointer"
               >
                 <ArrowLeft className="h-3 w-3" />
                 {t.backToSettings}
@@ -182,7 +155,7 @@ export const Launching: React.FC<LaunchingProps> = ({
             {onViewLogs && (
               <button
                 onClick={onViewLogs}
-                className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-muted transition-all hover:border-line-strong hover:text-fg cursor-pointer"
+                className="flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 h-10 text-[13px] font-medium text-muted transition-all hover:border-line-strong hover:text-fg cursor-pointer"
               >
                 <FileText className="h-3 w-3" />
                 {t.viewLogs}
@@ -190,7 +163,7 @@ export const Launching: React.FC<LaunchingProps> = ({
             )}
             <button
               onClick={onCancel}
-              className="flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-muted transition-all hover:text-bad-fg cursor-pointer ml-auto"
+              className="flex items-center gap-1.5 rounded-lg border border-line px-3 h-10 text-[13px] font-medium text-muted transition-all hover:text-bad-fg cursor-pointer ml-auto"
             >
               {t.cancel}
             </button>
@@ -198,15 +171,15 @@ export const Launching: React.FC<LaunchingProps> = ({
         </div>
       )}
 
-      {allDone && (
-        <div className="mt-5 flex items-center justify-between rounded-xl border border-ok/30 bg-ok/10 p-3 text-xs font-mono text-ok-fg">
+      {allDone && !isFailed && (
+        <div className="mt-5 flex items-center justify-between rounded-xl border border-ok/30 bg-ok/10 p-3 text-sm text-ok-fg">
           <div className="flex items-center gap-2">
             <CheckCircle className="h-4 w-4" />
-            <span>{t.stepServerDone}</span>
+            <span>{isPublishingEnabled ? t.stepTunnelDone : t.stepResponseDone}</span>
           </div>
           <button
             onClick={onCancel}
-            className="cursor-pointer rounded-lg border border-ok/30 bg-ok/20 px-3 py-1 text-xs font-semibold text-ok-fg hover:bg-ok/30 transition-all"
+            className="cursor-pointer rounded-lg border border-ok/30 bg-ok/20 px-3 h-10 text-sm font-semibold text-ok-fg hover:bg-ok/30 transition-all"
           >
             {t.close}
           </button>

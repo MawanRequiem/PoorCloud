@@ -12,11 +12,10 @@ import {
   Sliders,
   Terminal,
   Activity,
-  HardDrive,
-  Cpu,
+  Monitor,
   Trash2,
   AlertTriangle,
-  RefreshCw,
+  LoaderCircle,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { ResourceChart } from "../components/ResourceChart";
@@ -327,124 +326,55 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     }
   };
 
+  const localURL = project.gatewayURL || `http://127.0.0.1:${project.port}`;
+  const link = project.config?.frontend;
+  const publishing = project.config?.publishing?.mode;
+  const publicReady = tunnelStatus === "CONNECTED" && !!project.tunnelURL;
+  const processLabel = isStarting ? t.starting : isStopping ? t.stopping : isPartial ? "Partial" : isRunning ? t.statusRunning : project.processStatus === "failed" ? t.statusError : t.statusStopped;
+  const action = "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-line bg-raised px-3 text-[13px] font-medium text-fg transition-colors hover:border-line-strong hover:text-accent disabled:opacity-50";
+
   return (
-    <div
-      className={`flex-1 min-h-screen bg-bg text-fg transition-[margin] duration-200 ${
-        sidebarOpen ? "ml-[220px]" : "ml-[56px]"
-      }`}
-    >
-      {/* Header */}
-      <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-line bg-bg px-6 py-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <button
-            onClick={handleBack}
-            aria-label={t.back}
-            title={t.back}
-            className="shrink-0 cursor-pointer rounded-lg border border-line bg-surface p-2 text-muted transition-all hover:border-line-strong hover:text-fg"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden />
-          </button>
-          <div className="min-w-0">
-            <h1 className="truncate text-lg font-bold tracking-tight">
-              {project.name || t.untitled}
-            </h1>
-            <div className="mt-0.5 flex items-center gap-3 font-mono text-[9px] uppercase">
-              {project.framework !== "unknown" && (
-                <span className="rounded border border-accent/20 bg-accent/10 px-1.5 py-0.5 font-bold text-accent">
-                  {project.framework}
-                </span>
-              )}
-              <span className={isRunning ? "text-ok-fg" : "text-faint"}>
-                · {isStarting ? t.starting : isStopping ? t.stopping : isRunning ? t.statusRunning : t.statusStopped}
-              </span>
-              <StatusDot status={tunnelStatus} label={tunnelLabel} showLabel={false} />
-              <span className="text-muted">{tunnelLabel}</span>
+    <main className={`workspace ${sidebarOpen ? "rail-open" : ""}`}>
+      <div className="page-frame text-sm text-fg [overflow-wrap:anywhere]">
+        <header className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 flex-1 basis-56 items-center gap-3">
+            <button onClick={handleBack} aria-label={t.back} title={t.back} className="grid size-10 shrink-0 place-items-center rounded-lg border border-line bg-surface text-muted transition-colors hover:border-line-strong hover:text-fg">
+              <ArrowLeft className="size-4" aria-hidden />
+            </button>
+            <div className="min-w-0">
+              <h1 className="truncate text-[28px] font-semibold tracking-tight leading-tight" title={project.name}>{project.name || t.untitled}</h1>
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                <span className={isPartial ? "text-warn-fg" : isRunning ? "text-ok-fg" : project.processStatus === "failed" ? "text-bad-fg" : ""}>{processLabel}</span>
+                {project.framework !== "unknown" && <span>{project.framework}</span>}
+                <span>{project.runtime}</span>
+              </div>
             </div>
           </div>
-        </div>
-
-        {/* Action button */}
-        {isStarting ? (
-          <button
-            disabled
-            className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-accent/20 bg-accent/10 px-4 py-2 font-mono text-xs font-bold text-accent opacity-75 cursor-not-allowed"
-          >
-            <span className="h-3 w-3 border-2 border-accent border-t-transparent rounded-full animate-spin" />
-            {t.starting}
-          </button>
-        ) : isStopping ? (
-          <button
-            disabled
-            className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-bad/20 bg-bad/10 px-4 py-2 font-mono text-xs font-bold text-bad-fg opacity-75 cursor-not-allowed"
-          >
-            <span className="h-3 w-3 border-2 border-bad border-t-transparent rounded-full animate-spin" />
-            {t.stopping}
-          </button>
-        ) : isRunning || isPartial ? (
-          <button
-            onClick={() => onStop(project.projectID)}
-            className="flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-bad/20 bg-bad/10 px-4 py-2 font-mono text-xs font-bold text-bad-fg transition-all hover:bg-bad/20"
-          >
-            <Square className="h-3 w-3 fill-current" aria-hidden />
-            STOP
-          </button>
-        ) : (
-          <button
-            onClick={() => onStart(project.projectID)}
-            className="flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-ok/20 bg-ok/10 px-4 py-2 font-mono text-xs font-bold text-ok-fg transition-all hover:bg-ok/20"
-          >
-            <Play className="h-3 w-3 fill-current" aria-hidden />
-            Start locally
-          </button>
-        )}
-      </div>
-
-      <PublicationControls key={project.projectID} project={project} onUpdated={onUpdated} />
-
-      {/* Tabs Navigation */}
-      <div className="px-6 pt-4 border-b border-line flex gap-2">
-        <button
-          onClick={() => setActiveTab("overview")}
-          className={`flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold font-mono border-b-2 transition-colors cursor-pointer ${
-            activeTab === "overview"
-              ? "border-accent text-accent font-bold"
-              : "border-transparent text-muted hover:text-fg"
-          }`}
-        >
-          <Activity className="h-3.5 w-3.5" />
-          Overview
-        </button>
-        <button
-          onClick={() => setActiveTab("logs")}
-          className={`flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold font-mono border-b-2 transition-colors cursor-pointer ${
-            activeTab === "logs"
-              ? "border-accent text-accent font-bold"
-              : "border-transparent text-muted hover:text-fg"
-          }`}
-        >
-          <Terminal className="h-3.5 w-3.5" />
-          Logs
-        </button>
-        <button
-          onClick={() => setActiveTab("settings")}
-          className={`flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold font-mono border-b-2 transition-colors cursor-pointer ${
-            activeTab === "settings"
-              ? "border-accent text-accent font-bold"
-              : "border-transparent text-muted hover:text-fg"
-          }`}
-        >
-          <Sliders className="h-3.5 w-3.5" />
-          Settings
-        </button>
-      </div>
-
-      {/* Main Tab Content */}
-      <div className="p-6">
-        {/* OVERVIEW TAB */}
+          {isStarting || isStopping ? (
+            <button disabled className={action}><LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />{processLabel}</button>
+          ) : isRunning || isPartial ? (
+            <button onClick={() => onStop(project.projectID)} aria-label="STOP" className="inline-flex h-10 items-center gap-2 rounded-lg border border-bad/30 bg-bad/10 px-4 font-semibold text-bad-fg transition-colors hover:bg-bad/20">
+              <Square className="size-3 fill-current" aria-hidden /> Stop
+            </button>
+          ) : (
+            <button onClick={() => onStart(project.projectID)} className="inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 font-semibold text-on-accent transition-colors hover:bg-accent-strong">
+              <Play className="size-3 fill-current" aria-hidden /> {publishing && publishing !== "off" && !project.config?.services?.length ? "Start & publish" : "Start locally"}
+            </button>
+          )}
+        </header>
+        <nav aria-label="Project sections" className="my-5 flex flex-wrap gap-x-4 border-b border-line sm:gap-x-6">
+          {([ ["overview", "Overview", Activity], ["logs", "Logs", Terminal], ["settings", "Settings", Sliders] ] as const).map(([tab, label, Icon]) => (
+            <button key={tab} onClick={() => setActiveTab(tab)} aria-current={activeTab === tab ? "page" : undefined}
+              className="flex h-11 items-center gap-2 border-b-2 border-transparent text-[13px] font-semibold text-muted transition-colors hover:text-fg aria-[current=page]:border-accent aria-[current=page]:text-accent">
+              <Icon className="size-4" aria-hidden />{label}
+              {tab === "settings" && isSettingsDirty && <span aria-hidden className="size-1.5 rounded-full bg-warn" />}
+            </button>
+          ))}
+        </nav>
         {activeTab === "overview" && (
-          <div className="space-y-4 max-w-5xl mx-auto">
+          <div className="space-y-5">
             {!!project.services?.length && (
-              <section className="border border-line bg-surface p-4" aria-label="Application services">
+              <section className="rounded-2xl border border-line bg-surface px-5 pt-5 pb-2" aria-label="Application services">
                 <h2 className="font-semibold text-sm">Services</h2>
                 {serviceError && <p role="alert" className="mt-2 text-sm text-bad-fg">{serviceError}</p>}
                 <ul className="mt-3 divide-y divide-line">
@@ -454,16 +384,16 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                     const configuredService = project.config?.services?.find(item => item.serviceID === service.serviceID);
                     const previewKind = configuredService?.previewKind;
                     const waitingForBackend = !previewKind && service.role === "frontend" && !!backend && (backend.status !== "running" || backend.health !== "healthy");
-                    return <li key={service.serviceID} className="flex items-center justify-between gap-4 py-3">
+                    return <li key={service.serviceID} className="flex flex-wrap items-center justify-between gap-3 py-3">
                       <div className="min-w-0">
                         <p className="text-sm font-medium">{service.serviceID} <span className="font-normal text-muted">({service.role})</span></p>
                         <p className="text-xs text-muted">{service.status} · {service.health}{service.runtimeMode ? ` · ${service.runtimeMode}` : ""} · Port {service.port}</p>
                         {service.error && <p className="mt-1 text-xs text-bad-fg break-words">{service.error}</p>}
                       </div>
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
                         {!!previewKind && (
                           <button type="button" disabled={!!previewAction || isStopping}
-                            className="border border-line px-3 py-1.5 text-xs disabled:opacity-50 hover:bg-surface-2"
+                            className={action}
                             onClick={async () => {
                               setPreviewAction(service.serviceID); setServiceError("");
                               try {
@@ -482,7 +412,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                           </button>
                         )}
                         <button type="button" disabled={!!serviceAction || !!previewAction || isStarting || isStopping || !previewKind && project.processStatus === "stopped" || !active && waitingForBackend}
-                          className="border border-line px-3 py-1.5 text-xs disabled:opacity-50 hover:bg-surface-2"
+                          className={action}
                           onClick={async () => {
                             setServiceAction(service.serviceID); setServiceError("");
                             try {
@@ -499,12 +429,11 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                     </li>;
                   })}
                 </ul>
-                {project.gatewayURL && <a href={project.gatewayURL} onClick={event => {event.preventDefault(); BrowserOpenURL(project.gatewayURL!);}} className="text-sm underline underline-offset-4">Open local site</a>}
               </section>
             )}
 
             {project.needsAttention && (
-              <div className="flex items-start gap-3 rounded-xl border border-warn/30 bg-warn/10 p-4 font-mono text-xs text-warn-fg" role="alert">
+              <div className="flex items-start gap-3 rounded-xl border border-warn/30 bg-warn/10 p-4 text-[13px] text-warn-fg" role="alert">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
                 <div>
                   <p className="font-bold">{t.projectNeedsAttention}</p>
@@ -512,161 +441,67 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 </div>
               </div>
             )}
-            {!isRunning && !isPartial && !isStarting && !isStopping && (
-              <div className="flex flex-col items-center justify-center rounded-xl border border-line bg-surface/40 py-10 text-center">
-                <p className="max-w-sm font-mono text-xs text-muted">{t.startToSeeStats}</p>
-                <button
-                  onClick={() => onStart(project.projectID)}
-                  className="mt-4 flex cursor-pointer items-center gap-2 rounded-lg border border-ok/20 bg-ok/10 px-5 py-2.5 font-mono text-xs font-bold text-ok-fg transition-all hover:bg-ok/20"
-                >
-                  <Play className="h-3.5 w-3.5 fill-current" aria-hidden />
-                  START SERVER
-                </button>
+            <section aria-label="Connections" className="divide-y divide-line rounded-2xl border border-line bg-surface px-4 sm:px-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+                <div className="flex min-w-0 items-start gap-3">
+                  <Monitor aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />
+                  <div>
+                    <h2 className="font-semibold">Local site</h2>
+                    <p className="mt-1 font-mono text-xs text-muted">{localURL}</p>
+                  </div>
+                </div>
+                {(isRunning || project.gatewayURL) && <a href={localURL} onClick={event => {event.preventDefault(); BrowserOpenURL(localURL);}} className={action}>
+                  Open local site <ExternalLink className="size-4" aria-hidden />
+                </a>}
               </div>
-            )}
-
-            {/* URL + QR Card */}
-            {isRunning && (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-                <div className="rounded-xl border border-ok/30 bg-surface/60 p-5 lg:col-span-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-[9px] font-bold uppercase tracking-widest text-ok-fg">
-                      {t.publicUrlLabel}
-                    </span>
-                    <span className="font-mono text-[10px] text-muted">
-                      <a href={project.gatewayURL || `http://127.0.0.1:${project.port}`} onClick={(event) => { event.preventDefault(); BrowserOpenURL(project.gatewayURL || `http://127.0.0.1:${project.port}`); }} className="underline underline-offset-4">
-                        Open local site
-                      </a>
-                    </span>
-                  </div>
-
-                  <div className="mt-2 break-all">
-                    {project.tunnelURL ? (
-                      <a
-                        onClick={(e) => {
-                          e.preventDefault();
-                          BrowserOpenURL(project.tunnelURL);
-                        }}
-                        href={project.tunnelURL}
-                        className="cursor-pointer font-mono text-lg font-semibold text-fg underline-offset-4 hover:text-accent hover:underline"
-                      >
-                        {project.tunnelURL}
-                      </a>
-                    ) : (
-                      <div className="space-y-2">
-                        <span className="font-mono text-muted text-sm italic block">
-                          {project.config?.publishing?.mode === "off"
-                            ? "Local-only mode: no public tunnel published."
-                            : "Establishing tunnel connection…"}
-                        </span>
-                        {project.config?.publishing?.mode === "off" && (
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab("settings")}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/20 transition-colors cursor-pointer"
-                          >
-                            <Sliders className="h-3.5 w-3.5" />
-                            Configure Publishing
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    {project.tunnelURL && (
-                      <>
-                        <button
-                          onClick={handleCopy}
-                          aria-label={copied ? t.copied : t.copy}
-                          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs font-semibold text-muted transition-all hover:border-line-strong hover:text-fg"
-                        >
-                          {copied ? <Check className="h-3.5 w-3.5 text-ok-fg" /> : <Copy className="h-3.5 w-3.5" />}
-                          {copied ? t.copied : t.copy}
-                        </button>
-                        <button
-                          onClick={() => BrowserOpenURL(project.tunnelURL)}
-                          className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-accent px-3 py-2 font-mono text-xs font-semibold text-white transition-all hover:bg-accent-strong"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                          {t.open}
-                        </button>
-                        <button
-                          onClick={() => setShowQR(!showQR)}
-                          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs font-semibold text-muted transition-all hover:border-line-strong hover:text-fg"
-                        >
-                          <QrCode className="h-3.5 w-3.5" />
-                          Share QR
-                        </button>
-                      </>
-                    )}
-
-                    <button
-                      onClick={() => setShowFrontendModal(true)}
-                      aria-label={project.config?.frontend ? t.frontendManage : t.connectFrontend}
-                      className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 font-mono text-xs font-semibold text-accent transition-all hover:bg-accent/20"
-                    >
-                      <Globe className="h-3.5 w-3.5" />
-                      {project.config?.frontend ? t.frontendManage : t.connectFrontend}
-                    </button>
-                  </div>
-
-                  {project.config?.frontend && (
-                    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-bg/50 px-3 py-1.5 font-mono text-xs">
-                      <span className="text-muted">Vercel:</span>
-                      <span className="font-semibold text-fg">{project.config.frontend.projectID}</span>
-                      <span className="text-faint">({project.config.frontend.target})</span>
-                      <span className="text-muted">Env:</span>
-                      <span className="text-accent">{project.config.frontend.envKey}</span>
-                      {project.frontendStatus && (
-                        <span className="rounded bg-line px-1.5 py-0.2 text-[10px] text-faint">
-                          {project.frontendStatus}
-                        </span>
-                      )}
+              <PublicationControls key={project.projectID} project={project} onUpdated={onUpdated} />
+              {!publishing || publishing === "off" ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+                  <div className="flex items-center gap-3"><Globe className="size-4 text-muted" aria-hidden />No public tunnel</div>
+                  <button onClick={() => setActiveTab("settings")} className={action}>Configure Publishing</button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+                  <div className="min-w-0 flex-1 basis-60">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                      <StatusDot status={tunnelStatus} label={tunnelLabel} showLabel={false} />
+                      {t.publicUrlLabel} · {tunnelLabel}
                     </div>
-                  )}
+                    {publicReady && <a href={project.tunnelURL} onClick={event => {event.preventDefault(); BrowserOpenURL(project.tunnelURL);}} className="mt-1 block font-mono text-[13px] text-accent underline-offset-4 hover:underline">{project.tunnelURL}</a>}
+                  </div>
+                  {publicReady && <>
+                    <div className="flex flex-wrap gap-2">
+                      <button onClick={handleCopy} className={action}>
+                        {copied ? <Check className="size-4 text-ok-fg" aria-hidden /> : <Copy className="size-4" aria-hidden />}{copied ? t.copied : t.copy}
+                      </button>
+                      <button onClick={() => BrowserOpenURL(project.tunnelURL)} className={action}><ExternalLink className="size-4" aria-hidden />{t.open}</button>
+                      <button onClick={() => setShowQR(!showQR)} aria-expanded={showQR} className={action}><QrCode className="size-4" aria-hidden />Share QR</button>
+                    </div>
+                    {showQR && <figure className="flex w-full flex-col items-center gap-2 py-2">
+                      <QRCodeSVG value={project.tunnelURL} size={156} marginSize={4} title="Public URL" />
+                      <figcaption className="text-xs text-muted">Scan to open on mobile</figcaption>
+                    </figure>}
+                  </>}
                 </div>
-
-                {/* QR Code preview */}
-                <div className="flex flex-col items-center justify-center rounded-xl border border-line bg-surface p-4">
-                  {project.tunnelURL ? (
-                    <>
-                      <QRCodeSVG
-                        value={project.tunnelURL}
-                        size={120}
-                        bgColor="#ffffff"
-                        fgColor="#0b0f17"
-                        level="L"
-                        className="rounded-lg p-1 bg-white"
-                      />
-                      <span className="mt-2 font-mono text-[10px] text-muted">Scan to open on mobile</span>
-                    </>
-                  ) : (
-                    <span className="font-mono text-xs text-faint">No public endpoint</span>
-                  )}
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-3 py-4">
+                <div className="flex min-w-0 flex-1 basis-60 items-start gap-3">
+                  <svg className="mt-0.5 size-4 shrink-0 fill-current" aria-hidden viewBox="0 0 16 16"><path d="M8 1 16 15H0Z" /></svg>
+                  <div className="min-w-0">
+                    <h2 className="font-semibold">Vercel frontend</h2>
+                    <p className="mt-1 text-xs text-muted">{link ? <><code>{link.projectID}</code> · {link.target} · <code>{link.envKey}</code> · {link.autoSync ? "Auto-sync" : "Manual sync"}</> : "Not connected"}</p>
+                    {link && project.frontendStatus && <p className="mt-1 text-xs text-muted" role="status">Deployment: {project.frontendStatus}</p>}
+                  </div>
                 </div>
+                <button onClick={() => setShowFrontendModal(true)} className={action}>{link ? t.frontendManage : t.connectFrontend}</button>
               </div>
-            )}
-
-            {/* Metadata Summary */}
-            <div className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-xl border border-line bg-surface/60 p-4 md:grid-cols-4 font-mono text-xs">
-              <div>
-                <p className="text-[9px] font-bold uppercase text-faint">{t.portLabel}</p>
-                <p className="text-fg font-semibold">:{project.port}</p>
-              </div>
-              <div>
-                <p className="text-[9px] font-bold uppercase text-faint">{t.devScript}</p>
-                <p className="text-fg font-semibold">{project.scriptName || "dev"}</p>
-              </div>
-              <div>
-                <p className="text-[9px] font-bold uppercase text-faint">{t.memoryLimit}</p>
-                <p className="text-fg font-semibold">{project.memoryLimitMB || 1024} MB</p>
-              </div>
-              <div>
-                <p className="text-[9px] font-bold uppercase text-faint">{t.cpuCores}</p>
-                <p className="text-fg font-semibold">{project.cpuCores || 1} Cores</p>
-              </div>
-            </div>
+            </section>
+            <dl className="grid grid-cols-2 gap-4 rounded-2xl border border-line bg-surface px-5 py-4 md:grid-cols-4">
+              {[[t.portLabel, `:${project.port}`], [t.devScript, project.scriptName || "dev"], [t.memoryLimit, `${project.memoryLimitMB || 1024} MB`], [t.cpuCores, `${project.cpuCores || 1} cores`]].map(([label,value]) => (
+                <div key={label}><dt className="text-xs text-muted">{label}</dt><dd className="mt-1 font-mono font-medium tabular-nums">{value}</dd></div>
+              ))}
+            </dl>
+            {!isRunning && !isPartial && !isStarting && !isStopping && <p className="text-[13px] text-muted">{t.startToSeeStats}</p>}
 
             {/* Live Charts */}
             {isRunning && (
@@ -692,16 +527,16 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
 
         {/* LOGS TAB */}
         {activeTab === "logs" && (
-          <div className="h-[600px] flex flex-col max-w-5xl mx-auto">
+          <div className="flex h-[max(420px,calc(100dvh-224px))] min-w-0 flex-col">
             <LogTerminal projectID={project.projectID} />
           </div>
         )}
 
         {/* SETTINGS TAB */}
         {activeTab === "settings" && (
-          <div className="space-y-6 max-w-3xl mx-auto font-mono text-xs">
+          <div className="space-y-5 text-[13px] [&_button]:min-h-10">
             {settingsLocked && (
-              <div className="flex items-center justify-between rounded-xl border border-warn/30 bg-warn/10 p-4 text-warn-fg">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/30 bg-warn/10 p-4 text-warn-fg">
                 <div className="flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
                   <span>{t.stopBeforeEdit}</span>
@@ -717,34 +552,34 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
             )}
 
             {settingsError && (
-              <div className="rounded-lg border border-bad/30 bg-bad/10 p-3 text-bad-fg">
+              <div role="alert" className="rounded-lg border border-bad/30 bg-bad/10 p-3 text-bad-fg">
                 {settingsError}
               </div>
             )}
 
             {/* Section 1: Run Settings */}
-            <div className="rounded-xl border border-line bg-surface/50 p-5 space-y-4">
-              <h3 className="font-bold text-fg uppercase text-xs">Run Configuration</h3>
+            <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
+              <h3 className="text-base font-semibold text-fg">Run Configuration</h3>
               {hasServicePair && <p className="text-muted">This application has separate frontend and backend service settings. Their run configuration is preserved; editing individual services in this screen is not available yet.</p>}
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-bold text-muted uppercase">Port</label>
-                  <input
+                  <label htmlFor="project-Port" className="block text-xs font-medium text-muted">Port</label>
+                  <input id="project-Port"
                     type="number"
                     disabled={settingsLocked || hasServicePair}
                     value={draftPort}
                     onChange={(e) => setDraftPort(Number(e.target.value))}
-                    className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50"
+                    className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-muted uppercase">Dev Script</label>
-                  <select
+                  <label htmlFor="project-Script" className="block text-xs font-medium text-muted">Dev Script</label>
+                  <select id="project-Script"
                     disabled={settingsLocked || hasServicePair}
                     value={draftScript}
                     onChange={(e) => setDraftScript(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50"
+                    className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50"
                   >
                     {availableScripts.map((s) => (
                       <option key={s} value={s}>
@@ -755,38 +590,38 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-bold text-muted uppercase">Runtime</label>
-                  <select
+                  <label htmlFor="project-Runtime" className="block text-xs font-medium text-muted">Runtime</label>
+                  <select id="project-Runtime"
                     disabled={settingsLocked || hasServicePair}
                     value={draftRuntime}
                     onChange={(e) => setDraftRuntime(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50"
+                    className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50"
                   >
                     <option value="node">Node.js</option>
                     <option value="bun">Bun</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-muted uppercase">
+                  <label htmlFor="project-Mem" className="block text-xs font-medium text-muted">
                     Memory Limit (MB)
                   </label>
-                  <input
+                  <input id="project-Mem"
                     type="number"
                     disabled={settingsLocked || hasServicePair}
                     value={draftMem}
                     onChange={(e) => setDraftMem(Number(e.target.value))}
-                    className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50"
+                    className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-muted uppercase">
+                <label htmlFor="project-CPU" className="block text-xs font-medium text-muted">
                   CPU Cores Allocation ({draftCPU} cores)
                 </label>
-                <input
+                <input id="project-CPU"
                   type="range"
                   min={0.25}
                   max={8}
@@ -801,38 +636,38 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
             </div>
 
             {/* Section 2: Local Health Check */}
-            <div className="rounded-xl border border-line bg-surface/50 p-5 space-y-4">
-              <h3 className="font-bold text-fg uppercase text-xs">Local Health Check</h3>
+            <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
+              <h3 className="text-base font-semibold text-fg">Local Health Check</h3>
               <p className="text-xs text-muted">
                 Configure health probe parameters to verify your local dev server before establishing tunnels and routing traffic.
               </p>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-muted uppercase">Probe Path</label>
-                  <input
+                  <label htmlFor="project-HealthPath" className="block text-xs font-medium text-muted">Probe Path</label>
+                  <input id="project-HealthPath"
                     type="text"
                     disabled={settingsLocked || hasServicePair}
                     value={draftHealthPath}
                     onChange={(e) => setDraftHealthPath(e.target.value)}
                     placeholder="/"
-                    className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
+                    className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-muted uppercase">Expected HTTP Status</label>
-                  <input
+                  <label htmlFor="project-HealthStatus" className="block text-xs font-medium text-muted">Expected HTTP Status</label>
+                  <input id="project-HealthStatus"
                     type="number"
                     disabled={settingsLocked || hasServicePair}
                     value={draftHealthStatus}
                     onChange={(e) => setDraftHealthStatus(Number(e.target.value))}
                     placeholder="200"
-                    className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
+                    className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-muted uppercase">Startup Grace (Seconds)</label>
-                  <input
+                  <label htmlFor="project-HealthStartup" className="block text-xs font-medium text-muted">Startup Grace (Seconds)</label>
+                  <input id="project-HealthStartup"
                     type="number"
                     min={5}
                     max={300}
@@ -840,27 +675,27 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                     value={draftHealthStartup}
                     onChange={(e) => setDraftHealthStartup(Number(e.target.value))}
                     placeholder="45"
-                    className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
+                    className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
                   />
                 </div>
               </div>
             </div>
 
             {/* Section 3: Publishing & Remote Access */}
-            <div className="rounded-xl border border-line bg-surface/50 p-5 space-y-4">
-              <h3 className="font-bold text-fg uppercase text-xs">Publishing & Remote Access</h3>
+            <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
+              <h3 className="text-base font-semibold text-fg">Publishing & Remote Access</h3>
               <p className="text-xs text-muted">
                 Choose how this service is published to the web. Named custom domains require an active Cloudflare connection.
               </p>
 
               <div>
-                <label className="block text-xs font-bold text-muted uppercase">Publishing Mode</label>
-                <select
+                <label htmlFor="project-PubMode" className="block text-xs font-medium text-muted">Publishing Mode</label>
+                <select id="project-PubMode"
                   disabled={settingsLocked}
                   aria-label="Publishing mode"
                   value={draftPubMode}
                   onChange={(e) => setDraftPubMode(e.target.value as "off" | "temporary" | "named")}
-                  className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
+                  className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
                 >
                   <option value="off">Off (Local Only - 127.0.0.1)</option>
                   <option value="temporary">Temporary Public URL (trycloudflare.com)</option>
@@ -871,14 +706,14 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               {draftPubMode === "named" && (
                 <div className="space-y-3 pt-2 border-t border-line">
                   <div>
-                    <label className="block text-xs font-bold text-muted uppercase">Cloudflare Connection</label>
+                    <label htmlFor="project-PubConn" className="block text-xs font-medium text-muted">Cloudflare Connection</label>
                     {cfConnections.length > 0 ? (
-                      <select
+                      <select id="project-PubConn"
                         disabled={settingsLocked}
                         aria-label="Cloudflare connection"
                         value={draftPubConn}
                         onChange={(e) => setDraftPubConn(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
+                        className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
                       >
                         {cfConnections.map((c) => (
                           <option key={c.connectionID} value={c.connectionID}>
@@ -894,15 +729,15 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-muted uppercase">Custom Hostname</label>
-                    <input
+                    <label htmlFor="project-PubHostname" className="block text-xs font-medium text-muted">Custom Hostname</label>
+                    <input id="project-PubHostname"
                       type="text"
                       disabled={settingsLocked}
                       value={draftPubHostname}
                       onChange={(e) => setDraftPubHostname(e.target.value)}
                       aria-label="Custom hostname"
                       placeholder="api.example.com"
-                      className="mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
+                      className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
                     />
                   </div>
                 </div>
@@ -922,9 +757,9 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
             </div>
 
             {/* Section 4: Frontend Integrations */}
-            <div className="rounded-xl border border-line bg-surface/50 p-5 space-y-3">
-              <h3 className="font-bold text-fg uppercase text-xs">Integrations</h3>
-              <div className="flex items-center justify-between border-b border-line pb-3">
+            <div className="rounded-2xl border border-line bg-surface p-5 space-y-3">
+              <h3 className="text-base font-semibold text-fg">Integrations</h3>
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <span className="font-bold text-fg">Vercel Frontend Connection</span>
                   <p className="text-xs text-muted">
@@ -944,7 +779,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
             </div>
 
             {/* Save Action Bar */}
-            <div className="flex items-center justify-between p-4 rounded-xl border border-line bg-surface/70">
+            <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl border border-line bg-surface">
               <div>
                 {settingsSuccess && (
                   <span className="flex items-center gap-1.5 text-ok-fg text-xs font-bold">
@@ -957,7 +792,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                   </span>
                 )}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   disabled={!isSettingsDirty || settingsSaving || settingsLocked}
@@ -970,7 +805,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                   type="button"
                   disabled={!isSettingsDirty || settingsSaving || settingsLocked}
                   onClick={handleSaveSettings}
-                  className="rounded-lg bg-accent px-5 py-2 font-bold text-white hover:bg-accent-strong disabled:opacity-40 cursor-pointer"
+                  className="rounded-lg bg-accent px-5 py-2 font-semibold text-on-accent hover:bg-accent-strong disabled:opacity-40 cursor-pointer"
                 >
                   {settingsSaving ? "Saving…" : "Save Project Settings"}
                 </button>
@@ -978,8 +813,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
             </div>
 
             {/* Danger Zone */}
-            <div className="rounded-xl border border-bad/30 bg-bad/5 p-5 space-y-3">
-              <h3 className="font-bold text-bad-fg uppercase text-xs">Danger Zone</h3>
+            <div className="rounded-2xl border border-bad/30 bg-surface p-5 space-y-3">
+              <h3 className="text-base font-semibold text-bad-fg">Danger Zone</h3>
               <p className="text-xs text-muted">
                 Removing this project unlinks it from LocalCloud registry and frees up its port.
                 Source code files on your hard drive are preserved and never deleted.
@@ -1028,7 +863,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
           onUpdated={() => onUpdated?.()}
         />
       )}
-    </div>
+    </main>
   );
 };
 

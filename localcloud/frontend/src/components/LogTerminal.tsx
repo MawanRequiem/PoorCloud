@@ -1,3 +1,4 @@
+import { ArrowDownToLine, Download, Search, Terminal, Trash2 } from "lucide-react";
 import React, { useState, useEffect, useRef } from "react";
 import { FixedSizeList } from "react-window";
 import { EventsOn } from "../../wailsjs/runtime/runtime";
@@ -32,10 +33,10 @@ const LogLine: React.FC<{ style: React.CSSProperties; entry: LogEntry }> = ({
   if (!entry) return null;
 
   const getLineColor = (text: string) => {
-    if (/\b(200|201|304)\b/.test(text)) return "text-emerald-400 font-medium";
-    if (/\b(404|500|503)\b/i.test(text) || /error|failed|exception/i.test(text)) return "text-rose-500 font-bold";
-    if (/warn|warning/i.test(text)) return "text-amber-400 font-medium";
-    return "text-gray-300";
+    if (/\b(200|201|304)\b/.test(text)) return "text-ok-fg font-medium";
+    if (/\b(404|500|503)\b/i.test(text) || /error|failed|exception/i.test(text)) return "text-bad-fg font-semibold";
+    if (/warn|warning/i.test(text)) return "text-warn-fg font-medium";
+    return "text-fg";
   };
 
   const copyLine = () => {
@@ -43,15 +44,15 @@ const LogLine: React.FC<{ style: React.CSSProperties; entry: LogEntry }> = ({
   };
 
   return (
-    <div
+    <button type="button"
       style={style}
       onClick={copyLine}
       title="Click to copy log line"
-      className="flex gap-3 px-4 font-mono text-[11px] leading-6 overflow-x-auto text-ellipsis whitespace-pre hover:bg-gray-800/30 transition-colors border-b border-gray-900/10 cursor-pointer"
+      className="flex gap-4 px-4 text-left font-mono text-xs leading-7 overflow-x-auto whitespace-pre hover:bg-raised transition-colors cursor-pointer focus-visible:-outline-offset-2"
     >
-      <span className="text-gray-600 select-none min-w-[50px] shrink-0">{entry.timestamp}</span>
+      <span className="text-muted tabular-nums select-none min-w-[60px] shrink-0">{entry.timestamp}</span>
       <span className={getLineColor(entry.raw)}>{entry.raw}</span>
-    </div>
+    </button>
   );
 };
 
@@ -72,7 +73,7 @@ export const LogTerminal: React.FC<LogTerminalProps> = ({ projectID }) => {
     if (containerRef.current) {
       const resizeObserver = new ResizeObserver((entries) => {
         for (let entry of entries) {
-          setHeight(Math.max(150, entry.contentRect.height - 40));
+          setHeight(Math.max(1, entry.contentRect.height));
         }
       });
       resizeObserver.observe(containerRef.current);
@@ -150,69 +151,42 @@ export const LogTerminal: React.FC<LogTerminalProps> = ({ projectID }) => {
     ? logs.filter((l) => l.raw.toLowerCase().includes(query.trim().toLowerCase()))
     : logs;
 
+  const control = "inline-flex h-10 items-center gap-2 rounded-lg border border-line bg-raised px-3 text-[13px] font-medium transition-colors hover:border-line-strong disabled:opacity-50";
   return (
-    <div
-      ref={containerRef}
-      className="flex-1 w-full flex flex-col bg-gray-950 border border-gray-900 rounded-xl overflow-hidden"
-    >
-      <div className="flex justify-between items-center px-4 py-2 border-b border-gray-900 bg-gray-950/90 select-none">
-        <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider font-mono">
-          {t.terminalTitle}
-        </span>
-        <div className="flex gap-2">
-          <button
-            className={`text-[10px] font-medium font-mono px-2 py-0.5 rounded transition-all cursor-pointer ${
-              autoScroll
-                ? "bg-indigo-600/20 text-indigo-400 border border-indigo-500/30"
-                : "bg-gray-800/30 text-gray-500 border border-gray-800"
-            }`}
-            onClick={() => setAutoScroll((prev) => !prev)}
-          >
-            {autoScroll ? t.autoScrollOn : t.autoScrollOff}
-          </button>
-          <button
-            className="text-[10px] font-semibold font-mono px-2 py-0.5 rounded bg-gray-900 text-rose-400 hover:bg-rose-950/20 hover:text-rose-300 border border-gray-800 hover:border-rose-900/30 transition-all cursor-pointer"
-            onClick={handleClear}
-          >
-            {t.clear}
-          </button>
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t.searchLogs}
-            aria-label={t.searchLogs}
-            className="w-32 rounded border border-gray-800 bg-gray-900 px-2 py-0.5 font-mono text-[10px] text-gray-300 placeholder-gray-600 outline-none focus:border-indigo-600/50"
-          />
-          <button
-            className="rounded border border-gray-800 bg-gray-900 px-2 py-0.5 font-mono text-[10px] font-semibold text-gray-400 transition-all hover:border-indigo-900/30 hover:text-indigo-300 cursor-pointer"
-            onClick={handleExport}
-            aria-label={t.exportLogs}
-          >
-            .log
-          </button>
+    <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-2xl border border-line bg-surface">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
+        <h2 className="mr-2 flex items-center gap-2 text-sm font-semibold">
+          <Terminal className="size-4 text-muted" aria-hidden /> {t.terminalTitle}
+          <span className="font-mono text-xs font-normal tabular-nums text-muted">{visible.length}{query.trim() && ` / ${logs.length}`}</span>
+        </h2>
+        <div className="relative min-w-0 flex-1 basis-36">
+          <Search className="pointer-events-none absolute left-3 top-3 size-4 text-muted" aria-hidden />
+          <input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder={t.searchLogs} aria-label={t.searchLogs}
+            className="h-10 w-full rounded-lg border border-line bg-bg pl-9 pr-2 text-[13px] text-fg placeholder:text-muted focus:border-accent" />
         </div>
+        <button className={`${control} aria-pressed:border-accent/40 aria-pressed:text-accent`} aria-pressed={autoScroll} onClick={() => setAutoScroll(prev => !prev)}>
+          <ArrowDownToLine className="size-4" aria-hidden />{autoScroll ? t.autoScrollOn : t.autoScrollOff}
+        </button>
+        <button className={control} disabled={!logs.length} onClick={handleExport} aria-label={t.exportLogs} title={t.exportLogs}>
+          <Download className="size-4" aria-hidden />.log
+        </button>
+        <button className={`${control} hover:text-bad-fg`} onClick={handleClear} disabled={!logs.length}>
+          <Trash2 className="size-4" aria-hidden />{t.clear}
+        </button>
       </div>
-
-      <div className="flex-1 w-full bg-gray-950/40 p-1">
-        {logs.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-xs text-gray-600 font-mono italic">
-            {t.waitingLogs}
-          </div>
-        ) : visible.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-xs text-gray-600 font-mono italic">
-            {t.noMatchingLogs}
-          </div>
+      <div ref={containerRef} className="min-h-0 w-full flex-1 bg-bg/40 py-2">
+        {!visible.length ? (
+          <p role="status" className="grid h-full place-items-center p-4 text-center text-[13px] text-muted">{logs.length ? t.noMatchingLogs : t.waitingLogs}</p>
         ) : (
           <FixedSizeList
             ref={listRef}
             height={height}
             width="100%"
             itemCount={visible.length}
-            itemSize={24}
+            itemSize={28}
             onScroll={({ scrollOffset, scrollUpdateWasRequested }) => {
               if (!scrollUpdateWasRequested) {
-                const totalHeight = visible.length * 24;
+                const totalHeight = visible.length * 28;
                 const isAtBottom = scrollOffset >= totalHeight - height - 48;
                 setAutoScroll(isAtBottom);
               }

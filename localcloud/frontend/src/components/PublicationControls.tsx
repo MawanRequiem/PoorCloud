@@ -1,3 +1,4 @@
+import { Globe } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CancelOperation, GetOperation, PublishApplicationOperation, StopPublishing } from "../../wailsjs/go/main/App";
 import type { ProjectState } from "../types";
@@ -74,17 +75,22 @@ export function PublicationControls({ project, onUpdated }: { project: ProjectSt
   };
 
   if (!mode || mode === "off") return null;
-  return <section aria-label="Publication" className="mx-6 my-4 rounded-lg border border-line p-4">
+  return <section aria-label="Publication" className="py-4 [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h2 className="text-sm font-semibold text-fg">Public {target}</h2>
-        <p className="mt-1 text-xs text-muted">{target === "API" ? "Publishes the configured backend API. Required services start first." : "Publishes the configured website and its configured API routes."}</p>
-        <p className="mt-1 text-xs text-muted">Stopping publication keeps local services running. Canceling initial startup stops that new application run.</p>
+      <div className="relative min-w-0 flex-1 basis-60 pl-7">
+        <Globe className="absolute left-0 top-0.5 size-4 text-muted" aria-hidden />
+        <h2 className="text-sm font-semibold text-fg">Public {target} <span className="ml-1 text-xs font-normal text-muted">{mode === "temporary" ? "Quick Tunnel" : "Named tunnel"}</span></h2>
+        <p className="mt-1 text-[13px] text-muted">
+          {operationID ? "Canceling startup also stops newly started services."
+            : active ? "Stopping the tunnel leaves local services running."
+            : target === "API" ? "Start required services and expose the API publicly."
+            : "Expose the website and its API routes publicly."}
+        </p>
         {staticWebsiteNeedsPreview && <p className="mt-1 text-xs text-muted">Build and preview the static website before publishing it.</p>}
       </div>
       {operationID || active ?
-        <button disabled={busy} onClick={() => void stop()} className="rounded-lg border border-line px-3 py-2 text-sm disabled:opacity-50">{operationID ? "Cancel publication" : "Stop publishing"}</button> :
-        <button disabled={busy || staticWebsiteNeedsPreview || project.processStatus === "starting" || project.processStatus === "stopping"} onClick={() => void publish()} className="rounded-lg border border-line px-3 py-2 text-sm disabled:opacity-50">{busy ? "Starting…" : `Publish ${target}`}</button>}
+        <button disabled={busy} onClick={() => void stop()} className="h-10 rounded-lg border border-line bg-raised px-3 text-[13px] font-medium hover:border-line-strong hover:text-bad-fg disabled:opacity-50">{operationID ? "Cancel publication" : "Stop publishing"}</button> :
+        <button disabled={busy || staticWebsiteNeedsPreview || project.processStatus === "starting" || project.processStatus === "stopping"} onClick={() => void publish()} className="h-10 rounded-lg bg-accent px-4 text-[13px] font-semibold text-on-accent hover:bg-accent-strong disabled:opacity-50">{busy ? "Starting…" : `Publish ${target}`}</button>}
     </div>
     {message && <p role="status" className="mt-2 text-xs text-muted">{message}</p>}
     {error && <p role="alert" className="mt-2 text-xs text-bad-fg">{error}</p>}

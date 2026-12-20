@@ -51,25 +51,25 @@ export function ConfirmModal({ open, title, body, confirmLabel, onConfirm, onClo
                 <TriangleAlert className="h-4 w-4 text-warn-fg" aria-hidden />
               </div>
               <div className="min-w-0">
-                <h3 className="text-sm font-bold tracking-tight text-fg">{title}</h3>
-                <p className="mt-1 font-mono text-xs leading-relaxed text-muted">{body}</p>
+                <h3 className="text-base font-semibold [overflow-wrap:anywhere] tracking-tight text-fg">{title}</h3>
+                <p className="mt-1 text-sm leading-relaxed text-muted">{body}</p>
               </div>
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button
+                autoFocus
                 onClick={onClose}
                 aria-label={t.cancel}
-                className="cursor-pointer rounded-lg border border-line px-3 py-2 font-mono text-xs font-semibold text-muted transition-all hover:border-line-strong hover:text-fg"
+                className="cursor-pointer rounded-lg border border-line px-3 py-2 text-sm font-semibold text-muted transition-all hover:border-line-strong hover:text-fg"
               >
                 {t.cancel}
               </button>
               <button
                 onClick={onConfirm}
-                aria-label={confirmLabel ?? "STOP"}
-                autoFocus
-                className="cursor-pointer rounded-lg border border-bad/20 bg-bad/10 px-4 py-2 font-mono text-xs font-bold text-bad-fg transition-all hover:bg-bad/20"
+                aria-label={confirmLabel ?? t.stopAction}
+                className="cursor-pointer rounded-lg border border-bad/20 bg-bad/10 px-4 py-2 text-sm font-bold text-bad-fg transition-all hover:bg-bad/20"
               >
-                {confirmLabel ?? "STOP"}
+                {confirmLabel ?? t.stopAction}
               </button>
             </div>
           </motion.div>

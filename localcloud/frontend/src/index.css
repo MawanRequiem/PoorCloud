@@ -1,91 +1,123 @@
 @import "tailwindcss";
 
-/* ============================================================
-   Theme tokens. Components reference semantic names (bg, surface,
-   line, fg, muted, faint) — never raw hex — so dark/light both work.
-   data-theme is set on <html> by the ThemeProvider.
-   ============================================================ */
-:root,
-[data-theme="dark"] {
+:root, [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0b0f17;
-  --surface: #111827;
-  --line: #1f2937;
-  --line-strong: #374151;
-  --fg: #f3f4f6;
-  --muted: #9ca3af;
-  --faint: #6b7280;
-  --ok-fg: #34d399;
-  --warn-fg: #fbbf24;
-  --bad-fg: #f87171;
+  --bg: #101415;
+  --surface: #181d1e;
+  --raised: #22292a;
+  --line: #2c3536;
+  --line-strong: #475554;
+  --fg: #f1f6f4;
+  --muted: #b7c4c2;
+  --faint: #94a4a2;
+  --accent: #67e2c2;
+  --accent-strong: #8deed5;
+  --on-accent: #092f28;
+  --ok-fg: #90df9f;
+  --warn-fg: #f6c672;
+  --bad-fg: #ff938b;
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #f1f5f9;
+  --bg: #f3f6f5;
   --surface: #ffffff;
-  --line: #e2e8f0;
-  --line-strong: #cbd5e1;
-  --fg: #0f172a;
-  --muted: #475569;
-  --faint: #64748b;
-  --ok-fg: #047857;
-  --warn-fg: #b45309;
-  --bad-fg: #dc2626;
+  --raised: #e9f0ee;
+  --line: #d7e0dd;
+  --line-strong: #abbcb7;
+  --fg: #15211f;
+  --muted: #455c57;
+  --faint: #536965;
+  --accent: #006f5c;
+  --accent-strong: #005747;
+  --on-accent: #ffffff;
+  --ok-fg: #236f3d;
+  --warn-fg: #905500;
+  --bad-fg: #b62d2d;
 }
 
-/* `inline` keeps utilities bound to the var() so [data-theme] flips them
-   at runtime instead of baking hexes at build time. */
 @theme inline {
   --color-bg: var(--bg);
   --color-surface: var(--surface);
+  --color-raised: var(--raised);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
   --color-fg: var(--fg);
   --color-muted: var(--muted);
   --color-faint: var(--faint);
-
-  /* Accents are identical in both themes. */
-  --color-accent: #6366f1;
-  --color-accent-strong: #4f46e5;
-  --color-ok: #10b981;
-  --color-warn: #f59e0b;
-  --color-bad: #ef4444;
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-on-accent: var(--on-accent);
+  --color-ok: #28aa69;
+  --color-warn: #e29432;
+  --color-bad: #c13939;
   --color-ok-fg: var(--ok-fg);
   --color-warn-fg: var(--warn-fg);
   --color-bad-fg: var(--bad-fg);
 }
 
-/* ponytail: custom font face load & basic reset */
-@font-face {
-  font-family: "Nunito";
-  font-style: normal;
-  font-weight: 400;
-  src: local(""), url("assets/fonts/nunito-v16-latin-regular.woff2") format("woff2");
+@layer base {
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: system-ui, "Segoe UI", sans-serif;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+  h1, h2, h3 { letter-spacing: -0.025em; text-wrap: balance; }
+  input, select, textarea { accent-color: var(--accent); }
+  input::placeholder, textarea::placeholder { color: var(--faint); }
+  button, input, select, textarea {
+    transition: background-color 150ms, border-color 150ms, color 150ms, transform 150ms;
+  }
+  button:enabled { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  button:enabled:active { transform: translateY(1px); }
+  ::selection { background: var(--accent); color: var(--on-accent); }
 }
 
-body {
-  margin: 0;
-  background-color: var(--bg);
-  color: var(--fg);
-  font-family: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
-/* Keyboard navigation must be visible everywhere (WCAG 2.4.7). */
-*:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+/* Narrow windows always reserve the icon rail. The drawer opens over the content. */
+:root { --rail: 64px; --drawer: 224px; }
+.workspace { margin-inline-start: var(--rail); min-width: 0; min-height: 100dvh; }
+.page-frame { width: 100%; max-width: 1240px; margin-inline: auto; padding: clamp(20px, 2.5vw, 32px); }
+@media (min-width: 761px) {
+  .workspace.rail-open { margin-inline-start: var(--drawer); }
 }
 
-/* Respect the OS reduced-motion setting (KB convention). MotionConfig also
-   gates Framer animations; this catches CSS keyframes and transitions. */
+.rail-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding-inline: 12px;
+  width: 100%;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.rail-link:hover { background: var(--raised); color: var(--fg); }
+.rail-link[aria-current] { color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent); }
+.rail-link[aria-current] svg { animation: switch-on 300ms ease-out; }
+@keyframes switch-on {
+  0% { transform: scale(.78) rotate(-9deg); }
+  65% { transform: scale(1.08) rotate(3deg); }
+  100% { transform: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  button:enabled:active { transform: none; }
 }
