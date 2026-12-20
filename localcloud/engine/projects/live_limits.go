@@ -88,22 +88,9 @@ func ApplyLiveLimits(request LiveLimitRequest) error {
 	}
 	candidate := cloneProject(p)
 	registry.mu.RUnlock()
-	var service *ServiceConfig
-	for i := range candidate.Config.Services {
-		if candidate.Config.Services[i].ServiceID == request.ServiceID {
-			service = &candidate.Config.Services[i]
-			break
-		}
+	if _, err := setLimitCandidate(&candidate, request); err != nil {
+		return err
 	}
-	if service == nil {
-		return fmt.Errorf("configured service no longer matches the running owner")
-	}
-	service.CPUCores = request.CPUCores
-	if primaryServiceID(&candidate) == request.ServiceID {
-		candidate.Config.Run.CPUCores = request.CPUCores
-		candidate.RunConfig.CPUCores = request.CPUCores
-	}
-	candidate.ConfigRevision++
 	if err := checkHostAllocation(request.ProjectID, &candidate.Config, nil); err != nil {
 		return err
 	}
@@ -133,4 +120,85 @@ func ApplyLiveLimits(request LiveLimitRequest) error {
 	p.Config, p.RunConfig, p.ConfigRevision = candidate.Config, candidate.RunConfig, candidate.ConfigRevision
 	p.Revision++
 	return nil
+}
+
+func setLimitCandidate(candidate *Project, request LiveLimitRequest) (*ServiceConfig, error) {
+	for i := range candidate.Config.Services {
+		service := &candidate.Config.Services[i]
+		if service.ServiceID != request.ServiceID {
+			continue
+		}
+		service.CPUCores, service.MemoryMB = request.CPUCores, request.MemoryMB
+		if primaryServiceID(candidate) == request.ServiceID {
+			candidate.Config.Run.CPUCores, candidate.Config.Run.MemoryMB = request.CPUCores, request.MemoryMB
+			candidate.RunConfig.CPUCores, candidate.RunConfig.MemoryMB = request.CPUCores, request.MemoryMB
+		}
+		candidate.ConfigRevision++
+		return service, nil
+	}
+	return nil, fmt.Errorf("configured service no longer matches the running owner")
+}
+
+// RestartWithLimits starts only the selected command with prospective limits.
+// It persists them after readiness; failures restore the old service settings.
+func RestartWithLimits(request LiveLimitRequest, cb ApplicationCallbacks) error {
+	id, serviceID := request.ProjectID, request.ServiceID
+	token, err := AcquireProjectAdmission(id, "restart with limits")
+	if err != nil {
+		return err
+	}
+	defer token.Release()
+	registry.mu.RLock()
+	p, run, impact, err := liveLimitOwnerLocked(request)
+	if err != nil {
+		registry.mu.RUnlock()
+		return err
+	}
+	if run.running == nil || run.runtimeMode != "" || impact.CPU == "unchanged" && impact.Memory == "unchanged" {
+		registry.mu.RUnlock()
+		return fmt.Errorf("no supported service limit change to restart")
+	}
+	candidate := cloneProject(p)
+	registry.mu.RUnlock()
+	replacement, err := setLimitCandidate(&candidate, request)
+	if err != nil {
+		return err
+	}
+	if err := evaluateHostAllocation(id, &candidate.Config, true, cb.ConfirmHostWarning); err != nil {
+		return err
+	}
+	if err := stopServiceAdmitted(id, serviceID); err != nil {
+		return err
+	}
+	start := func(config *ServiceConfig) error {
+		return startServiceAdmitted(id, serviceID, request.ConfigRevision, cb, nil, config)
+	}
+	err = start(replacement)
+	if err == nil {
+		registry.mu.RLock()
+		started := p.serviceRuns[serviceID]
+		if started == nil || started.status != "running" || started.limitsStatus != "enforced" {
+			err = fmt.Errorf("restarted service did not report enforced limits")
+		}
+		registry.mu.RUnlock()
+	}
+	if err == nil {
+		err = changeProject(id, func(current *Project) error {
+			if err := checkHostAllocation(id, &candidate.Config, nil); err != nil {
+				return err
+			}
+			_, err := setLimitCandidate(current, request)
+			return err
+		})
+		if err == nil {
+			return nil
+		}
+	}
+	if stopErr := stopServiceAdmitted(id, serviceID); stopErr != nil {
+		return errors.Join(err, fmt.Errorf("stop service before restoring previous limits: %w", stopErr))
+	}
+	if restoreErr := start(nil); restoreErr != nil {
+		return errors.Join(err, fmt.Errorf("restart service with previous limits: %w", restoreErr))
+	}
+	return err
 }

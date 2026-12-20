@@ -8,9 +8,13 @@ import (
 	"localcloud/engine/core"
 )
 
-// checkHostAllocation checks saved launch limits or substitutes a save candidate.
+// checkHostAllocation checks saved limits, substituting the candidate when present.
 // Saves only enforce strict mode. Launch warnings need explicit manual consent.
 func checkHostAllocation(id string, candidate *ProjectConfig, confirm func(string) bool) error {
+	return evaluateHostAllocation(id, candidate, candidate == nil, confirm)
+}
+
+func evaluateHostAllocation(id string, candidate *ProjectConfig, launching bool, confirm func(string) bool) error {
 	settings, err := core.LoadConfig()
 	if err != nil {
 		return err
@@ -22,7 +26,7 @@ func checkHostAllocation(id string, candidate *ProjectConfig, confirm func(strin
 	if err := policy.Validate(); err != nil {
 		return err
 	}
-	if policy.Mode == "unrestricted" || candidate != nil && policy.Mode != "strict" {
+	if policy.Mode == "unrestricted" || !launching && policy.Mode != "strict" {
 		return nil
 	}
 	var total core.Allocation
@@ -57,7 +61,7 @@ func checkHostAllocation(id string, candidate *ProjectConfig, confirm func(strin
 	}
 	// Recheck after the dialog. Never accept newly changed allocation warnings
 	// or a policy switched to strict while the dialog was open.
-	if current := checkHostAllocation(id, nil, nil); current != nil && current.Error() != warning.Error() {
+	if current := evaluateHostAllocation(id, candidate, launching, nil); current != nil && current.Error() != warning.Error() {
 		return current
 	}
 	return nil

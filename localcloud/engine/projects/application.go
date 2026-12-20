@@ -1356,7 +1356,6 @@ func StartService(projectID, serviceID string, cb ApplicationCallbacks) error {
 }
 
 func startService(projectID, serviceID string, expectedRevision int64, cb ApplicationCallbacks, operationContext context.Context) error {
-	cb = normalizeApplicationCallbacks(cb)
 	token, err := AcquireProjectAdmission(projectID, "service start")
 	if err != nil {
 		return err
@@ -1365,6 +1364,11 @@ func startService(projectID, serviceID string, expectedRevision int64, cb Applic
 	if err := checkHostAllocation("", nil, cb.ConfirmHostWarning); err != nil {
 		return err
 	}
+	return startServiceAdmitted(projectID, serviceID, expectedRevision, cb, operationContext, nil)
+}
+
+func startServiceAdmitted(projectID, serviceID string, expectedRevision int64, cb ApplicationCallbacks, operationContext context.Context, replacement *ServiceConfig) error {
+	cb = normalizeApplicationCallbacks(cb)
 	if operationContext != nil && operationContext.Err() != nil {
 		return operationContext.Err()
 	}
@@ -1384,6 +1388,9 @@ func startService(projectID, serviceID string, expectedRevision int64, cb Applic
 	if selected == nil {
 		registry.mu.Unlock()
 		return fmt.Errorf("unknown service %q", serviceID)
+	}
+	if replacement != nil {
+		*selected = *replacement
 	}
 	if expectedRevision != 0 && p.ConfigRevision != expectedRevision {
 		registry.mu.Unlock()
@@ -1470,6 +1477,10 @@ func StopService(projectID, serviceID string) error {
 		return err
 	}
 	defer token.Release()
+	return stopServiceAdmitted(projectID, serviceID)
+}
+
+func stopServiceAdmitted(projectID, serviceID string) error {
 	registry.mu.Lock()
 	p := registry.projects[projectID]
 	if p == nil {

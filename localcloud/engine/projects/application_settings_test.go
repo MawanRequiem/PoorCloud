@@ -94,6 +94,49 @@ func TestLiveCPUApplyPreservesOwnerAndRollsBackOnSaveFailure(t *testing.T) {
 	}
 }
 
+func TestRestartWithLimitsKeepsSiblingRunning(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires an enforced native limiter")
+	}
+	id, _ := applicationFixture(t, true, nil)
+	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := SnapshotProject(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend, frontend := p.serviceRuns["backend"], p.serviceRuns["frontend"]
+	request := LiveLimitRequest{ProjectID: id, ServiceID: "frontend", ApplicationRunID: p.RunID, ServiceRunID: frontend.runID, ConfigRevision: p.ConfigRevision, CPUCores: frontend.config.CPUCores, MemoryMB: frontend.config.MemoryMB + 64}
+	if err := RestartWithLimits(request, ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := SnapshotProject(id)
+	if err != nil || after.serviceRuns["backend"] != backend || after.serviceRuns["frontend"] == frontend || after.ProcessStatus != "running" {
+		t.Fatalf("wrong restart ownership or state: %v", err)
+	}
+	if after.serviceRuns["frontend"].config.MemoryMB != request.MemoryMB || after.ConfigRevision != request.ConfigRevision+1 {
+		t.Fatal("restart did not apply and persist the requested cap")
+	}
+	if err := RestartWithLimits(request, ApplicationCallbacks{}); err == nil {
+		t.Fatal("restarted a replacement owner with stale approval")
+	}
+	request.ConfigRevision = after.ConfigRevision
+	request.ServiceRunID = after.serviceRuns["frontend"].runID
+	request.MemoryMB += 64
+	registry.mu.Lock()
+	registry.loadErr = fmt.Errorf("injected read-only storage")
+	registry.mu.Unlock()
+	t.Cleanup(func() { registry.mu.Lock(); registry.loadErr = nil; registry.mu.Unlock() })
+	if err := RestartWithLimits(request, ApplicationCallbacks{}); err == nil || !strings.Contains(err.Error(), "injected read-only storage") {
+		t.Fatalf("save failure was not returned: %v", err)
+	}
+	restored, err := SnapshotProject(id)
+	if err != nil || restored.serviceRuns["backend"] != backend || restored.ProcessStatus != "running" || restored.ConfigRevision != after.ConfigRevision || restored.serviceRuns["frontend"].config.MemoryMB != request.MemoryMB-64 {
+		t.Fatalf("failed save did not restore previous limits and keep sibling running: %v", err)
+	}
+}
+
 func TestPrepareLiveLimitsRejectsReplacementService(t *testing.T) {
 	ResetForTesting(t.TempDir())
 	registry.mu.Lock()
