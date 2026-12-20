@@ -508,6 +508,9 @@ func (s *ServiceConfig) NormalizeAndValidate() error {
 		return fmt.Errorf("invalid preview kind %q (must be static or command)", s.PreviewKind)
 	}
 	if s.PreviewKind == PreviewKindStatic {
+		if s.Role == ServiceRoleBackend {
+			return fmt.Errorf("service %s: a backend cannot use static hosting", s.ServiceID)
+		}
 		if containsNUL(s.OutputDir) {
 			return fmt.Errorf("service %s: NUL bytes are not allowed in outputDir", s.ServiceID)
 		}

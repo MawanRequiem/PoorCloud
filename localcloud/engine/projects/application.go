@@ -51,6 +51,7 @@ type ApplicationCallbacks struct {
 	OnLifecycle         func(projectID, serviceID, event string, data map[string]interface{})
 	ConfirmHostWarning  func(message string) bool // nil for unattended launches
 	RetryFailedServices bool
+	ReuseBuildsOnly     bool // unattended recovery cannot authorize a build
 	retryCount          int
 }
 
@@ -414,7 +415,7 @@ func refreshApplicationStateLocked(p *Project) {
 	if p.ProcessStatus == "stopping" || p.ProcessStatus == "stopped" {
 		return
 	}
-	running, healthy, expected := 0, 0, 0
+	running, healthy := 0, 0
 	p.RamMB, p.CpuPercent = 0, 0
 	p.LimitsStatus = "enforced"
 	for _, run := range p.serviceRuns {
@@ -430,16 +431,7 @@ func refreshApplicationStateLocked(p *Project) {
 			}
 		}
 	}
-	for _, cfg := range p.Config.Services {
-		if cfg.PreviewKind != PreviewKindStatic {
-			expected++
-			continue
-		}
-		if run := p.serviceRuns[cfg.ServiceID]; run != nil && run.runtimeMode == "static" {
-			expected++
-		}
-	}
-	if expected > 0 && running == expected && healthy == running {
+	if running > 0 && running == len(p.Config.Services) && healthy == running {
 		p.Status, p.ProcessStatus, p.HealthStatus = StatusRunning, "running", "healthy"
 		p.NeedsAttention, p.AttentionReason = false, ""
 	} else if running > 0 {
@@ -920,9 +912,7 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 		return err
 	}
 	if frontend == nil && backend != nil && backend.Role == ServiceRoleWeb && backend.PreviewKind == PreviewKindStatic {
-		registry.mu.Unlock()
-		registry.persistMu.Unlock()
-		return fmt.Errorf("build the static service and call StartPreview")
+		frontend, backend = backend, nil
 	}
 	processFrontend := frontend
 	if processFrontend != nil && processFrontend.PreviewKind == PreviewKindStatic {
@@ -938,6 +928,12 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 	decision, err := resolveEndpoints(config, endpointRuntime{})
 	if err == nil && processFrontend != nil && !isDirectPublicBackendWithFrontend {
 		_, err = decision.ServiceBindings(config, false)
+	}
+	if err == nil && backend != nil && backend.PreviewKind == PreviewKindCommand {
+		err = checkConfiguredBuild(p, *backend)
+	}
+	if err == nil && !isDirectPublicBackendWithFrontend && frontend != nil && frontend.PreviewKind != "" {
+		err = checkConfiguredBuild(p, *frontend)
 	}
 	if err != nil {
 		registry.mu.Unlock()
@@ -985,7 +981,7 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 	context.AfterFunc(runCtx, func() { _ = stopApplicationRun(projectID, runID) })
 	fail := func(err error) error { markApplicationFailed(projectID, runID, err.Error()); return err }
 	endpointResolution := ServiceEndpointResolution{}
-	if processFrontend != nil && !isDirectPublicBackendWithFrontend {
+	if frontend != nil && !isDirectPublicBackendWithFrontend {
 		endpointResolution, err = decision.ServiceBindings(config, false)
 		if err != nil {
 			return fail(err)
@@ -993,7 +989,7 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 	}
 	// 1. Start backend and check local health
 	if backend != nil {
-		if err = startAndCheckService(projectID, *backend, ServiceCommandDev, runID, runCtx, startupCtx, endpointResolution, cb); err != nil {
+		if err = startAndCheckService(projectID, *backend, configuredServicePurpose(*backend), runID, runCtx, startupCtx, endpointResolution, cb); err != nil {
 			return fail(err)
 		}
 	}
@@ -1072,31 +1068,14 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 			return fail(err)
 		}
 
-		// Frontend command/build runs with the public endpoint
-		if processFrontend != nil {
-			if err = startAndCheckService(projectID, *processFrontend, ServiceCommandDev, runID, runCtx, startupCtx, endpointResolution, cb); err != nil {
-				// R06-13: If frontend later fails, preserve healthy backend/API tunnel for diagnostics and report partial.
-				markApplicationFailed(projectID, runID, fmt.Sprintf("frontend failed to start: %v", err))
-				return err
+		// Production builds using a public API must use the verified endpoint.
+		if frontend.PreviewKind != "" && !cb.ReuseBuildsOnly {
+			if err := buildPublicationFrontend(startupCtx, projectID, *frontend, expectedRevision); err != nil {
+				return fail(err)
 			}
 		}
-		if frontend.PreviewKind == PreviewKindStatic {
-			if err := buildPublicationFrontend(startupCtx, projectID, *frontend, expectedRevision); err != nil {
-				markApplicationFailed(projectID, runID, err.Error())
-				registry.mu.Lock()
-				if current := registry.projects[projectID]; current != nil && current.RunID == runID && current.ProcessStatus != "stopped" && current.ProcessStatus != "stopping" {
-					current.ProcessStatus, current.HealthStatus = "partial", "unhealthy"
-				}
-				registry.mu.Unlock()
-				return err
-			}
-			snapshot, err := SnapshotProject(projectID)
-			if err != nil {
-				return fail(err)
-			}
-			if _, err := startStaticPreview(projectID, *frontend, backend, runID, runCtx, startupCtx, endpointResolution, snapshot.Builds[frontend.ServiceID]); err != nil {
-				return fail(err)
-			}
+		if err := startConfiguredFrontend(projectID, *frontend, backend, runID, runCtx, startupCtx, endpointResolution, cb); err != nil {
+			return fail(fmt.Errorf("frontend failed to start: %w", err))
 		}
 
 		// Local gateway runs last in the sequence
@@ -1129,8 +1108,8 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 				return fail(err)
 			}
 		}
-		if processFrontend != nil {
-			if err = startAndCheckService(projectID, *processFrontend, ServiceCommandDev, runID, runCtx, startupCtx, endpointResolution, cb); err != nil {
+		if frontend != nil {
+			if err := startConfiguredFrontend(projectID, *frontend, backend, runID, runCtx, startupCtx, endpointResolution, cb); err != nil {
 				return fail(err)
 			}
 		}
@@ -1157,6 +1136,39 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 	cb.OnLifecycle(projectID, "", "application-ready", map[string]interface{}{"runID": runID, "gatewayURL": gatewayURL})
 
 	return nil
+}
+
+func checkConfiguredBuild(p *Project, service ServiceConfig) error {
+	_, endpoint, generation, err := serviceBuildEndpointSnapshot(p, p.Config)
+	if err != nil {
+		return err
+	}
+	return requireServiceBuild(service.ServiceID, p.Builds[service.ServiceID], p.ConfigRevision, endpoint, generation)
+}
+
+func configuredServicePurpose(service ServiceConfig) ServiceCommandPurpose {
+	if service.PreviewKind == PreviewKindCommand {
+		return ServiceCommandPreview
+	}
+	return ServiceCommandDev
+}
+
+func startConfiguredFrontend(projectID string, service ServiceConfig, backend *ServiceConfig, runID string, runCtx, startupCtx context.Context, endpoint ServiceEndpointResolution, cb ApplicationCallbacks) error {
+	if service.PreviewKind == "" {
+		return startAndCheckService(projectID, service, ServiceCommandDev, runID, runCtx, startupCtx, endpoint, cb)
+	}
+	p, err := SnapshotProject(projectID)
+	if err != nil {
+		return err
+	}
+	if err := checkConfiguredBuild(p, service); err != nil {
+		return err
+	}
+	if service.PreviewKind == PreviewKindStatic {
+		_, err := startStaticPreview(projectID, service, backend, runID, runCtx, startupCtx, endpoint, p.Builds[service.ServiceID])
+		return err
+	}
+	return startAndCheckService(projectID, service, ServiceCommandPreview, runID, runCtx, startupCtx, endpoint, cb)
 }
 
 func validateApplicationTopology(config ProjectConfig, backend, frontend *ServiceConfig) error {
@@ -1217,6 +1229,9 @@ func startAndCheckService(projectID string, config ServiceConfig, purpose Servic
 	active := ownsServiceLocked(p, appRunID, run) && run.ctx.Err() == nil && startupCtx.Err() == nil && p.ProcessStatus != "stopping" && run.status == "running"
 	if active {
 		run.health, run.wasReady = "healthy", true
+		if purpose == ServiceCommandPreview {
+			run.runtimeMode = "command"
+		}
 	}
 	registry.mu.Unlock()
 	if !active {
@@ -1487,6 +1502,16 @@ func startServiceAdmitted(projectID, serviceID string, expectedRevision int64, c
 			return resolveErr
 		}
 	}
+	if selected.PreviewKind == PreviewKindStatic {
+		registry.mu.Unlock()
+		return fmt.Errorf("start static service %s from its verified preview", serviceID)
+	}
+	if selected.PreviewKind == PreviewKindCommand {
+		if err := checkConfiguredBuild(p, *selected); err != nil {
+			registry.mu.Unlock()
+			return err
+		}
+	}
 	runID, runCtx := p.RunID, p.Ctx
 	startupParent := runCtx
 	if operationContext != nil {
@@ -1497,7 +1522,7 @@ func startServiceAdmitted(projectID, serviceID string, expectedRevision int64, c
 	p.startupDone, p.startupCancel = done, cancel
 	registry.mu.Unlock()
 	defer finishApplicationStartup(projectID, runID, done, cancel)
-	err = startAndCheckService(projectID, *selected, ServiceCommandDev, runID, runCtx, startupCtx, endpoint, cb)
+	err = startAndCheckService(projectID, *selected, configuredServicePurpose(*selected), runID, runCtx, startupCtx, endpoint, cb)
 	if err != nil {
 		markApplicationFailed(projectID, runID, err.Error())
 		return err

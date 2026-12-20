@@ -70,7 +70,7 @@ func publicationApplicationFixture(t *testing.T, frontendEnv map[string]string) 
 }
 
 func TestPublicBackendFrontendStartupSequence(t *testing.T) {
-	for _, outcome := range []string{"success", "gateway_success", "static_success", "static_gateway_success", "static_failure", "frontend_failure", "publication_failure", "stop_publication", "stop_application", "cancel_operation"} {
+	for _, outcome := range []string{"success", "gateway_success", "static_success", "static_gateway_success", "static_failure", "static_recovery_without_build", "frontend_failure", "publication_failure", "stop_publication", "stop_application", "cancel_operation"} {
 		t.Run(outcome, func(t *testing.T) {
 			env := map[string]string{}
 			if outcome == "frontend_failure" {
@@ -139,7 +139,7 @@ func TestPublicBackendFrontendStartupSequence(t *testing.T) {
 			defer provider.Close()
 			defer cancel()
 			done := make(chan error, 1)
-			operation, err := PublishApplicationOperation(id, 2, ApplicationCallbacks{publicProbeIO: network, cloudflareClient: tunnel.NewCloudflareClient(provider.URL, provider.Client()), OnTunnelStatus: func(_ string, status string, _ string, err error) {
+			operation, err := PublishApplicationOperation(id, 2, ApplicationCallbacks{ReuseBuildsOnly: outcome == "static_recovery_without_build", publicProbeIO: network, cloudflareClient: tunnel.NewCloudflareClient(provider.URL, provider.Client()), OnTunnelStatus: func(_ string, status string, _ string, err error) {
 				if err != nil {
 					t.Logf("publication %s: %v", status, err)
 				}
@@ -271,7 +271,10 @@ func TestPublicBackendFrontendStartupSequence(t *testing.T) {
 				if err == nil {
 					t.Fatal("failed/canceled startup reported success")
 				}
-				if outcome == "frontend_failure" || outcome == "static_failure" {
+				if outcome == "static_recovery_without_build" && !strings.Contains(err.Error(), "requires a current successful build") {
+					t.Fatalf("recovery did not defer missing build: %v", err)
+				}
+				if outcome == "frontend_failure" || outcome == "static_failure" || outcome == "static_recovery_without_build" {
 					if p.ProcessStatus != "partial" || p.PublishingStatus != "connected" {
 						t.Fatalf("frontend failure lost healthy backend/publication: %s/%s", p.ProcessStatus, p.PublishingStatus)
 					}
@@ -328,9 +331,6 @@ func TestStandaloneWebsitePublication(t *testing.T) {
 					t.Fatal(err)
 				}
 				waitPublicationOperation(t, build.ID, "succeeded")
-				if _, err := StartPreview(t.Context(), id, frontend.ServiceID, 2); err != nil {
-					t.Fatal(err)
-				}
 			}
 			_, network := publicProbeFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				p, err := SnapshotProject(id)

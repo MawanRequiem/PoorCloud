@@ -72,9 +72,8 @@ func StartPreview(ctx context.Context, projectID, serviceID string, expectedRevi
 	if err != nil {
 		return PreviewState{}, err
 	}
-	if build.BuildOperationID == "" || build.ConfigRevision != configRevision ||
-		build.EndpointSnapshot != endpointSnapshot || build.EndpointGeneration != endpointGeneration {
-		return PreviewState{}, fmt.Errorf("service %s requires a current successful build", serviceID)
+	if err := requireServiceBuild(serviceID, build, configRevision, endpointSnapshot, endpointGeneration); err != nil {
+		return PreviewState{}, err
 	}
 
 	var confirm func(string) bool
@@ -133,6 +132,13 @@ func StartPreview(ctx context.Context, projectID, serviceID string, expectedRevi
 	return startCommandPreview(projectID, *selected, runID, runCtx, startupCtx, endpoint, build)
 }
 
+func requireServiceBuild(serviceID string, build ServiceBuildRecord, revision int64, endpoint string, generation int64) error {
+	if build.BuildOperationID == "" || build.ConfigRevision != revision || build.EndpointSnapshot != endpoint || build.EndpointGeneration != generation {
+		return fmt.Errorf("service %s requires a current successful build", serviceID)
+	}
+	return nil
+}
+
 func reservePreviewApplicationRun(projectID string) (string, context.Context, bool, error) {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
@@ -166,7 +172,16 @@ func startPreviewBackend(projectID string, backend ServiceConfig, runID string, 
 	if managedServiceAvailable(projectID, runID, backend.ServiceID) {
 		return nil
 	}
-	return startAndCheckService(projectID, backend, ServiceCommandDev, runID, runCtx, startupCtx, endpoint, ApplicationCallbacks{})
+	if backend.PreviewKind == PreviewKindCommand {
+		p, err := SnapshotProject(projectID)
+		if err != nil {
+			return err
+		}
+		if err := checkConfiguredBuild(p, backend); err != nil {
+			return err
+		}
+	}
+	return startAndCheckService(projectID, backend, configuredServicePurpose(backend), runID, runCtx, startupCtx, endpoint, ApplicationCallbacks{})
 }
 
 func startStaticPreview(projectID string, service ServiceConfig, backend *ServiceConfig, runID string, runCtx, startupCtx context.Context, endpoint ServiceEndpointResolution, build ServiceBuildRecord) (PreviewState, error) {
@@ -386,16 +401,6 @@ func startCommandPreview(projectID string, service ServiceConfig, runID string, 
 	if existingGateway != nil {
 		previewURL = existingGateway.URL()
 	}
-	registry.mu.RLock()
-	p = registry.projects[projectID]
-	previewRun := p.serviceRuns[service.ServiceID]
-	registry.mu.RUnlock()
-	if previewRun == nil {
-		return PreviewState{}, fmt.Errorf("service %s preview did not attach", service.ServiceID)
-	}
-	registry.mu.Lock()
-	previewRun.runtimeMode = "command"
-	registry.mu.Unlock()
 	artifact := build
 	return PreviewState{
 		ProjectID: projectID, ServiceID: service.ServiceID, URL: previewURL,

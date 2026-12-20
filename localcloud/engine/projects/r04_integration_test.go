@@ -499,16 +499,24 @@ func TestR04SSRPreviewRequiresBuildAndPerformsBackendFetch(t *testing.T) {
 	if _, err := StartPreview(t.Context(), id, "ssr", 1); err == nil || !strings.Contains(err.Error(), "current successful build") {
 		t.Fatalf("preview accepted failed build: %v", err)
 	}
+	if err := StartApplication(id, ApplicationCallbacks{}); err == nil || !strings.Contains(err.Error(), "current successful build") {
+		t.Fatalf("regular start did not enforce the production build: %v", err)
+	}
+	if state := r04State(t, id); state.RunID != "" {
+		t.Fatalf("missing build started the backend: %+v", state)
+	}
 	r04WriteContent(t, root, "BUILD")
 	built := r04Build(t, id, "ssr", 1)
 	if built.Status != string(operations.StatusSucceeded) {
 		t.Fatalf("SSR build = %+v", built)
 	}
-	preview, err := StartPreview(t.Context(), id, "ssr", 1)
-	if err != nil {
+	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
 		t.Fatal(err)
 	}
-	body := r04Get(t, preview.URL, 200)
+	if service := r04ServiceState(t, id, "ssr"); service.RuntimeMode != "command" {
+		t.Fatalf("regular start did not use production mode: %+v", service)
+	}
+	body := r04Get(t, r04State(t, id).GatewayURL, 200)
 	if !strings.HasPrefix(body, "ssr:backend|") {
 		t.Fatalf("SSR response did not perform backend fetch: %q", body)
 	}
@@ -621,11 +629,10 @@ func TestR04RestartRestoresStoppedAndReusesVerifiedBuild(t *testing.T) {
 		t.Fatalf("unvalidated artifact metadata was exposed after restart: %+v", service)
 	}
 	r04WriteContent(t, root, "FAIL")
-	restored, err := StartPreview(t.Context(), id, "static", state.ConfigRevision)
-	if err != nil {
+	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := r04Get(t, restored.URL, 200); got != "A" {
+	if got := r04Get(t, r04State(t, id).GatewayURL, 200); got != "A" {
 		t.Fatalf("restored preview = %q", got)
 	}
 	if err := StopApplication(id); err != nil {
