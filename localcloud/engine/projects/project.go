@@ -219,6 +219,7 @@ func RegisterProject(scan *scanner.ScanResult, cfg process.RunConfig) (string, e
 }
 
 func RegisterProjectWithConfig(scan *scanner.ScanResult, cfg ProjectConfig) (string, error) {
+	cfg.DockerLinks = nil // New links require a live daemon identity check.
 	registry.persistMu.Lock()
 	defer registry.persistMu.Unlock()
 	if scan == nil {
@@ -1111,6 +1112,7 @@ func updateFullConfig(projectID string, cfg ProjectConfig, expectedRevision int6
 		}
 		cfg.Run.Framework = p.Config.Run.Framework
 		cfg = cloneProjectConfig(cfg)
+		cfg.DockerLinks = p.Config.DockerLinks // Link edits use the daemon-verified API.
 		if err := preserveServiceSettings(p.Config, &cfg); err != nil {
 			return err
 		}

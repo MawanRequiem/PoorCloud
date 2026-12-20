@@ -912,12 +912,24 @@ type ProjectConfig struct {
 	AuthorizedRoots []string          `json:"authorizedRoots,omitempty"`
 	URLActions      []URLAction       `json:"urlActions,omitempty"`
 	Environment     map[string]string `json:"environment,omitempty"`
+	DockerLinks     []DockerLink      `json:"dockerLinks,omitempty"`
 }
 
 // MaxServicesPerProject enforces the v1 limit: reject more than two services.
 const MaxServicesPerProject = 2
 
 func (c *ProjectConfig) NormalizeAndValidate() error {
+	if len(c.DockerLinks) > 32 {
+		return fmt.Errorf("project can link at most 32 Docker containers")
+	}
+	seenLinks := make(map[[2]string]bool, len(c.DockerLinks))
+	for _, link := range c.DockerLinks {
+		identity := [2]string{link.Daemon, link.ContainerID}
+		if link.Daemon == "" || len(link.Daemon) > 512 || len(link.Name) > 256 || !dockerFullID.MatchString(link.ContainerID) || seenLinks[identity] {
+			return fmt.Errorf("invalid or duplicate Docker link identity")
+		}
+		seenLinks[identity] = true
+	}
 	if err := core.ValidateEnvironment(c.Environment); err != nil {
 		return err
 	}

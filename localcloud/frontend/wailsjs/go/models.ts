@@ -1,5 +1,5 @@
 export namespace core {
-
+	
 	export class Activity {
 	    projectID: string;
 	    serviceID?: string;
@@ -7,11 +7,11 @@ export namespace core {
 	    kind: string;
 	    status: string;
 	    timestamp: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Activity(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.projectID = source["projectID"];
@@ -26,11 +26,11 @@ export namespace core {
 	    days: number;
 	    projectMB: number;
 	    totalMB: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new LogRetention(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.days = source["days"];
@@ -41,11 +41,11 @@ export namespace core {
 	export class RecoveryProject {
 	    projectID: string;
 	    priority: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new RecoveryProject(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.projectID = source["projectID"];
@@ -55,17 +55,17 @@ export namespace core {
 	export class RecoveryConfig {
 	    delaySeconds: number;
 	    projects: RecoveryProject[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new RecoveryConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.delaySeconds = source["delaySeconds"];
 	        this.projects = this.convertValues(source["projects"], RecoveryProject);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -90,11 +90,11 @@ export namespace core {
 	    memoryHeadroomMB: number;
 	    cpuWarningPercent: number;
 	    memoryWarningPercent: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new HostProtection(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.mode = source["mode"];
@@ -111,11 +111,11 @@ export namespace core {
 	    storageMode: string;
 	    createdAt: number;
 	    lastValidAt: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ProviderConnection(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.connectionID = source["connectionID"];
@@ -131,11 +131,11 @@ export namespace core {
 	    y: number;
 	    width: number;
 	    height: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new WindowBounds(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.x = source["x"];
@@ -153,11 +153,11 @@ export namespace core {
 	    vercelEnvKey: string;
 	    tunnelMode: string;
 	    cloudflaredPath?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new RunConfigSave(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.scriptName = source["scriptName"];
@@ -183,11 +183,11 @@ export namespace core {
 	    recovery?: RecoveryConfig;
 	    logRetention?: LogRetention;
 	    environment?: Record<string, string>;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new AppConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.schemaVersion = source["schemaVersion"];
@@ -203,7 +203,7 @@ export namespace core {
 	        this.logRetention = this.convertValues(source["logRetention"], LogRetention);
 	        this.environment = source["environment"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -226,11 +226,11 @@ export namespace core {
 	    mean: number;
 	    peak: number;
 	    coverageMS: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new MetricRollup(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.mean = source["mean"];
@@ -242,18 +242,18 @@ export namespace core {
 	    dayStartMS: number;
 	    cpu: MetricRollup;
 	    memoryAvailable: MetricRollup;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new HostDayRollup(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.dayStartMS = source["dayStartMS"];
 	        this.cpu = this.convertValues(source["cpu"], MetricRollup);
 	        this.memoryAvailable = this.convertValues(source["memoryAvailable"], MetricRollup);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -272,18 +272,18 @@ export namespace core {
 		    return a;
 		}
 	}
-
+	
 	export class HostSample {
 	    timestamp: number;
 	    cpuPercent?: number;
 	    memoryAvailableMB?: number;
 	    cpuStatus: string;
 	    memoryStatus: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new HostSample(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.timestamp = source["timestamp"];
@@ -293,8 +293,8 @@ export namespace core {
 	        this.memoryStatus = source["memoryStatus"];
 	    }
 	}
-
-
+	
+	
 	export class Notification {
 	    id: string;
 	    projectID: string;
@@ -304,11 +304,11 @@ export namespace core {
 	    timestamp: number;
 	    count: number;
 	    read: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Notification(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -321,18 +321,18 @@ export namespace core {
 	        this.read = source["read"];
 	    }
 	}
-
-
-
+	
+	
+	
 	export class ReleaseAsset {
 	    name: string;
 	    sha256: string;
 	    size: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ReleaseAsset(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -343,17 +343,17 @@ export namespace core {
 	export class ReleaseManifest {
 	    version: string;
 	    assets: ReleaseAsset[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ReleaseManifest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.version = source["version"];
 	        this.assets = this.convertValues(source["assets"], ReleaseAsset);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -372,23 +372,23 @@ export namespace core {
 		    return a;
 		}
 	}
-
+	
 	export class ServiceDayRollup {
 	    dayStartMS: number;
 	    cpu: MetricRollup;
 	    memory: MetricRollup;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ServiceDayRollup(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.dayStartMS = source["dayStartMS"];
 	        this.cpu = this.convertValues(source["cpu"], MetricRollup);
 	        this.memory = this.convertValues(source["memory"], MetricRollup);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -412,11 +412,11 @@ export namespace core {
 	    cpuCores: number;
 	    os: string;
 	    arch: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SystemInfo(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.totalRamMB = source["totalRamMB"];
@@ -429,18 +429,18 @@ export namespace core {
 	    installed: string;
 	    manifest?: ReleaseManifest;
 	    packageManaged: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new UpdateState(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.installed = source["installed"];
 	        this.manifest = this.convertValues(source["manifest"], ReleaseManifest);
 	        this.packageManaged = source["packageManaged"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -463,15 +463,15 @@ export namespace core {
 }
 
 export namespace main {
-
+	
 	export class DisconnectReport {
 	    connectionID: string;
 	    affectedProjects: string[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DisconnectReport(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.connectionID = source["connectionID"];
@@ -482,7 +482,7 @@ export namespace main {
 }
 
 export namespace operations {
-
+	
 	export class OperationState {
 	    id: string;
 	    kind: string;
@@ -501,11 +501,11 @@ export namespace operations {
 	    deploymentID?: string;
 	    errorCode?: string;
 	    message?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new OperationState(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -531,18 +531,18 @@ export namespace operations {
 }
 
 export namespace process {
-
+	
 	export class LogLineEntry {
 	    seq: number;
 	    runId: string;
 	    serviceId?: string;
 	    timestamp: number;
 	    text: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new LogLineEntry(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.seq = source["seq"];
@@ -560,11 +560,11 @@ export namespace process {
 	    memoryMB: number;
 	    cpuCores: number;
 	    framework?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new RunConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.projectPath = source["projectPath"];
@@ -580,15 +580,15 @@ export namespace process {
 }
 
 export namespace projects {
-
+	
 	export class EndpointBinding {
 	    consumer: string;
 	    envKey: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new EndpointBinding(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.consumer = source["consumer"];
@@ -607,11 +607,11 @@ export namespace projects {
 	    allowedOrigins?: string[];
 	    bindings?: EndpointBinding[];
 	    requiresSSE?: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new BackendEndpointConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.mode = source["mode"];
@@ -626,7 +626,7 @@ export namespace projects {
 	        this.bindings = this.convertValues(source["bindings"], EndpointBinding);
 	        this.requiresSSE = source["requiresSSE"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -655,11 +655,11 @@ export namespace projects {
 	    deploymentID: string;
 	    origin: string;
 	    originRegistrationApproved: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DeploymentOriginRecord(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.operationID = source["operationID"];
@@ -694,11 +694,11 @@ export namespace projects {
 	    error?: string;
 	    createdAt?: string;
 	    priorUnresolvedOpId?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new FrontendDeployment(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.operationID = source["operationID"];
@@ -722,7 +722,7 @@ export namespace projects {
 	        this.createdAt = source["createdAt"];
 	        this.priorUnresolvedOpId = source["priorUnresolvedOpId"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -746,18 +746,18 @@ export namespace projects {
 	    deployment: FrontendDeployment;
 	    // Go type: time
 	    createdAt: any;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DeploymentTombstone(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.projectID = source["projectID"];
 	        this.deployment = this.convertValues(source["deployment"], FrontendDeployment);
 	        this.createdAt = this.convertValues(source["createdAt"], null);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -776,17 +776,35 @@ export namespace projects {
 		    return a;
 		}
 	}
+	export class DockerLink {
+	    daemon: string;
+	    containerID: string;
+	    name: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DockerLink(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.daemon = source["daemon"];
+	        this.containerID = source["containerID"];
+	        this.name = source["name"];
+	    }
+	}
 	export class DockerObject {
 	    id: string;
 	    name: string;
 	    kind: string;
 	    status: string;
 	    image?: string;
-
+	    daemon: string;
+	    linkedProjects: number;
+	
 	    static createFrom(source: any = {}) {
 	        return new DockerObject(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -794,6 +812,8 @@ export namespace projects {
 	        this.kind = source["kind"];
 	        this.status = source["status"];
 	        this.image = source["image"];
+	        this.daemon = source["daemon"];
+	        this.linkedProjects = source["linkedProjects"];
 	    }
 	}
 	export class DockerServiceConfig {
@@ -801,11 +821,11 @@ export namespace projects {
 	    selectedService: string;
 	    declaredContainerPort: number;
 	    writableMountSubpaths?: string[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DockerServiceConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.authorizedComposePaths = source["authorizedComposePaths"];
@@ -814,7 +834,7 @@ export namespace projects {
 	        this.writableMountSubpaths = source["writableMountSubpaths"];
 	    }
 	}
-
+	
 	export class FrontendConfig {
 	    connectionID: string;
 	    projectID: string;
@@ -826,11 +846,11 @@ export namespace projects {
 	    bindings?: EndpointBinding[];
 	    origin?: string;
 	    autoSync: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new FrontendConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.connectionID = source["connectionID"];
@@ -844,7 +864,7 @@ export namespace projects {
 	        this.origin = source["origin"];
 	        this.autoSync = source["autoSync"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -863,7 +883,7 @@ export namespace projects {
 		    return a;
 		}
 	}
-
+	
 	export class GitUpdate {
 	    reviewID: string;
 	    projectID: string;
@@ -874,11 +894,11 @@ export namespace projects {
 	    remote: string;
 	    current: string;
 	    incoming: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new GitUpdate(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.reviewID = source["reviewID"];
@@ -896,11 +916,11 @@ export namespace projects {
 	    path: string;
 	    expectedStatus: number;
 	    startupSeconds: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new HealthConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.path = source["path"];
@@ -913,11 +933,11 @@ export namespace projects {
 	    currentMemoryMB: number;
 	    cpu: string;
 	    memory: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new LiveLimitImpact(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.currentCPUCores = source["currentCPUCores"];
@@ -934,11 +954,11 @@ export namespace projects {
 	    configRevision: number;
 	    cpuCores: number;
 	    memoryMB: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new LiveLimitRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.projectID = source["projectID"];
@@ -961,11 +981,11 @@ export namespace projects {
 	    purpose: string;
 	    // Go type: time
 	    createdAt: any;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ServiceBuildRecord(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.artifactID = source["artifactID"];
@@ -978,7 +998,7 @@ export namespace projects {
 	        this.purpose = source["purpose"];
 	        this.createdAt = this.convertValues(source["createdAt"], null);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1003,11 +1023,11 @@ export namespace projects {
 	    url: string;
 	    runtimeMode: string;
 	    artifact?: ServiceBuildRecord;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new PreviewState(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.projectID = source["projectID"];
@@ -1016,7 +1036,7 @@ export namespace projects {
 	        this.runtimeMode = source["runtimeMode"];
 	        this.artifact = this.convertValues(source["artifact"], ServiceBuildRecord);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1041,11 +1061,11 @@ export namespace projects {
 	    path?: string;
 	    key?: string;
 	    destination?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new URLAction(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1059,11 +1079,11 @@ export namespace projects {
 	    deliveryMode: string;
 	    sourceServiceID?: string;
 	    projectName?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VercelDeliveryConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.deliveryMode = source["deliveryMode"];
@@ -1074,11 +1094,11 @@ export namespace projects {
 	export class StructuredCommand {
 	    executable: string;
 	    args?: string[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new StructuredCommand(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.executable = source["executable"];
@@ -1094,11 +1114,11 @@ export namespace projects {
 	    phpDocumentRoot?: string;
 	    phpEntryPoint?: string;
 	    goPackage?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new RecipeConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1114,11 +1134,11 @@ export namespace projects {
 	export class RuntimeSelectionConfig {
 	    source: string;
 	    catalogID?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new RuntimeSelectionConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.source = source["source"];
@@ -1148,11 +1168,11 @@ export namespace projects {
 	    inheritEnvironment?: boolean;
 	    secretRefs?: Record<string, string>;
 	    docker?: DockerServiceConfig;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ServiceConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.serviceID = source["serviceID"];
@@ -1178,7 +1198,7 @@ export namespace projects {
 	        this.secretRefs = source["secretRefs"];
 	        this.docker = this.convertValues(source["docker"], DockerServiceConfig);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1209,11 +1229,11 @@ export namespace projects {
 	    dnsRecordID?: string;
 	    ownedTunnel: boolean;
 	    ownedDNS: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new PublishingConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.mode = source["mode"];
@@ -1240,11 +1260,12 @@ export namespace projects {
 	    authorizedRoots?: string[];
 	    urlActions?: URLAction[];
 	    environment?: Record<string, string>;
-
+	    dockerLinks?: DockerLink[];
+	
 	    static createFrom(source: any = {}) {
 	        return new ProjectConfig(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.run = this.convertValues(source["run"], process.RunConfig);
@@ -1257,8 +1278,9 @@ export namespace projects {
 	        this.authorizedRoots = source["authorizedRoots"];
 	        this.urlActions = this.convertValues(source["urlActions"], URLAction);
 	        this.environment = source["environment"];
+	        this.dockerLinks = this.convertValues(source["dockerLinks"], DockerLink);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1291,11 +1313,11 @@ export namespace projects {
 	    error?: string;
 	    // Go type: time
 	    startedAt?: any;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ServiceState(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.serviceID = source["serviceID"];
@@ -1311,7 +1333,7 @@ export namespace projects {
 	        this.error = source["error"];
 	        this.startedAt = this.convertValues(source["startedAt"], null);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1335,11 +1357,11 @@ export namespace projects {
 	    url?: string;
 	    httpStatus?: number;
 	    message?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new PublicBackendHealth(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.status = source["status"];
@@ -1388,11 +1410,11 @@ export namespace projects {
 	    gatewayURL?: string;
 	    gatewayStatus?: string;
 	    backendEndpointURL?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ProjectState(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.projectID = source["projectID"];
@@ -1434,7 +1456,7 @@ export namespace projects {
 	        this.gatewayStatus = source["gatewayStatus"];
 	        this.backendEndpointURL = source["backendEndpointURL"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1453,23 +1475,23 @@ export namespace projects {
 		    return a;
 		}
 	}
-
-
-
-
-
-
+	
+	
+	
+	
+	
+	
 	export class ServiceSecretRecord {
 	    projectID: string;
 	    serviceID: string;
 	    envKey: string;
 	    referenceID: string;
 	    storageMode: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ServiceSecretRecord(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.projectID = source["projectID"];
@@ -1485,11 +1507,11 @@ export namespace projects {
 	    envKey: string;
 	    value: string;
 	    storageMode: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ServiceSecretWriteRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.projectID = source["projectID"];
@@ -1499,20 +1521,20 @@ export namespace projects {
 	        this.storageMode = source["storageMode"];
 	    }
 	}
-
-
-
+	
+	
+	
 	export class URLActionResult {
 	    id: string;
 	    status: string;
 	    message?: string;
 	    configRevision: number;
 	    endpointGeneration: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new URLActionResult(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1526,11 +1548,11 @@ export namespace projects {
 	    projectID: string;
 	    serviceID: string;
 	    envKey: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VaultConsumer(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.projectID = source["projectID"];
@@ -1544,11 +1566,11 @@ export namespace projects {
 	    storageMode: string;
 	    version: number;
 	    consumers: VaultConsumer[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VaultItem(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1557,7 +1579,7 @@ export namespace projects {
 	        this.version = source["version"];
 	        this.consumers = this.convertValues(source["consumers"], VaultConsumer);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1580,7 +1602,7 @@ export namespace projects {
 }
 
 export namespace runtimes {
-
+	
 	export class CatalogEntry {
 	    id: string;
 	    product: string;
@@ -1602,11 +1624,11 @@ export namespace runtimes {
 	    probeArgv: string[];
 	    expectedVersionPattern: string;
 	    verifiedDate: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new CatalogEntry(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1639,11 +1661,11 @@ export namespace runtimes {
 	    diskSizeBytes: number;
 	    installedPath?: string;
 	    version?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new RuntimeStatus(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.catalogEntry = this.convertValues(source["catalogEntry"], CatalogEntry);
@@ -1654,7 +1676,7 @@ export namespace runtimes {
 	        this.installedPath = source["installedPath"];
 	        this.version = source["version"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1679,11 +1701,11 @@ export namespace runtimes {
 	    path: string;
 	    source: string;
 	    probeOutput: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SystemCandidate(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.product = source["product"];
@@ -1697,7 +1719,7 @@ export namespace runtimes {
 }
 
 export namespace scanner {
-
+	
 	export class RecipeCandidate {
 	    id: string;
 	    devScript?: string;
@@ -1707,11 +1729,11 @@ export namespace scanner {
 	    phpDocumentRoot?: string;
 	    phpEntryPoint?: string;
 	    goPackage?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new RecipeCandidate(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1727,11 +1749,11 @@ export namespace scanner {
 	export class ServiceCommand {
 	    executable: string;
 	    args?: string[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ServiceCommand(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.executable = source["executable"];
@@ -1751,11 +1773,11 @@ export namespace scanner {
 	    port: number;
 	    outputDir?: string;
 	    recipe?: RecipeCandidate;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ServiceCandidate(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.serviceID = source["serviceID"];
@@ -1771,7 +1793,7 @@ export namespace scanner {
 	        this.outputDir = source["outputDir"];
 	        this.recipe = this.convertValues(source["recipe"], RecipeCandidate);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1794,18 +1816,18 @@ export namespace scanner {
 	    name: string;
 	    rootDir: string;
 	    services: ServiceCandidate[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ApplicationScanResult(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
 	        this.rootDir = source["rootDir"];
 	        this.services = this.convertValues(source["services"], ServiceCandidate);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1824,7 +1846,7 @@ export namespace scanner {
 		    return a;
 		}
 	}
-
+	
 	export class ScanResult {
 	    name: string;
 	    version: string;
@@ -1839,11 +1861,11 @@ export namespace scanner {
 	    hasBun: boolean;
 	    bunVersion: string;
 	    projectPath: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ScanResult(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -1861,23 +1883,23 @@ export namespace scanner {
 	        this.projectPath = source["projectPath"];
 	    }
 	}
-
+	
 
 }
 
 export namespace vercel {
-
+	
 	export class EnvChangeSummary {
 	    key: string;
 	    target: string;
 	    gitBranch?: string;
 	    action: string;
 	    customEnvironmentIds?: string[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new EnvChangeSummary(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.key = source["key"];
@@ -1907,11 +1929,11 @@ export namespace vercel {
 	    totalBytes?: number;
 	    // Go type: time
 	    expiresAt: any;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DeploymentPreparation(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.preparationID = source["preparationID"];
@@ -1933,7 +1955,7 @@ export namespace vercel {
 	        this.totalBytes = source["totalBytes"];
 	        this.expiresAt = this.convertValues(source["expiresAt"], null);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1952,17 +1974,17 @@ export namespace vercel {
 		    return a;
 		}
 	}
-
+	
 	export class SyncResult {
 	    envUpdated: boolean;
 	    deploymentID: string;
 	    deploymentURL: string;
 	    status: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SyncResult(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.envUpdated = source["envUpdated"];
@@ -1975,11 +1997,11 @@ export namespace vercel {
 	    id: string;
 	    url: string;
 	    readyState: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VercelDeploymentStatus(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1991,11 +2013,11 @@ export namespace vercel {
 	    count: number;
 	    prev?: number;
 	    next?: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VercelPagination(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.count = source["count"];
@@ -2019,11 +2041,11 @@ export namespace vercel {
 	    owner?: string;
 	    uuid?: string;
 	    workspaceUuid?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VercelProjectLink(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.type = source["type"];
@@ -2052,11 +2074,11 @@ export namespace vercel {
 	    installCommand?: string;
 	    outputDirectory?: string;
 	    rootDirectory?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VercelProject(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -2068,7 +2090,7 @@ export namespace vercel {
 	        this.outputDirectory = source["outputDirectory"];
 	        this.rootDirectory = source["rootDirectory"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -2087,21 +2109,21 @@ export namespace vercel {
 		    return a;
 		}
 	}
-
+	
 	export class VercelProjectsResponse {
 	    projects: VercelProject[];
 	    pagination: VercelPagination;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VercelProjectsResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.projects = this.convertValues(source["projects"], VercelProject);
 	        this.pagination = this.convertValues(source["pagination"], VercelPagination);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;

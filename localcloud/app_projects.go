@@ -476,8 +476,12 @@ func (a *App) ListDockerInfrastructure() ([]projects.DockerObject, error) {
 	return projects.ListDockerInfrastructure(a.appContext())
 }
 
-func (a *App) DockerContainerAction(id, action string) error {
-	return projects.DockerContainerAction(a.appContext(), id, action)
+func (a *App) SetDockerLink(projectID string, object projects.DockerObject, linked bool) error {
+	return projects.SetDockerLink(a.appContext(), projectID, object, linked)
+}
+
+func (a *App) DockerContainerAction(object projects.DockerObject, action string) error {
+	return projects.DockerContainerAction(a.appContext(), object, action)
 }
 
 func (a *App) PrepareGitDeployment(projectID string, serviceIDs []string, branch, remote string, revision int64) (projects.GitUpdate, error) {

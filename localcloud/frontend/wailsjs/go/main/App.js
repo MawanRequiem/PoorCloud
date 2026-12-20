@@ -302,6 +302,10 @@ export function ScanProject(arg1) {
   return window['go']['main']['App']['ScanProject'](arg1);
 }
 
+export function SetDockerLink(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetDockerLink'](arg1, arg2, arg3);
+}
+
 export function SetLoginEnabled(arg1) {
   return window['go']['main']['App']['SetLoginEnabled'](arg1);
 }

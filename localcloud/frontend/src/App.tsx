@@ -249,7 +249,7 @@ function App() {
           <button className="rounded-lg border border-current px-3 py-2 font-medium" onClick={refreshProjects}>{t.retryLoad}</button>
         </div>
       )}
-      {currentView === "infrastructure" && <Infrastructure sidebarOpen={sidebarOpen}/>}
+      {currentView === "infrastructure" && <Infrastructure sidebarOpen={sidebarOpen} managed={projects} onUpdated={refreshProjects}/>}
       {currentView === "vault" && <VaultAlerts sidebarOpen={sidebarOpen} projects={projects} onSelect={handleSelectProject}/>}
       {currentView === "settings" && (
         <Settings
