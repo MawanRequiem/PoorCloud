@@ -175,7 +175,9 @@ func resolveEndpoints(config ProjectConfig, runtime endpointRuntime) (EndpointRe
 		return result, nil
 	}
 	// A standalone web service has no invented split-application binding.
-	if web != nil || backend == nil && len(config.Services) != 0 {
+	// A migrated single-service project can explicitly link its public origin to Vercel.
+	linkedWeb := web != nil && config.Frontend != nil && config.BackendEndpoint == nil
+	if backend == nil && len(config.Services) != 0 && !linkedWeb {
 		return result, nil
 	}
 	if runtime.verifiedURL != "" {

@@ -168,3 +168,32 @@ func TestClearNamedTunnelResourcesChecksOwnership(t *testing.T) {
 		t.Fatal("stale cleanup request was accepted")
 	}
 }
+
+func TestDisableAutoSyncPreservesUnknownOutcome(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	id, err := RegisterProject(testScan("pending"), testConfig(3104, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := FrontendConfig{ConnectionID: "conn_test", ProjectID: "prj_test", Target: FrontendTargetProduction, EnvKey: "API_URL", AutoSync: true}
+	if err := SetProjectFrontend(id, &f); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BeginFrontendDeploymentAt(id, 1); err == nil {
+		t.Fatal("stale consent accepted")
+	}
+	op, err := BeginFrontendDeployment(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := FinishFrontendDeployment(id, op.OperationID, "", "", "unknown", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.AutoSync = false
+	if err := SetProjectFrontend(id, &f); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BeginFrontendDeployment(id); err == nil {
+		t.Fatal("forgot unknown operation")
+	}
+}

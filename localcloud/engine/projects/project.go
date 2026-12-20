@@ -814,12 +814,10 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 		onLifecycle(projectID, "server-health", map[string]interface{}{"alive": alive})
 	})
 
-	startPublishing(project, localHealthyCh, onTunnelStatus)
+	if project.Config.Publishing.Mode != PublishingModeOff {
+		return startApplicationPublishing(projectID, runID, localHealthyCh, ApplicationCallbacks{OnTunnelStatus: onTunnelStatus})
+	}
 	return nil
-}
-
-func startPublishing(project *Project, localHealthyCh <-chan struct{}, onTunnelStatus func(string, string, string, error)) {
-	startPublishingWithIO(project, localHealthyCh, onTunnelStatus, publicBackendProbeIO{}, nil)
 }
 
 func startPublishingWithIO(project *Project, localHealthyCh <-chan struct{}, onTunnelStatus func(string, string, string, error), network publicBackendProbeIO, client *tunnel.CloudflareClient) {
@@ -1210,6 +1208,21 @@ func SetProjectFrontend(projectID string, frontendCfg *FrontendConfig) error {
 		}
 	}
 	return changeProject(projectID, func(p *Project) error {
+		// Toggling automation changes consent, not the identity of a remote build.
+		if prior := p.Config.Frontend; prior != nil && frontendCfg != nil {
+			same := *prior
+			same.AutoSync = frontendCfg.AutoSync
+			if reflect.DeepEqual(same, *frontendCfg) {
+				if prior.AutoSync != frontendCfg.AutoSync {
+					p.ConfigRevision++
+					prior.AutoSync = frontendCfg.AutoSync
+					if p.Deployment != nil && p.Deployment.ConfigRevision == p.ConfigRevision-1 {
+						p.Deployment.ConfigRevision = p.ConfigRevision
+					}
+				}
+				return nil
+			}
+		}
 		p.Config.Frontend = frontendCfg
 		p.ConfigRevision++
 		p.Deployment = nil
@@ -1296,9 +1309,5 @@ func RetryPublishing(id string, onStatus func(string, string, string, error)) er
 	ready := make(chan struct{}, 1)
 	ready <- struct{}{}
 	UpdateProjectTunnelWithRunID(id, p.RunID, "CONNECTING", "")
-	if p.serviceRuns != nil {
-		return startApplicationPublishing(id, p.RunID, ready, ApplicationCallbacks{OnTunnelStatus: onStatus})
-	}
-	startPublishing(p, ready, onStatus)
-	return nil
+	return startApplicationPublishing(id, p.RunID, ready, ApplicationCallbacks{OnTunnelStatus: onStatus})
 }

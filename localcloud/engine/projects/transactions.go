@@ -201,6 +201,14 @@ func BeginFrontendDeployment(id string) (*FrontendDeployment, error) {
 }
 
 func BeginFrontendDeploymentExplicit(id string, forceNew bool) (*FrontendDeployment, error) {
+	return beginFrontendDeployment(id, forceNew, 0)
+}
+
+func BeginFrontendDeploymentAt(id string, revision int64) (*FrontendDeployment, error) {
+	return beginFrontendDeployment(id, false, revision)
+}
+
+func beginFrontendDeployment(id string, forceNew bool, revision int64) (*FrontendDeployment, error) {
 	token, err := AcquireProjectAdmission(id, "deployment prepare")
 	if err != nil {
 		return nil, err
@@ -208,6 +216,9 @@ func BeginFrontendDeploymentExplicit(id string, forceNew bool) (*FrontendDeploym
 	defer token.Release()
 	var result *FrontendDeployment
 	err = changeProject(id, func(p *Project) error {
+		if revision != 0 && p.ConfigRevision != revision {
+			return fmt.Errorf("settings changed before deployment")
+		}
 		if p.Config.Frontend == nil {
 			return fmt.Errorf("no frontend connection configured")
 		}

@@ -11,7 +11,26 @@ import (
 	"time"
 )
 
-type frontendSync struct{ cancel context.CancelFunc }
+type frontendSync struct {
+	cancel  context.CancelFunc
+	pending bool
+}
+
+func (a *App) finishSync(id string, worker *frontendSync, ctx context.Context) {
+	a.syncMu.Lock()
+	pending := worker.pending && ctx.Err() == nil && a.syncs[id] == worker
+	worker.cancel()
+	if a.syncs[id] == worker {
+		delete(a.syncs, id)
+	}
+	a.syncMu.Unlock()
+	if pending {
+		p, err := projects.SnapshotProject(id)
+		if err == nil && (p.Deployment == nil || (p.Deployment.Status != "syncing" && p.Deployment.Status != "unknown")) {
+			go a.autoSync(id)
+		}
+	}
+}
 
 func (a *App) cancelFrontendSync(id string) {
 	a.syncMu.Lock()
@@ -22,27 +41,30 @@ func (a *App) cancelFrontendSync(id string) {
 }
 
 func (a *App) SyncFrontendDeployment(id string) (*vercel.SyncResult, error) {
+	return a.syncFrontend(id, false)
+}
+
+func (a *App) syncFrontend(id string, automatic bool) (*vercel.SyncResult, error) {
 	ctx, cancel := context.WithCancel(a.appContext())
 	worker := &frontendSync{cancel: cancel}
 	a.syncMu.Lock()
 	if a.syncs == nil {
 		a.syncs = make(map[string]*frontendSync)
 	}
-	if a.syncs[id] != nil {
+	if active := a.syncs[id]; active != nil {
+		if automatic {
+			active.pending = true
+			a.syncMu.Unlock()
+			cancel()
+			return nil, nil
+		}
 		a.syncMu.Unlock()
 		cancel()
 		return nil, fmt.Errorf("a deployment check is already running")
 	}
 	a.syncs[id] = worker
 	a.syncMu.Unlock()
-	cleanup := func() {
-		cancel()
-		a.syncMu.Lock()
-		if a.syncs[id] == worker {
-			delete(a.syncs, id)
-		}
-		a.syncMu.Unlock()
-	}
+	cleanup := func() { a.finishSync(id, worker, ctx) }
 	background := false
 	defer func() {
 		if !background {
@@ -57,6 +79,11 @@ func (a *App) SyncFrontendDeployment(id string) (*vercel.SyncResult, error) {
 		return nil, fmt.Errorf("select a frontend connection")
 	}
 	f := *p.Config.Frontend
+	expected := autoEndpoint(p)
+	if automatic && expected == "" {
+		return nil, nil
+	}
+	revision := p.ConfigRevision
 
 	// Existing nonterminal IDs can be checked even while the backend is stopped.
 	resuming := p.Deployment != nil && p.Deployment.DeploymentID != "" && (p.Deployment.Status == "syncing" || p.Deployment.Status == "unknown")
@@ -73,6 +100,9 @@ func (a *App) SyncFrontendDeployment(id string) (*vercel.SyncResult, error) {
 		if err != nil {
 			return nil, err
 		}
+		if p.ConfigRevision != revision || automatic && autoEndpoint(p) != expected {
+			return nil, fmt.Errorf("backend or settings changed during sync")
+		}
 		backendURL, err = frontendBackendURL(p)
 		if err != nil {
 			return nil, err
@@ -82,7 +112,7 @@ func (a *App) SyncFrontendDeployment(id string) (*vercel.SyncResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Vercel connection unavailable: %w", err)
 	}
-	operation, err := projects.BeginFrontendDeployment(id)
+	operation, err := projects.BeginFrontendDeploymentAt(id, revision)
 	if err != nil {
 		return nil, err
 	}
@@ -96,8 +126,18 @@ func (a *App) SyncFrontendDeployment(id string) (*vercel.SyncResult, error) {
 		return nil
 	}
 	if operation.DeploymentID == "" {
-		envKey, _ := f.BindingFor(projects.EndpointConsumerBrowser)
-		result, err = vercel.SyncFrontend(ctx, client, vercel.SyncOptions{Token: token, ProjectID: f.ProjectID, TeamID: f.TeamID, EnvKey: envKey, BackendURL: backendURL, Target: string(f.Target), GitBranch: f.Branch})
+		envKey := f.EnvKey
+		guard := func() error {
+			current, e := projects.SnapshotProject(id)
+			if e != nil {
+				return e
+			}
+			if current.ConfigRevision != revision || current.RunID != p.RunID || current.EndpointGeneration != p.EndpointGeneration || current.PublicationGeneration != p.PublicationGeneration || automatic && autoEndpoint(current) != expected {
+				return fmt.Errorf("backend or settings changed; deployment stopped")
+			}
+			return ctx.Err()
+		}
+		result, err = vercel.SyncFrontend(ctx, client, vercel.SyncOptions{BeforeWrite: guard, Token: token, ProjectID: f.ProjectID, TeamID: f.TeamID, EnvKey: envKey, BackendURL: backendURL, Target: string(f.Target), GitBranch: f.Branch})
 		if err != nil {
 			result = &vercel.SyncResult{}
 			// A transport error during creation may have committed remotely. Never blindly retry.
@@ -109,6 +149,11 @@ func (a *App) SyncFrontendDeployment(id string) (*vercel.SyncResult, error) {
 			_ = finish(failureStatus, err.Error())
 			return nil, err
 		}
+	}
+	if automatic && resuming && !deploymentMatches(p, expected) {
+		a.syncMu.Lock()
+		worker.pending = true
+		a.syncMu.Unlock()
 	}
 	status := deploymentState(result.Status)
 	if err := finish(status, ""); err != nil {
@@ -201,14 +246,7 @@ func (a *App) DeployFrontend(id, preparationID string) (*vercel.SyncResult, erro
 	a.syncs[id] = worker
 	a.syncMu.Unlock()
 
-	cleanup := func() {
-		cancel()
-		a.syncMu.Lock()
-		if a.syncs[id] == worker {
-			delete(a.syncs, id)
-		}
-		a.syncMu.Unlock()
-	}
+	cleanup := func() { a.finishSync(id, worker, ctx) }
 	background := false
 	defer func() {
 		if !background {

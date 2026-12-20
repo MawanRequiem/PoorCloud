@@ -30,13 +30,14 @@ func (e *ProjectCreationError) Error() string {
 func (e *ProjectCreationError) Unwrap() error { return e.Err }
 
 type SyncOptions struct {
-	Token      string
-	ProjectID  string
-	TeamID     string
-	EnvKey     string
-	BackendURL string
-	Target     string // preview (default) or production
-	GitBranch  string // required for preview; production uses the linked production branch
+	BeforeWrite func() error
+	Token       string
+	ProjectID   string
+	TeamID      string
+	EnvKey      string
+	BackendURL  string
+	Target      string // preview (default) or production
+	GitBranch   string // required for preview; production uses the linked production branch
 }
 
 type SyncResult struct {
@@ -133,6 +134,11 @@ func SyncFrontend(ctx context.Context, client *VercelClient, opts SyncOptions) (
 		return nil, err
 	}
 	if !matching {
+		if opts.BeforeWrite != nil {
+			if err := opts.BeforeWrite(); err != nil {
+				return nil, err
+			}
+		}
 		if err := client.UpsertScopedEnvVar(ctx, opts.Token, opts.ProjectID, opts.TeamID, opts.EnvKey, opts.BackendURL, []string{opts.Target}, opts.GitBranch); err != nil {
 			return nil, fmt.Errorf("failed to update environment variable %s: %w", opts.EnvKey, err)
 		}
@@ -146,6 +152,11 @@ func SyncFrontend(ctx context.Context, client *VercelClient, opts SyncOptions) (
 		}
 		if !ok {
 			return nil, fmt.Errorf("environment was written but its exact target and branch value could not be verified; deployment was not created")
+		}
+	}
+	if opts.BeforeWrite != nil {
+		if err := opts.BeforeWrite(); err != nil {
+			return nil, err
 		}
 	}
 	dep, err := client.CreateGitDeployment(ctx, opts.Token, project.ID, opts.TeamID, project.Name, opts.Target, source)

@@ -56,18 +56,7 @@ func (a *App) StartProject(projectID string) error {
 				"memoryLimit": memoryLimit,
 			})
 		},
-		func(projectID, status, url string, err error) {
-			errMsg := ""
-			if err != nil {
-				errMsg = err.Error()
-			}
-			wailsRuntime.EventsEmit(a.appContext(), "tunnel-status", map[string]interface{}{
-				"projectID": projectID,
-				"status":    status,
-				"url":       url,
-				"error":     errMsg,
-			})
-		},
+		a.tunnelStatus,
 		func(projectID, event string, data map[string]interface{}) {
 			payload := map[string]interface{}{"projectID": projectID}
 			for k, v := range data {
@@ -284,13 +273,7 @@ func (a *App) preparePublishing(cfg *projects.ProjectConfig) error {
 }
 
 func (a *App) RetryPublishing(id string) error {
-	return projects.RetryPublishing(id, func(projectID, status, url string, err error) {
-		message := ""
-		if err != nil {
-			message = err.Error()
-		}
-		wailsRuntime.EventsEmit(a.appContext(), "tunnel-status", map[string]interface{}{"projectID": projectID, "status": status, "url": url, "error": message})
-	})
+	return projects.RetryPublishing(id, a.tunnelStatus)
 }
 
 // StopPublishing cancels only publication for the project, leaving services running.
@@ -429,18 +412,7 @@ func (a *App) applicationCallbacks() projects.ApplicationCallbacks {
 				"memoryLimit": memoryLimit,
 			})
 		},
-		OnTunnelStatus: func(projectID, status, publicURL string, err error) {
-			message := ""
-			if err != nil {
-				message = err.Error()
-			}
-			wailsRuntime.EventsEmit(a.appContext(), "tunnel-status", map[string]interface{}{
-				"projectID": projectID,
-				"status":    status,
-				"url":       publicURL,
-				"error":     message,
-			})
-		},
+		OnTunnelStatus: a.tunnelStatus,
 		OnLifecycle: func(projectID, serviceID, event string, data map[string]interface{}) {
 			payload := map[string]interface{}{"projectID": projectID, "serviceID": serviceID}
 			for key, value := range data {

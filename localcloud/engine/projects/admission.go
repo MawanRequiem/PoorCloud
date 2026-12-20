@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"context"
 	"fmt"
 	"sync"
 )
@@ -75,4 +76,22 @@ func resetProjectAdmissions() {
 		projectAdmissions.Delete(key)
 		return true
 	})
+}
+
+// WaitForProjectIdle waits for the current owner only, without holding registry locks.
+func WaitForProjectIdle(ctx context.Context, id string) bool {
+	if value, ok := projectAdmissions.Load(id); ok {
+		a := value.(*projectAdmission)
+		a.mu.Lock()
+		released := a.released
+		a.mu.Unlock()
+		if released != nil {
+			select {
+			case <-released:
+			case <-ctx.Done():
+				return false
+			}
+		}
+	}
+	return ctx.Err() == nil
 }

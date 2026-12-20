@@ -232,3 +232,22 @@ func TestSyncFrontendRequiresExplicitPreviewRef(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncStopsAtEachStaleEndpointBoundary(t *testing.T) {
+	for _, allowed := range []int{0, 1} {
+		f := &syncFixture{}
+		opts := syncOptions()
+		checks := 0
+		opts.BeforeWrite = func() error {
+			checks++
+			if checks > allowed {
+				return context.Canceled
+			}
+			return nil
+		}
+		_, err := SyncFrontend(context.Background(), newSyncFixture(t, f), opts)
+		if err != context.Canceled || f.writes != allowed || f.creates != 0 {
+			t.Fatalf("writes=%d deployments=%d err=%v", f.writes, f.creates, err)
+		}
+	}
+}

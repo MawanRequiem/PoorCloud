@@ -1244,6 +1244,7 @@ func startApplicationPublishing(projectID, runID string, ready <-chan struct{}, 
 		return fmt.Errorf("publication was stopped or replaced")
 	}
 	current.publishPort = p.publishPort
+	current.PublishingStatus, current.TunnelStatus = "connecting", "CONNECTING"
 	if p.Config.Publishing.Mode == PublishingModeNamed {
 		if err := setPublicationEndpointLocked(current, "https://"+p.Config.Publishing.Hostname); err != nil {
 			current.publishingCancel()
