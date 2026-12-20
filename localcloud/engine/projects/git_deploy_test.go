@@ -31,6 +31,16 @@ func TestGitCloneRejectsCredentialsAndExistingFiles(t *testing.T) {
 	}
 }
 
+func TestGitDeploymentBackend(t *testing.T) {
+	if os.Getenv("POORCLOUD_GIT_BACKEND") != "1" {
+		return
+	}
+	if content, err := os.ReadFile("content.txt"); err != nil || strings.TrimSpace(string(content)) == "BACKEND_FAIL" {
+		os.Exit(1)
+	}
+	TestApplicationHTTPHelper(t)
+}
+
 func TestGitDeploymentRetriesCheckedOutRevision(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git unavailable")
@@ -58,7 +68,10 @@ func TestGitDeploymentRetriesCheckedOutRevision(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(checkout, ".git", "info", "exclude"), []byte("/dist/\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	id := r04Register(t, r04StaticConfig(t, checkout, true))
+	cfg := r04StaticConfig(t, checkout, true)
+	cfg.Services[0].DevCommand.Args = []string{"-test.run=^TestGitDeploymentBackend$"}
+	cfg.Services[0].EnvBindings["POORCLOUD_GIT_BACKEND"] = "1"
+	id := r04Register(t, cfg)
 	r04Build(t, id, "static", 1)
 	ctx := t.Context()
 	preview, err := StartPreview(ctx, id, "static", 1)
@@ -107,6 +120,20 @@ func TestGitDeploymentRetriesCheckedOutRevision(t *testing.T) {
 	}
 	if got := r04Get(t, preview.URL, 200); got != "A" {
 		t.Fatalf("deferred deployment replaced previous build: %q", got)
+	}
+	if err := StartService(id, "backend", ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	commit("BACKEND_FAIL")
+	coordinated, err := PrepareGitDeployment(ctx, id, []string{"static", "backend"}, "main", "origin", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyGitDeployment(ctx, coordinated.ReviewID, ApplicationCallbacks{}); err == nil || !strings.Contains(err.Error(), "deployment of backend failed") {
+		t.Fatalf("backend failure did not stop coordinated deployment: %v", err)
+	}
+	if got := r04Get(t, preview.URL, 200); got != "A" {
+		t.Fatalf("backend failure replaced previous frontend: %q", got)
 	}
 }
 
