@@ -74,6 +74,9 @@ func StartPreview(projectID, serviceID string, expectedRevision int64) (PreviewS
 		return PreviewState{}, fmt.Errorf("service %s requires a current successful build", serviceID)
 	}
 
+	if err := checkStrictHostAllocation("", nil); err != nil {
+		return PreviewState{}, err
+	}
 	runID, runCtx, createdRun, err := reservePreviewApplicationRun(projectID)
 	if err != nil {
 		return PreviewState{}, err

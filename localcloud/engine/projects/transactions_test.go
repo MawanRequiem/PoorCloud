@@ -4,7 +4,82 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"localcloud/engine/core"
 )
+
+func TestStrictHostProtectionRejectsOvercommittedSave(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+	capacity := core.GetSystemInfo()
+	if capacity.CPUCores == 0 || capacity.TotalRAMMB < 1024 {
+		t.Skip("test requires known host capacity and 1 GiB RAM")
+	}
+	cfg := &core.AppConfig{HostProtection: &core.HostProtection{Mode: "strict", MemoryHeadroomMB: capacity.TotalRAMMB - 1024}}
+	if err := core.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	a := testConfig(3107, 512)
+	a.CPUCores = 0.5
+	if _, err := RegisterProject(testScan("first"), a); err != nil {
+		t.Fatal(err)
+	}
+	b := a
+	b.Port = 3108
+	id, err := RegisterProject(testScan("second"), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := SnapshotProject(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := before.Config
+	candidate.Run.MemoryMB++
+	if err := UpdateProjectSettings(id, candidate, before.ConfigRevision); err == nil {
+		t.Fatal("save exceeded shared host budget by 1 MB")
+	}
+	after, err := SnapshotProject(id)
+	if err != nil || after.ConfigRevision != before.ConfigRevision || after.Config.Run.MemoryMB != 512 {
+		t.Fatalf("rejected save changed project: %+v, %v", after, err)
+	}
+	b.Port++
+	if _, err := RegisterProject(testScan("third"), b); err == nil {
+		t.Fatal("registration exceeded shared host budget")
+	}
+}
+
+func TestStrictHostProtectionRejectsStartBeforeProcessReservation(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+	capacity := core.GetSystemInfo()
+	if capacity.TotalRAMMB == 0 {
+		t.Skip("test requires known host RAM capacity")
+	}
+	id, err := RegisterProject(testScan("launch"), testConfig(3109, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &core.AppConfig{HostProtection: &core.HostProtection{Mode: "strict", MemoryHeadroomMB: capacity.TotalRAMMB}}
+	if err := core.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	before, err := SnapshotProject(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := StartProject(id, nil, nil, nil, nil, nil); err == nil {
+		t.Fatal("launch exceeded host budget")
+	}
+	after, err := SnapshotProject(id)
+	if err != nil || after.Revision != before.Revision || after.ProcessStatus != "stopped" {
+		t.Fatalf("blocked launch reserved a run: %+v, %v", after, err)
+	}
+}
 
 func TestFullSettingsPreservesFrameworkAndRejectsStaleSave(t *testing.T) {
 	ResetForTesting(t.TempDir())

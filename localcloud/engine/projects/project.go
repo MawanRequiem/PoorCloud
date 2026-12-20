@@ -231,6 +231,9 @@ func RegisterProjectWithConfig(scan *scanner.ScanResult, cfg ProjectConfig) (str
 	if err := cfg.NormalizeAndValidate(); err != nil {
 		return "", fmt.Errorf("invalid project configuration: %w", err)
 	}
+	if err := checkStrictHostAllocation("", &cfg); err != nil {
+		return "", err
+	}
 
 	registry.mu.Lock()
 
@@ -567,6 +570,9 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 	}
 	registry.persistMu.Lock()
 	defer registry.persistMu.Unlock()
+	if err := checkStrictHostAllocation("", nil); err != nil {
+		return err
+	}
 	registry.mu.Lock()
 	project, ok := registry.projects[projectID]
 	if !ok {
@@ -1117,6 +1123,9 @@ func updateFullConfig(projectID string, cfg ProjectConfig, expectedRevision int6
 			return err
 		}
 		if err := cfg.NormalizeAndValidate(); err != nil {
+			return err
+		}
+		if err := checkStrictHostAllocation(projectID, &cfg); err != nil {
 			return err
 		}
 		old := p.Config.Publishing

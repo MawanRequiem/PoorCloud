@@ -814,6 +814,10 @@ func startApplicationWithPublication(projectID string, expectedRevision int64, c
 func startApplicationAdmitted(projectID string, expectedRevision int64, cb ApplicationCallbacks, operationContext context.Context, publish bool) error {
 	cb = normalizeApplicationCallbacks(cb)
 	registry.persistMu.Lock()
+	if err := checkStrictHostAllocation("", nil); err != nil {
+		registry.persistMu.Unlock()
+		return err
+	}
 	registry.mu.Lock()
 	p := registry.projects[projectID]
 	if p == nil {
@@ -1355,6 +1359,9 @@ func startService(projectID, serviceID string, expectedRevision int64, cb Applic
 		return err
 	}
 	defer token.Release()
+	if err := checkStrictHostAllocation("", nil); err != nil {
+		return err
+	}
 	registry.mu.Lock()
 	p := registry.projects[projectID]
 	if p == nil {

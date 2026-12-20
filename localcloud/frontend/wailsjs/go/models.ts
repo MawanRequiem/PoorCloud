@@ -1,5 +1,25 @@
 export namespace core {
 
+	export class HostProtection {
+	    mode: string;
+	    cpuHeadroom: number;
+	    memoryHeadroomMB: number;
+	    cpuWarningPercent: number;
+	    memoryWarningPercent: number;
+
+	    static createFrom(source: any = {}) {
+	        return new HostProtection(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mode = source["mode"];
+	        this.cpuHeadroom = source["cpuHeadroom"];
+	        this.memoryHeadroomMB = source["memoryHeadroomMB"];
+	        this.cpuWarningPercent = source["cpuWarningPercent"];
+	        this.memoryWarningPercent = source["memoryWarningPercent"];
+	    }
+	}
 	export class ProviderConnection {
 	    connectionID: string;
 	    provider: string;
@@ -75,6 +95,7 @@ export namespace core {
 	    cloudflaredPath?: string;
 	    windowBounds?: WindowBounds;
 	    connections?: ProviderConnection[];
+	    hostProtection?: HostProtection;
 
 	    static createFrom(source: any = {}) {
 	        return new AppConfig(source);
@@ -90,6 +111,7 @@ export namespace core {
 	        this.cloudflaredPath = source["cloudflaredPath"];
 	        this.windowBounds = this.convertValues(source["windowBounds"], WindowBounds);
 	        this.connections = this.convertValues(source["connections"], ProviderConnection);
+	        this.hostProtection = this.convertValues(source["hostProtection"], HostProtection);
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -110,6 +132,7 @@ export namespace core {
 		    return a;
 		}
 	}
+
 	export class HostSample {
 	    timestamp: number;
 	    cpuPercent?: number;

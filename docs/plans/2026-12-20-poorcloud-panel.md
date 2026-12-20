@@ -54,7 +54,7 @@ For native Windows acceptance, build and run on Windows with WebView2, verify li
 
 - P01 host overview and console are implemented. Host capacity comes from the engine, as do project state, configured service caps, and session logs. A missing RAM probe returns unknown. No host live CPU/RAM/disk graphs, per-service usage, persistent log storage, or placeholder provider tabs were added. Existing per-service lifecycle controls remain on the project page. Batch start/stop is separate from saved recovery.
 - Linux Go race suite passed before the final host-capacity change; the changed core package passed its race tests again. TypeScript, 18 frontend tests, Vite, Linux desktop compilation, and Windows cross-compilation passed. Production overview rendered against mock Wails bindings in WebKit at six desktop sizes plus 390 px, in both themes, with no page-level horizontal overflow or covered controls. The full visual review of the other screens, native Windows, and provider acceptance remain open. Restart batches and live limit editing are not shipped.
-- Next: P02. Implement real host sampling and capability reporting first. Keep policy controls hidden until start/recovery admission actually enforces them. Revert P01 with its source commit if needed; it adds no persistent schema or OS side effects.
+- P02 in progress. Host CPU and available RAM sampling landed in `6d5eda5`. Strict mode now checks combined configured limits on project saves and before local launches, including previews and publication-triggered starts. Existing settings keep their service caps. Policy controls remain hidden: manual warning confirmation, unattended deferral, threshold display, and platform capability reporting are still open.
 
 ## Executor prompt
 

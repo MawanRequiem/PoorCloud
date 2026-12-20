@@ -4,7 +4,51 @@ import (
 	"context"
 	"fmt"
 	"sync"
+
+	"localcloud/engine/core"
 )
+
+// checkStrictHostAllocation checks the saved limits or replaces one project's
+// limits with the candidate. Project configuration writes hold persistMu.
+func checkStrictHostAllocation(id string, candidate *ProjectConfig) error {
+	settings, err := core.LoadConfig()
+	if err != nil {
+		return err
+	}
+	policy := settings.HostProtection
+	if policy == nil {
+		return nil
+	}
+	if err := policy.Validate(); err != nil {
+		return err
+	}
+	if policy.Mode != "strict" {
+		return nil
+	}
+	var total core.Allocation
+	add := func(cfg *ProjectConfig) {
+		if len(cfg.Services) == 0 {
+			total.CPU += cfg.Run.CPUCores
+			total.MemoryMB += cfg.Run.MemoryMB
+			return
+		}
+		for _, service := range cfg.Services {
+			total.CPU += service.CPUCores
+			total.MemoryMB += service.MemoryMB
+		}
+	}
+	registry.mu.RLock()
+	for projectID, project := range registry.projects {
+		if candidate == nil || projectID != id {
+			add(&project.Config)
+		}
+	}
+	registry.mu.RUnlock()
+	if candidate != nil {
+		add(candidate)
+	}
+	return policy.CheckAllocation(core.GetSystemInfo(), total, false)
+}
 
 type projectAdmission struct {
 	mu       sync.Mutex

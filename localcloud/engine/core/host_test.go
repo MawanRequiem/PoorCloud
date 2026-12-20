@@ -25,3 +25,27 @@ func TestHostMemoryAvailability(t *testing.T) {
 		t.Fatal("zero available memory is a valid reading")
 	}
 }
+
+func TestHostAllocationModes(t *testing.T) {
+	capacity := SystemInfo{CPUCores: 8, TotalRAMMB: 16384}
+	for _, tc := range []struct {
+		name, mode        string
+		capacity          SystemInfo
+		limit             Allocation
+		override, blocked bool
+	}{
+		{"exact boundary", "strict", capacity, Allocation{6, 12288}, false, false},
+		{"strict cannot be overridden", "strict", capacity, Allocation{6, 12289}, true, true},
+		{"missing capacity", "strict", SystemInfo{}, Allocation{1, 512}, true, true},
+		{"unattended warning", "", capacity, Allocation{7, 512}, false, true},
+		{"manual acknowledgement", "warn", capacity, Allocation{7, 512}, true, false},
+		{"unrestricted", "unrestricted", capacity, Allocation{7, 512}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := HostProtection{Mode: tc.mode, CPUHeadroom: 2, MemoryHeadroomMB: 4096}
+			if err := p.CheckAllocation(tc.capacity, tc.limit, tc.override); (err != nil) != tc.blocked {
+				t.Fatalf("blocked=%t, want %t (err=%v)", err != nil, tc.blocked, err)
+			}
+		})
+	}
+}

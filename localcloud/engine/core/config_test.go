@@ -22,6 +22,7 @@ func TestConfigStorageInjectionAndAtomicSave(t *testing.T) {
 
 	// 2. Save config
 	cfg.LastProjectPath = "/test/path"
+	cfg.HostProtection = &HostProtection{Mode: "strict", CPUHeadroom: 1.5, MemoryHeadroomMB: 512}
 	cfg.LastRunConfig = &RunConfigSave{
 		ScriptName: "dev",
 		Port:       3000,
@@ -58,6 +59,17 @@ func TestConfigStorageInjectionAndAtomicSave(t *testing.T) {
 	}
 	if loaded.LastRunConfig == nil || loaded.LastRunConfig.Port != 3000 {
 		t.Fatalf("expected Port 3000, got %+v", loaded.LastRunConfig)
+	}
+	if loaded.HostProtection == nil || *loaded.HostProtection != *cfg.HostProtection || loaded.LastRunConfig.MemoryMB != 512 {
+		t.Fatalf("host protection or saved service limits changed: %+v", loaded)
+	}
+	loaded.HostProtection.Mode = "invalid"
+	if err := SaveConfig(loaded); err == nil {
+		t.Fatal("saved invalid host protection policy")
+	}
+	saved, err := LoadConfig()
+	if err != nil || saved.Revision != cfg.Revision || saved.HostProtection.Mode != "strict" {
+		t.Fatalf("invalid save changed persisted settings: %+v, %v", saved, err)
 	}
 
 	// 6. Test corrupt config handling

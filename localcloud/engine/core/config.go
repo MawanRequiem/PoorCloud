@@ -47,6 +47,7 @@ type AppConfig struct {
 	CloudflaredPath  string               `json:"cloudflaredPath,omitempty"`
 	WindowBounds     *WindowBounds        `json:"windowBounds,omitempty"`
 	Connections      []ProviderConnection `json:"connections,omitempty"`
+	HostProtection   *HostProtection      `json:"hostProtection,omitempty"`
 }
 
 var (
@@ -148,6 +149,11 @@ func SaveConfig(cfg *AppConfig) error {
 		return fmt.Errorf("configuration changed elsewhere; reload before saving")
 	}
 	candidate := *cfg
+	if candidate.HostProtection != nil {
+		if err := candidate.HostProtection.Validate(); err != nil {
+			return err
+		}
+	}
 	candidate.Revision = current.Revision + 1
 	candidate.SchemaVersion = 1
 	if err := writeConfig(&candidate); err != nil {
