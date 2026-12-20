@@ -457,6 +457,10 @@ func (a *App) applicationCallbacks() projects.ApplicationCallbacks {
 		},
 		OnTunnelStatus: a.tunnelStatus,
 		OnLifecycle: func(projectID, serviceID, event string, data map[string]interface{}) {
+			if event == "service-retry-failed" {
+				wailsRuntime.EventsEmit(a.appContext(), "recovery-status", map[string]any{"projectID": projectID, "error": true, "message": fmt.Sprintf("%s: %v", serviceID, data["reason"])})
+				return
+			}
 			payload := map[string]interface{}{"projectID": projectID, "serviceID": serviceID}
 			for key, value := range data {
 				payload[key] = value

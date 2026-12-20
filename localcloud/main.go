@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"embed"
+	"runtime"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	wailsWindows "github.com/wailsapp/wails/v2/pkg/options/windows"
+	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"localcloud/engine/process"
 	"localcloud/engine/projects"
 )
@@ -19,11 +21,32 @@ func main() {
 	// Create an instance of the app structure
 	app := NewApp()
 
+	ready := make(chan struct{})
+	var instanceLock *options.SingleInstanceLock
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
+		instanceLock = &options.SingleInstanceLock{
+			UniqueId: "io.poorcloud.desktop",
+			OnSecondInstanceLaunch: func(args options.SecondInstanceData) {
+				if isLoginLaunch(args.Args) {
+					return
+				}
+				select {
+				case <-ready:
+					wailsRuntime.WindowUnminimise(app.appContext())
+					wailsRuntime.WindowShow(app.appContext())
+				default:
+					// Startup already opens the window.
+				}
+			},
+		}
+	}
+
 	// Create application with options
 	err := wails.Run(&options.App{
-		Title:  "localcloud",
-		Width:  1024,
-		Height: 768,
+		SingleInstanceLock: instanceLock,
+		Title:              "localcloud",
+		Width:              1024,
+		Height:             768,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
@@ -36,6 +59,7 @@ func main() {
 		},
 		OnStartup: func(ctx context.Context) {
 			app.startup(ctx)
+			close(ready)
 			// Restore projects registered in a previous run as stopped.
 			if err := projects.LoadPersisted(); err != nil {
 				println("[projects] load:", err.Error())

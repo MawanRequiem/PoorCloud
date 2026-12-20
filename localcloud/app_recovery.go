@@ -85,6 +85,7 @@ func (a *App) recoverProject(ctx context.Context, id string) error {
 	}
 	if len(p.Config.Services) > 0 && (p.ProcessStatus == "stopped" || p.ProcessStatus == "failed") {
 		cb := a.applicationCallbacks()
+		cb.RetryFailedServices = true
 		start := projects.StartApplicationOperation
 		if p.Config.Publishing.Mode != projects.PublishingModeOff {
 			start = projects.PublishApplicationOperation

@@ -124,6 +124,69 @@ func applicationState(t *testing.T, id string) ProjectState {
 	return ProjectState{}
 }
 
+func TestRecoveryRetryKeepsSiblingAndHonorsStop(t *testing.T) {
+	id, _ := applicationFixture(t, true, nil)
+	retryErrors := make(chan any, 3)
+	if err := StartApplication(id, ApplicationCallbacks{RetryFailedServices: true, OnLifecycle: func(_, _, event string, data map[string]interface{}) {
+		if event == "service-retry-failed" {
+			retryErrors <- data["reason"]
+		}
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	before := applicationState(t, id)
+	backend, frontend := before.Services[0], before.Services[1]
+	child, err := os.FindProcess(frontend.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		state := applicationState(t, id)
+		if state.Services[0].RunID != backend.RunID {
+			t.Fatal("retry replaced healthy sibling")
+		}
+		if state.Services[1].RunID != frontend.RunID && state.Services[1].Health == "healthy" {
+			break
+		}
+		select {
+		case reason := <-retryErrors:
+			t.Fatalf("service retry failed: %v", reason)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("failed service was not recovered: %+v", state.Services)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	child, err = os.FindProcess(applicationState(t, id).Services[1].PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for applicationState(t, id).Services[1].Status != "failed" {
+		if time.Now().After(deadline) {
+			t.Fatal("second failure not observed")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if err := StopService(id, frontend.ServiceID); err != nil {
+		t.Fatal(err)
+	}
+	stopped := applicationState(t, id).Services[1]
+	time.Sleep(1100 * time.Millisecond)
+	after := applicationState(t, id)
+	if after.Services[1].RunID != stopped.RunID || after.Services[1].Status != "stopped" || after.Services[0].RunID != backend.RunID {
+		t.Fatal("intentional stop did not remain isolated")
+	}
+}
+
 func TestApplicationLocalPairLifecycleAndServiceRestart(t *testing.T) {
 	id, cfg := applicationFixture(t, true, nil)
 	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {

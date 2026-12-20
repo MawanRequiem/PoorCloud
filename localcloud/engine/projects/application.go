@@ -40,14 +40,16 @@ type ServiceState struct {
 // another caller. Callbacks are invoked without the registry lock held.
 type ApplicationCallbacks struct {
 	// Private network boundary for publication integration fixtures.
-	publicProbeIO      publicBackendProbeIO
-	cloudflareClient   *tunnel.CloudflareClient
-	OnLog              func(projectID, serviceID string, lines []string)
-	OnResource         func(projectID, serviceID string, ramMB int64, cpuPercent float64, timestamp int64)
-	OnOOM              func(projectID, serviceID string, memoryLimit int64)
-	OnTunnelStatus     func(projectID, status, publicURL string, err error)
-	OnLifecycle        func(projectID, serviceID, event string, data map[string]interface{})
-	ConfirmHostWarning func(message string) bool // nil for unattended launches
+	publicProbeIO       publicBackendProbeIO
+	cloudflareClient    *tunnel.CloudflareClient
+	OnLog               func(projectID, serviceID string, lines []string)
+	OnResource          func(projectID, serviceID string, ramMB int64, cpuPercent float64, timestamp int64)
+	OnOOM               func(projectID, serviceID string, memoryLimit int64)
+	OnTunnelStatus      func(projectID, status, publicURL string, err error)
+	OnLifecycle         func(projectID, serviceID, event string, data map[string]interface{})
+	ConfirmHostWarning  func(message string) bool // nil for unattended launches
+	RetryFailedServices bool
+	retryCount          int
 }
 
 type managedService struct {
@@ -66,6 +68,7 @@ type managedService struct {
 	ramMB        int64
 	cpuPercent   float64
 	limitsStatus string
+	wasReady     bool
 }
 
 // RegisterApplicationWithConfig turns the bounded scanner result into the
@@ -489,6 +492,7 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 			registry.mu.Unlock()
 			return
 		}
+		retry := false
 		switch event {
 		case "command-started":
 			now := time.Now()
@@ -503,6 +507,7 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 			current.LastOOMAt = &now
 			refreshApplicationStateLocked(current)
 		case "command-exit":
+			retry = cb.RetryFailedServices && cb.retryCount < 3 && purpose == ServiceCommandDev && run.wasReady && parent.Err() == nil
 			if cfg.Role == ServiceRoleBackend {
 				invalidateBackendPublicHealthLocked(current)
 			}
@@ -525,6 +530,9 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 			cb.OnOOM(projectID, cfg.ServiceID, cfg.MemoryMB)
 		}
 		cb.OnLifecycle(projectID, cfg.ServiceID, event, payload)
+		if retry {
+			go retryFailedService(parent, projectID, appRunID, run, cb)
+		}
 	})
 	if err != nil {
 		return fail(err)
@@ -582,6 +590,39 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 		}
 	})
 	return run, nil
+}
+
+func retryFailedService(ctx context.Context, projectID, runID string, failed *managedService, cb ApplicationCallbacks) {
+	cb.retryCount++
+	timer := time.NewTimer(time.Duration(1<<(cb.retryCount-1)) * 500 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+	if !WaitForProjectIdle(ctx, projectID) {
+		return
+	}
+	token, err := AcquireProjectAdmission(projectID, "service retry")
+	if err != nil {
+		return
+	}
+	defer token.Release()
+	registry.mu.RLock()
+	p := registry.projects[projectID]
+	eligible := ownsServiceLocked(p, runID, failed) && failed.status == "failed" && !failed.stopping && p.stopDone == nil
+	registry.mu.RUnlock()
+	if !eligible {
+		return
+	}
+	serviceID := failed.config.ServiceID
+	if err = checkHostAllocation("", nil, nil); err == nil {
+		err = startServiceAdmitted(projectID, serviceID, 0, cb, ctx, nil)
+	}
+	if err != nil {
+		cb.OnLifecycle(projectID, serviceID, "service-retry-failed", map[string]interface{}{"reason": err.Error()})
+	}
 }
 
 func waitForServiceHealth(ctx context.Context, cfg ServiceConfig) error {
@@ -1160,7 +1201,7 @@ func startAndCheckService(projectID string, config ServiceConfig, purpose Servic
 	p := registry.projects[projectID]
 	active := ownsServiceLocked(p, appRunID, run) && run.ctx.Err() == nil && startupCtx.Err() == nil && p.ProcessStatus != "stopping" && run.status == "running"
 	if active {
-		run.health = "healthy"
+		run.health, run.wasReady = "healthy", true
 	}
 	registry.mu.Unlock()
 	if !active {
