@@ -21,8 +21,14 @@ func (a *App) ListProjects() []projects.ProjectState {
 }
 
 func (a *App) StartProject(projectID string) error {
+	return a.startProject(projectID, a.confirmHostWarning)
+}
+
+func (a *App) startProject(projectID string, confirm func(string) bool) error {
 	if p, err := projects.SnapshotProject(projectID); err == nil && len(p.Config.Services) > 0 {
-		return projects.StartApplication(projectID, a.applicationCallbacks())
+		cb := a.applicationCallbacks()
+		cb.ConfirmHostWarning = confirm
+		return projects.StartApplication(projectID, cb)
 	}
 	return projects.StartProject(projectID,
 		func(projectID string, lines []string) {
@@ -72,7 +78,26 @@ func (a *App) StartProject(projectID string) error {
 			}
 			wailsRuntime.EventsEmit(a.appContext(), event, payload)
 		},
+		confirm,
 	)
+}
+
+func (a *App) confirmHostWarning(message string) bool {
+	if a.ctx == nil || a.ctx.Err() != nil {
+		return false
+	}
+	// Some Wails backends share one result channel for native message dialogs.
+	a.hostDialogMu.Lock()
+	defer a.hostDialogMu.Unlock()
+	if a.ctx.Err() != nil {
+		return false
+	}
+	answer, err := wailsRuntime.MessageDialog(a.ctx, wailsRuntime.MessageDialogOptions{
+		Type: wailsRuntime.QuestionDialog, Title: "Host allocation warning",
+		Message: message + "\n\nStart anyway?", Buttons: []string{"Yes", "No"},
+		DefaultButton: "No", CancelButton: "No",
+	})
+	return err == nil && answer == "Yes"
 }
 
 func (a *App) GetProject(projectID string) (*projects.ProjectState, error) {
@@ -284,7 +309,7 @@ func (a *App) StopPublishing(projectID string) error {
 // StartApplication launches a configured standalone service or ordered
 // frontend/backend pair and emits service-aware events.
 func (a *App) StartApplication(projectID string) error {
-	return projects.StartApplication(projectID, a.applicationCallbacks())
+	return projects.StartApplication(projectID, a.manualApplicationCallbacks())
 }
 
 func (a *App) StopApplication(projectID string) error {
@@ -292,7 +317,7 @@ func (a *App) StopApplication(projectID string) error {
 }
 
 func (a *App) StartService(projectID, serviceID string) error {
-	return projects.StartService(projectID, serviceID, a.applicationCallbacks())
+	return projects.StartService(projectID, serviceID, a.manualApplicationCallbacks())
 }
 
 func (a *App) StopService(projectID, serviceID string) error {
@@ -300,12 +325,12 @@ func (a *App) StopService(projectID, serviceID string) error {
 }
 
 func (a *App) StartApplicationOperation(projectID string, expectedRevision int64) (*operations.OperationState, error) {
-	state, err := projects.StartApplicationOperation(projectID, expectedRevision, a.applicationCallbacks())
+	state, err := projects.StartApplicationOperation(projectID, expectedRevision, a.manualApplicationCallbacks())
 	return &state, err
 }
 
 func (a *App) PublishApplicationOperation(projectID string, expectedRevision int64) (*operations.OperationState, error) {
-	state, err := projects.PublishApplicationOperation(projectID, expectedRevision, a.applicationCallbacks())
+	state, err := projects.PublishApplicationOperation(projectID, expectedRevision, a.manualApplicationCallbacks())
 	return &state, err
 }
 
@@ -315,7 +340,7 @@ func (a *App) InstallConnectorOperation() (*operations.OperationState, error) {
 }
 
 func (a *App) StartServiceOperation(projectID, serviceID string, expectedRevision int64) (*operations.OperationState, error) {
-	state, err := projects.StartServiceOperation(projectID, serviceID, expectedRevision, a.applicationCallbacks())
+	state, err := projects.StartServiceOperation(projectID, serviceID, expectedRevision, a.manualApplicationCallbacks())
 	return &state, err
 }
 
@@ -325,7 +350,7 @@ func (a *App) BuildService(projectID, serviceID string, expectedRevision int64) 
 }
 
 func (a *App) StartPreview(projectID, serviceID string, expectedRevision int64) (*projects.PreviewState, error) {
-	state, err := projects.StartPreview(projectID, serviceID, expectedRevision)
+	state, err := projects.StartPreview(projectID, serviceID, expectedRevision, a.confirmHostWarning)
 	return &state, err
 }
 
@@ -370,6 +395,12 @@ func (a *App) RegisterAndStartApplication(scan *scanner.ApplicationScanResult, c
 
 func (a *App) GetServiceLogs(projectID, serviceID string) []process.LogLineEntry {
 	return process.GetServiceLogs(projectID, serviceID)
+}
+
+func (a *App) manualApplicationCallbacks() projects.ApplicationCallbacks {
+	cb := a.applicationCallbacks()
+	cb.ConfirmHostWarning = a.confirmHostWarning
+	return cb
 }
 
 func (a *App) applicationCallbacks() projects.ApplicationCallbacks {

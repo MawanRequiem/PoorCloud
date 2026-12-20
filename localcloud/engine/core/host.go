@@ -1,6 +1,7 @@
 package core
 
 import (
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +14,8 @@ type HostSample struct {
 	Timestamp         int64    `json:"timestamp"`
 	CPUPercent        *float64 `json:"cpuPercent"`
 	MemoryAvailableMB *int64   `json:"memoryAvailableMB"`
+	CPUStatus         string   `json:"cpuStatus"`
+	MemoryStatus      string   `json:"memoryStatus"`
 }
 
 type cpuTimes struct{ busy, idle uint64 }
@@ -31,9 +34,21 @@ func SampleHost() HostSample {
 		return hostSampler.cached
 	}
 	counters, memory := readHostCounters()
-	result := HostSample{Timestamp: now, MemoryAvailableMB: memory}
-	if counters != nil && hostSampler.previous != nil {
-		result.CPUPercent = cpuLoad(*hostSampler.previous, *counters)
+	result := HostSample{Timestamp: now, MemoryAvailableMB: memory, CPUStatus: "unavailable", MemoryStatus: "unavailable"}
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		result.CPUStatus, result.MemoryStatus = "unsupported", "unsupported"
+	}
+	if memory != nil {
+		result.MemoryStatus = "measured"
+	}
+	if counters != nil {
+		result.CPUStatus = "sampling"
+		if hostSampler.previous != nil {
+			result.CPUPercent = cpuLoad(*hostSampler.previous, *counters)
+			if result.CPUPercent != nil {
+				result.CPUStatus = "measured"
+			}
+		}
 	}
 	hostSampler.previous = counters
 	hostSampler.cached = result

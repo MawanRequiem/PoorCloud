@@ -8,21 +8,21 @@ import (
 	"localcloud/engine/core"
 )
 
-// checkStrictHostAllocation checks the saved limits or replaces one project's
-// limits with the candidate. Project configuration writes hold persistMu.
-func checkStrictHostAllocation(id string, candidate *ProjectConfig) error {
+// checkHostAllocation checks saved launch limits or substitutes a save candidate.
+// Saves only enforce strict mode. Launch warnings need explicit manual consent.
+func checkHostAllocation(id string, candidate *ProjectConfig, confirm func(string) bool) error {
 	settings, err := core.LoadConfig()
 	if err != nil {
 		return err
 	}
-	policy := settings.HostProtection
-	if policy == nil {
-		return nil
+	var policy core.HostProtection
+	if settings.HostProtection != nil {
+		policy = *settings.HostProtection
 	}
 	if err := policy.Validate(); err != nil {
 		return err
 	}
-	if policy.Mode != "strict" {
+	if policy.Mode == "unrestricted" || candidate != nil && policy.Mode != "strict" {
 		return nil
 	}
 	var total core.Allocation
@@ -47,7 +47,20 @@ func checkStrictHostAllocation(id string, candidate *ProjectConfig) error {
 	if candidate != nil {
 		add(candidate)
 	}
-	return policy.CheckAllocation(core.GetSystemInfo(), total, false)
+	err = policy.CheckAllocation(core.GetSystemInfo(), total, false)
+	if err == nil || policy.Mode == "strict" {
+		return err
+	}
+	warning := fmt.Errorf("host allocation warning: %w", err)
+	if confirm == nil || !confirm(warning.Error()) {
+		return warning
+	}
+	// Recheck after the dialog. Never accept newly changed allocation warnings
+	// or a policy switched to strict while the dialog was open.
+	if current := checkHostAllocation(id, nil, nil); current != nil && current.Error() != warning.Error() {
+		return current
+	}
+	return nil
 }
 
 type projectAdmission struct {

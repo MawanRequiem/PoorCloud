@@ -3,6 +3,7 @@ package projects
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"localcloud/engine/core"
@@ -78,6 +79,57 @@ func TestStrictHostProtectionRejectsStartBeforeProcessReservation(t *testing.T) 
 	after, err := SnapshotProject(id)
 	if err != nil || after.Revision != before.Revision || after.ProcessStatus != "stopped" {
 		t.Fatalf("blocked launch reserved a run: %+v, %v", after, err)
+	}
+}
+
+func TestHostWarningRequiresManualConsent(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+	cfg := &core.AppConfig{HostProtection: &core.HostProtection{Mode: "warn", CPUHeadroom: float64(core.GetSystemInfo().CPUCores)}}
+	if err := core.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	run := testConfig(3110, 512)
+	run.ProjectPath = filepath.Join(dir, "missing-project")
+	id, err := RegisterProject(testScan("warning"), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt := func(confirmation ...func(string) bool) error {
+		return StartProject(id, nil, nil, nil, nil, nil, confirmation...)
+	}
+	for _, confirm := range [][]func(string) bool{nil, {func(string) bool { return false }}} {
+		if err := attempt(confirm...); err == nil || !strings.Contains(err.Error(), "host allocation warning") {
+			t.Fatalf("unconfirmed launch returned %v", err)
+		}
+	}
+	p, err := SnapshotProject(id)
+	if err != nil || p.RunID != "" {
+		t.Fatalf("unconfirmed launch reserved a run: %+v, %v", p, err)
+	}
+	if err := attempt(func(string) bool {
+		cfg.HostProtection.Mode = "strict"
+		if err := core.SaveConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+		return true
+	}); err == nil || strings.Contains(err.Error(), "host allocation warning") {
+		t.Fatalf("consent bypassed a policy changed to strict: %v", err)
+	}
+	cfg.HostProtection.Mode = "warn"
+	if err := core.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	prompted := false
+	_ = attempt(func(message string) bool {
+		prompted = strings.Contains(message, "configured limits")
+		return true
+	})
+	p, err = SnapshotProject(id)
+	if err != nil || !prompted || p.RunID == "" {
+		t.Fatalf("confirmed launch did not reserve a run: prompted=%t, err=%v", prompted, err)
 	}
 }
 

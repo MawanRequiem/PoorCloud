@@ -5,7 +5,8 @@ import App from '../App';
 import { FrontendConnection } from '../components/FrontendConnection';
 import { LangProvider } from '../i18n';
 import type { ProjectState } from '../types';
-import { BringOnline, ConsumeLoginLaunch, SetLoginEnabled, ListProjects, ConnectFrontend, SyncFrontendDeployment } from '../../wailsjs/go/main/App';
+import { core } from '../../wailsjs/go/models';
+import { BringOnline, ConsumeLoginLaunch, LoadConfig, RecoverProjects, SetLoginEnabled, ListProjects, ConnectFrontend, SyncFrontendDeployment } from '../../wailsjs/go/main/App';
 
 const events = new Map<string, (data: unknown) => void>();
 vi.mock('../../wailsjs/runtime/runtime', () => ({
@@ -18,7 +19,8 @@ vi.mock('../../wailsjs/go/main/App', () => ({
   GetHostSample: vi.fn(async () => ({ cpuPercent: 0, memoryAvailableMB: 0, timestamp: 1 })),
   GetSystemInfo: vi.fn(async () => ({ cpuCores: 8, totalRamMB: 16384, os: "linux", arch: "amd64" })),
   GetProjectLogs: vi.fn(async () => []), GetServiceLogs: vi.fn(async () => []),
-  ListProjects: vi.fn(), BringOnline: vi.fn(), ConsumeLoginLaunch: vi.fn(),
+  ListProjects: vi.fn(), BringOnline: vi.fn(), RecoverProjects: vi.fn(async () => ({})), ConsumeLoginLaunch: vi.fn(),
+  LoadConfig: vi.fn(async () => ({})),
   LoginEnabled: vi.fn(async () => false), SetLoginEnabled: vi.fn(async () => {}),
   ListConnections: vi.fn(async () => [{ provider: 'vercel', connectionID: 'v' }]),
   ConnectFrontend: vi.fn(async () => {}), SyncFrontendDeployment: vi.fn(async () => ({status:'READY'})),
@@ -42,6 +44,14 @@ beforeEach(() => {
   vi.mocked(BringOnline).mockResolvedValue({ a: '' });
 });
 
+it('warns on measured RAM exhaustion without treating idle CPU as unknown', async () => {
+  const config = core.AppConfig.createFrom({ hostProtection: {cpuWarningPercent: 80, memoryWarningPercent: 90} });
+  vi.mocked(LoadConfig).mockResolvedValueOnce(config).mockResolvedValueOnce(config);
+  render(view);
+  expect(await screen.findByText('RAM usage reached 90% warning threshold.')).toBeTruthy();
+  expect(screen.queryByText(/CPU usage reached/)).toBeNull();
+});
+
 it('remembers selection, reports failures and receives per-project updates', async () => {
   vi.mocked(BringOnline).mockResolvedValue({a:'', b:'Port busy'});
   render(view);
@@ -63,9 +73,9 @@ it('waits for the registry before consuming login, filtering saved IDs and start
   vi.mocked(ConsumeLoginLaunch).mockResolvedValue(true);
   render(view);
   expect(ConsumeLoginLaunch).not.toHaveBeenCalled();
-  await waitFor(() => expect(BringOnline).toHaveBeenCalledWith(['a']));
+  await waitFor(() => expect(RecoverProjects).toHaveBeenCalledExactlyOnceWith(['a']));
   expect(ConsumeLoginLaunch).toHaveBeenCalledTimes(1);
-  expect(BringOnline).toHaveBeenCalledTimes(1);
+  expect(BringOnline).not.toHaveBeenCalled();
   expect(localStorage.getItem('lc-recovery-projects')).toBe('["a"]');
 });
 

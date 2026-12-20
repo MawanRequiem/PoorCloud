@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Power } from 'lucide-react';
-import { GetHostSample, GetSystemInfo } from '../../wailsjs/go/main/App';
+import { GetHostSample, GetSystemInfo, LoadConfig } from '../../wailsjs/go/main/App';
 import type { core } from '../../wailsjs/go/models';
 import { useLang } from '../i18n';
 import type { useRecovery } from '../lib/useRecovery';
@@ -29,6 +29,7 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
   const text = (en: string, id: string) => lang === 'id' ? id : en;
   const [sample, setSample] = useState<core.HostSample>();
   const [host, setHost] = useState<core.SystemInfo>();
+  const [protection, setProtection] = useState<core.HostProtection>();
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState(new Set<string>());
   const [selected, setSelected] = useState(new Set<string>());
@@ -37,6 +38,7 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
   useEffect(() => {
     let active = true;
     GetSystemInfo().then(value => { if (active) setHost(value); }).catch(() => {});
+    LoadConfig().then(value => { if (active) setProtection(value?.hostProtection); }).catch(() => {});
     return () => { active = false; };
   }, []);
   useEffect(() => {
@@ -61,6 +63,8 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
   const run = async (operation: () => Promise<void>) => { setBusy(true); try { await operation(); } finally { setBusy(false); } };
   const state = (status?: string) => ({ running: t.statusRunning, stopped: t.statusStopped, partial: t.statusPartial, starting: t.starting, launching: t.starting, stopping: t.stopping, failed: t.statusError, error: t.statusError } as Record<string, string>)[status || ''] ?? status ?? '—';
   const allSelected = visible.length > 0 && visible.every(p => selected.has(p.projectID));
+  const cpuWarning = !!protection?.cpuWarningPercent && typeof sample?.cpuPercent === 'number' && sample.cpuPercent >= protection.cpuWarningPercent;
+  const memoryWarning = !!protection?.memoryWarningPercent && !!host?.totalRamMB && typeof sample?.memoryAvailableMB === 'number' && 100 * (1 - sample.memoryAvailableMB / host.totalRamMB) >= protection.memoryWarningPercent;
   return <main className={`workspace ${sidebarOpen ? 'rail-open' : ''}`}>
     <div className="page-frame panel-page">
       <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -71,10 +75,15 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
         </div>
       </header>
       <dl className="panel-capacity" aria-label={text('Host capacity', 'Kapasitas host')}>
-        <div><dt>{text('Logical CPUs', 'CPU logis')}</dt><dd>{amount(host?.cpuCores)}</dd><small className="text-muted">{typeof sample?.cpuPercent === 'number' ? `${sample.cpuPercent.toFixed(1)}% ${text('in use', 'terpakai')}` : text('CPU load unavailable', 'Beban CPU tidak tersedia')}</small></div>
-        <div><dt>{text('Detected RAM', 'RAM terdeteksi')}</dt><dd>{host?.totalRamMB ? `${host.totalRamMB} MB` : '—'}</dd><small className="text-muted">{typeof sample?.memoryAvailableMB === 'number' ? `${sample.memoryAvailableMB} MB ${text('available', 'tersedia')}` : text('Available RAM unknown', 'RAM tersedia tidak diketahui')}</small></div>
+        <div><dt>{text('Logical CPUs', 'CPU logis')}</dt><dd>{amount(host?.cpuCores)}</dd><small className="text-muted">{typeof sample?.cpuPercent === 'number' ? `${sample.cpuPercent.toFixed(1)}% ${text('in use', 'terpakai')}` : sample?.cpuStatus === 'sampling' ? text('Sampling CPU…', 'Mengukur CPU…') : sample?.cpuStatus === 'unsupported' ? text('CPU monitoring unsupported', 'Pemantauan CPU tidak didukung') : text('CPU load unavailable', 'Beban CPU tidak tersedia')}</small></div>
+        <div><dt>{text('Detected RAM', 'RAM terdeteksi')}</dt><dd>{host?.totalRamMB ? `${host.totalRamMB} MB` : '—'}</dd><small className="text-muted">{typeof sample?.memoryAvailableMB === 'number' ? `${sample.memoryAvailableMB} MB ${text('available', 'tersedia')}` : sample?.memoryStatus === 'unsupported' ? text('RAM monitoring unsupported', 'Pemantauan RAM tidak didukung') : text('Available RAM unknown', 'RAM tersedia tidak diketahui')}</small></div>
         <div><dt>{text('Managed projects running', 'Proyek berjalan')}</dt><dd>{projects.filter(active).length} / {projects.length}</dd></div>
       </dl>
+      {(cpuWarning || memoryWarning) && <p role="status" className="mt-2 text-sm text-warn-fg">
+        {cpuWarning && text(`CPU usage reached ${protection?.cpuWarningPercent}% warning threshold.`, `Penggunaan CPU mencapai ambang ${protection?.cpuWarningPercent}%.`)}
+        {cpuWarning && memoryWarning && ' '}
+        {memoryWarning && text(`RAM usage reached ${protection?.memoryWarningPercent}% warning threshold.`, `Penggunaan RAM mencapai ambang ${protection?.memoryWarningPercent}%.`)}
+      </p>}
       <section aria-labelledby="project-table-heading">
         <div className="my-3 flex flex-wrap items-center justify-between gap-2"><h2 id="project-table-heading" className="text-base font-semibold">{t.projectsLabel}</h2>
           <input type="search" className="panel-input" value={query} onChange={e => setQuery(e.target.value)} placeholder={text('Filter projects…', 'Saring proyek…')} aria-label={text('Filter projects', 'Saring proyek')} />

@@ -40,13 +40,14 @@ type ServiceState struct {
 // another caller. Callbacks are invoked without the registry lock held.
 type ApplicationCallbacks struct {
 	// Private network boundary for publication integration fixtures.
-	publicProbeIO    publicBackendProbeIO
-	cloudflareClient *tunnel.CloudflareClient
-	OnLog            func(projectID, serviceID string, lines []string)
-	OnResource       func(projectID, serviceID string, ramMB int64, cpuPercent float64, timestamp int64)
-	OnOOM            func(projectID, serviceID string, memoryLimit int64)
-	OnTunnelStatus   func(projectID, status, publicURL string, err error)
-	OnLifecycle      func(projectID, serviceID, event string, data map[string]interface{})
+	publicProbeIO      publicBackendProbeIO
+	cloudflareClient   *tunnel.CloudflareClient
+	OnLog              func(projectID, serviceID string, lines []string)
+	OnResource         func(projectID, serviceID string, ramMB int64, cpuPercent float64, timestamp int64)
+	OnOOM              func(projectID, serviceID string, memoryLimit int64)
+	OnTunnelStatus     func(projectID, status, publicURL string, err error)
+	OnLifecycle        func(projectID, serviceID, event string, data map[string]interface{})
+	ConfirmHostWarning func(message string) bool // nil for unattended launches
 }
 
 type managedService struct {
@@ -813,11 +814,13 @@ func startApplicationWithPublication(projectID string, expectedRevision int64, c
 // The caller holds project admission throughout startup.
 func startApplicationAdmitted(projectID string, expectedRevision int64, cb ApplicationCallbacks, operationContext context.Context, publish bool) error {
 	cb = normalizeApplicationCallbacks(cb)
-	registry.persistMu.Lock()
-	if err := checkStrictHostAllocation("", nil); err != nil {
-		registry.persistMu.Unlock()
+	if err := checkHostAllocation("", nil, cb.ConfirmHostWarning); err != nil {
 		return err
 	}
+	if operationContext != nil && operationContext.Err() != nil {
+		return operationContext.Err()
+	}
+	registry.persistMu.Lock()
 	registry.mu.Lock()
 	p := registry.projects[projectID]
 	if p == nil {
@@ -1359,8 +1362,11 @@ func startService(projectID, serviceID string, expectedRevision int64, cb Applic
 		return err
 	}
 	defer token.Release()
-	if err := checkStrictHostAllocation("", nil); err != nil {
+	if err := checkHostAllocation("", nil, cb.ConfirmHostWarning); err != nil {
 		return err
+	}
+	if operationContext != nil && operationContext.Err() != nil {
+		return operationContext.Err()
 	}
 	registry.mu.Lock()
 	p := registry.projects[projectID]

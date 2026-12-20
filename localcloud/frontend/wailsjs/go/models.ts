@@ -137,6 +137,8 @@ export namespace core {
 	    timestamp: number;
 	    cpuPercent?: number;
 	    memoryAvailableMB?: number;
+	    cpuStatus: string;
+	    memoryStatus: string;
 
 	    static createFrom(source: any = {}) {
 	        return new HostSample(source);
@@ -147,6 +149,8 @@ export namespace core {
 	        this.timestamp = source["timestamp"];
 	        this.cpuPercent = source["cpuPercent"];
 	        this.memoryAvailableMB = source["memoryAvailableMB"];
+	        this.cpuStatus = source["cpuStatus"];
+	        this.memoryStatus = source["memoryStatus"];
 	    }
 	}
 

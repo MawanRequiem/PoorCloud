@@ -150,6 +150,10 @@ export function RecoverFrontendDeployment(arg1, arg2) {
   return window['go']['main']['App']['RecoverFrontendDeployment'](arg1, arg2);
 }
 
+export function RecoverProjects(arg1) {
+  return window['go']['main']['App']['RecoverProjects'](arg1);
+}
+
 export function RegisterAndStartApplication(arg1, arg2) {
   return window['go']['main']['App']['RegisterAndStartApplication'](arg1, arg2);
 }

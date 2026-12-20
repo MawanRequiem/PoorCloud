@@ -42,7 +42,7 @@ func TestBringOnlineIsolatesMissingProjects(t *testing.T) {
 		t.Fatal(result)
 	}
 	p := projects.Project{ProcessStatus: "running", Config: projects.ProjectConfig{Publishing: projects.PublishingConfig{Mode: projects.PublishingModeOff}}}
-	if err := a.bringOnline(&p); err != nil {
+	if err := a.bringOnline(&p, nil); err != nil {
 		t.Fatal(err)
 	}
 }

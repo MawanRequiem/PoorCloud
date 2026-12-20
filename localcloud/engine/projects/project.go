@@ -231,7 +231,7 @@ func RegisterProjectWithConfig(scan *scanner.ScanResult, cfg ProjectConfig) (str
 	if err := cfg.NormalizeAndValidate(); err != nil {
 		return "", fmt.Errorf("invalid project configuration: %w", err)
 	}
-	if err := checkStrictHostAllocation("", &cfg); err != nil {
+	if err := checkHostAllocation("", &cfg, nil); err != nil {
 		return "", err
 	}
 
@@ -552,7 +552,14 @@ func SetProjectRunningWithRunID(projectID, runID string, rp *process.RunningProc
 	project.StartedAt = &now
 }
 
-func StartProject(projectID string, onLog func(projectID string, lines []string), onResource func(projectID string, ramMB int64, cpuPercent float64, timestamp int64), onOOM func(projectID string, memoryLimit int64), onTunnelStatus func(projectID, status, url string, err error), onLifecycle func(projectID, event string, data map[string]interface{})) error {
+func StartProject(projectID string, onLog func(projectID string, lines []string), onResource func(projectID string, ramMB int64, cpuPercent float64, timestamp int64), onOOM func(projectID string, memoryLimit int64), onTunnelStatus func(projectID, status, url string, err error), onLifecycle func(projectID, event string, data map[string]interface{}), confirmation ...func(string) bool) error {
+	var confirm func(string) bool
+	if len(confirmation) != 0 {
+		confirm = confirmation[0]
+	}
+	if err := checkHostAllocation("", nil, confirm); err != nil {
+		return err
+	}
 	if onLog == nil {
 		onLog = func(string, []string) {}
 	}
@@ -570,9 +577,6 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 	}
 	registry.persistMu.Lock()
 	defer registry.persistMu.Unlock()
-	if err := checkStrictHostAllocation("", nil); err != nil {
-		return err
-	}
 	registry.mu.Lock()
 	project, ok := registry.projects[projectID]
 	if !ok {
@@ -1125,7 +1129,7 @@ func updateFullConfig(projectID string, cfg ProjectConfig, expectedRevision int6
 		if err := cfg.NormalizeAndValidate(); err != nil {
 			return err
 		}
-		if err := checkStrictHostAllocation(projectID, &cfg); err != nil {
+		if err := checkHostAllocation(projectID, &cfg, nil); err != nil {
 			return err
 		}
 		old := p.Config.Publishing

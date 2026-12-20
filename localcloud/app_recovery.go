@@ -10,6 +10,15 @@ import (
 
 // BringOnline uses saved publishing modes only. One broken project must not block the rest.
 func (a *App) BringOnline(ids []string) map[string]string {
+	return a.bringProjectsOnline(ids, a.confirmHostWarning)
+}
+
+// RecoverProjects starts saved projects without prompting for host overrides.
+func (a *App) RecoverProjects(ids []string) map[string]string {
+	return a.bringProjectsOnline(ids, nil)
+}
+
+func (a *App) bringProjectsOnline(ids []string, confirm func(string) bool) map[string]string {
 	results := make(map[string]string)
 	for _, id := range ids {
 		if _, seen := results[id]; seen {
@@ -18,7 +27,7 @@ func (a *App) BringOnline(ids []string) map[string]string {
 		results[id] = ""
 		p, err := projects.SnapshotProject(id)
 		if err == nil {
-			err = a.bringOnline(p)
+			err = a.bringOnline(p, confirm)
 		}
 		if err != nil {
 			results[id] = err.Error()
@@ -27,7 +36,7 @@ func (a *App) BringOnline(ids []string) map[string]string {
 	return results
 }
 
-func (a *App) bringOnline(p *projects.Project) error {
+func (a *App) bringOnline(p *projects.Project, confirm func(string) bool) error {
 	id := p.ProjectID
 	if p.NeedsAttention {
 		return fmt.Errorf("review project settings: %s", p.AttentionReason)
@@ -53,10 +62,12 @@ func (a *App) bringOnline(p *projects.Project) error {
 		return a.RetryPublishing(id)
 	}
 	if len(p.Config.Services) > 0 && p.Config.Publishing.Mode != projects.PublishingModeOff {
-		_, err := a.PublishApplicationOperation(id, p.ConfigRevision)
+		cb := a.applicationCallbacks()
+		cb.ConfirmHostWarning = confirm
+		_, err := projects.PublishApplicationOperation(id, p.ConfigRevision, cb)
 		return err
 	}
-	return a.StartProject(id)
+	return a.startProject(id, confirm)
 }
 
 func (a *App) tunnelStatus(id, status, url string, err error) {

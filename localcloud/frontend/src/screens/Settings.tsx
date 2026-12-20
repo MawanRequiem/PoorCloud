@@ -44,6 +44,10 @@ interface SettingsProps {
 
 type TabKey = "general" | "defaults" | "connections" | "diagnostics";
 
+const defaultHostProtection: core.HostProtection = {
+  mode: "warn", cpuHeadroom: 0, memoryHeadroomMB: 0, cpuWarningPercent: 0, memoryWarningPercent: 0,
+};
+
 const APP_VERSION = "0.1.0-dev";
 const REPO_URL = "https://github.com/MawanRequiem/PoorCloud";
 
@@ -54,10 +58,31 @@ export const Settings: React.FC<SettingsProps> = ({
 }) => {
   const t = useT();
   const { lang, setLang } = useLang();
+  const text = (en: string, id: string) => lang === "id" ? id : en;
   const { setTheme, previewTheme } = useTheme();
 
   const [activeTab, setActiveTab] = useState<TabKey>("general");
   const [configReadError, setConfigReadError] = useState<string | null>(null);
+  const [savedProtection, setSavedProtection] = useState<core.HostProtection>();
+  const [protection, setProtection] = useState(defaultHostProtection);
+  const [protectionSaving, setProtectionSaving] = useState(false);
+  const [protectionError, setProtectionError] = useState("");
+  const protectionDirty = !!savedProtection && JSON.stringify(protection) !== JSON.stringify(savedProtection);
+
+  const saveProtection = async () => {
+    setProtectionSaving(true);
+    setProtectionError("");
+    try {
+      const current = await LoadConfig();
+      current.hostProtection = protection;
+      await SaveConfig(current);
+      setSavedProtection(protection);
+    } catch (err) {
+      setProtectionError(String(err));
+    } finally {
+      setProtectionSaving(false);
+    }
+  };
 
   // --- General Section State ---
   const [persistedTheme, setPersistedTheme] = useState<Theme>(() => {
@@ -264,6 +289,9 @@ export const Settings: React.FC<SettingsProps> = ({
       try {
         const cfg = await LoadConfig();
         setConfigReadError(null);
+        const policy = { ...defaultHostProtection, ...cfg?.hostProtection, mode: cfg?.hostProtection?.mode || "warn" };
+        setSavedProtection(policy);
+        setProtection(policy);
         if (cfg?.cloudflaredPath) {
           setCloudflaredPath(cfg.cloudflaredPath);
           setCloudflaredDraftPath(cfg.cloudflaredPath);
@@ -366,9 +394,9 @@ export const Settings: React.FC<SettingsProps> = ({
     }
   };
 
-  const isDirty = isGeneralDirty || isDefaultsDirty;
+  const isDirty = isGeneralDirty || isDefaultsDirty || protectionDirty;
 
-  useUnsavedNavigation(isGeneralDirty || isDefaultsDirty);
+  useUnsavedNavigation(isDirty);
   const handleBack = () => {
     if (isDirty) {
       if (!confirm("You have unsaved changes in Settings. Discard changes and leave?")) {
@@ -381,7 +409,7 @@ export const Settings: React.FC<SettingsProps> = ({
 
   const sections = [
     { key: "general", name: t.settingsGeneral, icon: Monitor, dirty: isGeneralDirty },
-    { key: "defaults", name: t.settingsDefaults, icon: Layers, dirty: isDefaultsDirty },
+    { key: "defaults", name: t.settingsDefaults, icon: Layers, dirty: isDefaultsDirty || protectionDirty },
     { key: "connections", name: t.settingsConnections, icon: Key, dirty: false },
     { key: "diagnostics", name: t.settingsDiagnostics, icon: Terminal, dirty: false },
   ] as const;
@@ -559,6 +587,35 @@ export const Settings: React.FC<SettingsProps> = ({
                 {defaultsError}
               </div>
             )}
+
+            <form className="space-y-3 rounded-xl border border-line bg-surface p-5" onSubmit={e => { e.preventDefault(); void saveProtection(); }}>
+              <h3 className="font-semibold">{text("Host protection", "Perlindungan host")}</h3>
+              <p className="text-muted">{text("Headroom reduces the budget for configured limits. It does not reserve CPU or RAM. Set warning thresholds to 0 to turn off live usage warnings.", "Cadangan mengurangi anggaran batas terkonfigurasi, tanpa mencadangkan CPU atau RAM. Atur ambang ke 0 untuk mematikan peringatan penggunaan.")}</p>
+              <fieldset disabled={!savedProtection || !!configReadError || protectionSaving} className="grid gap-3 sm:grid-cols-2">
+                <label className="grid gap-1 sm:col-span-2">
+                  {text("Allocation policy", "Kebijakan alokasi")}
+                  <select className="panel-input" value={protection.mode} onChange={e => setProtection({ ...protection, mode: e.target.value })}>
+                    <option value="warn">{text("Warn on overcommit", "Peringatkan saat melebihi anggaran")}</option>
+                    <option value="strict">{text("Block overcommit", "Blokir saat melebihi anggaran")}</option>
+                    <option value="unrestricted">{text("Unrestricted", "Tanpa pembatasan host")}</option>
+                  </select>
+                </label>
+                {([
+                  ["cpuHeadroom", text("CPU headroom (cores)", "Cadangan CPU (inti)"), "any", undefined],
+                  ["memoryHeadroomMB", text("RAM headroom (MB)", "Cadangan RAM (MB)"), 1, undefined],
+                  ["cpuWarningPercent", text("CPU warning (%)", "Peringatan CPU (%)"), 1, 100],
+                  ["memoryWarningPercent", text("RAM warning (%)", "Peringatan RAM (%)"), 1, 100],
+                ] as const).map(([key, label, step, max]) => <label key={key} className="grid gap-1">
+                  {label}
+                  <input className="panel-input" type="number" min={0} max={max} step={step} value={protection[key]} onChange={e => setProtection({ ...protection, [key]: Number(e.target.value) })} />
+                </label>)}
+              </fieldset>
+              {protectionError && <p role="alert" className="text-bad-fg">{protectionError}</p>}
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="panel-button" disabled={!protectionDirty || protectionSaving} onClick={() => { if (savedProtection) setProtection(savedProtection); setProtectionError(""); }}>{t.discardChanges}</button>
+                <button type="submit" className="panel-button panel-primary" disabled={!protectionDirty || protectionSaving || !!configReadError}>{protectionSaving ? t.saving : text("Save host protection", "Simpan perlindungan host")}</button>
+              </div>
+            </form>
 
             {/* Runtime preference */}
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">

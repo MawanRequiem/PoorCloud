@@ -83,6 +83,8 @@ export function PublishApplicationOperation(arg1:string,arg2:number):Promise<ope
 
 export function RecoverFrontendDeployment(arg1:string,arg2:string):Promise<projects.FrontendDeployment>;
 
+export function RecoverProjects(arg1:Array<string>):Promise<Record<string, string>>;
+
 export function RegisterAndStartApplication(arg1:scanner.ApplicationScanResult,arg2:projects.ProjectConfig):Promise<string>;
 
 export function RegisterAndStartProject(arg1:scanner.ScanResult,arg2:process.RunConfig):Promise<string>;

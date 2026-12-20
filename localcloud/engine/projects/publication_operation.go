@@ -29,6 +29,9 @@ func PublishApplicationOperation(projectID string, expectedRevision int64, cb Ap
 	if err == nil && (p.PublishingStatus == "connected" || p.PublishingStatus == "connecting" || p.PublishingStatus == "reconnecting") {
 		err = fmt.Errorf("publication is already active")
 	}
+	if err == nil && cb.ConfirmHostWarning == nil && p.ProcessStatus != "running" && p.ProcessStatus != "partial" {
+		err = checkHostAllocation("", nil, nil)
+	}
 	if err != nil {
 		token.Release()
 		return operations.OperationState{}, err

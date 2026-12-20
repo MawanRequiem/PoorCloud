@@ -3,11 +3,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider } from '../theme';
 import { LangProvider } from '../i18n';
 import { Settings } from './Settings';
-import { CancelOperation, GetOperation, InstallConnectorOperation } from '../../wailsjs/go/main/App';
+import { CancelOperation, GetOperation, InstallConnectorOperation, SaveConfig } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
  GetSystemInfo:vi.fn().mockResolvedValue({totalRAMMB:8192,cpuCores:8}),
- LoadConfig:vi.fn().mockResolvedValue({revision:1}), SaveConfig:vi.fn().mockResolvedValue(undefined),
+ LoadConfig:vi.fn(async () => ({revision:1})), SaveConfig:vi.fn().mockResolvedValue(undefined),
  ListConnections:vi.fn().mockResolvedValue([]), ConnectProvider:vi.fn(), DisconnectProvider:vi.fn(),InstallCloudflared:vi.fn(), DownloadBunPortable:vi.fn(),
  InstallConnectorOperation:vi.fn(), GetOperation:vi.fn(), CancelOperation:vi.fn().mockResolvedValue(undefined),
 }));
@@ -26,6 +26,16 @@ it('keeps installation cancellable and recovers its operation after remount', as
  fireEvent.click(screen.getByRole('button',{name:/diagnostics/i}));
  fireEvent.click(screen.getByRole('button',{name:'Cancel installation'}));
  await waitFor(()=>expect(CancelOperation).toHaveBeenCalledWith('install1'));
+});
+
+it('saves host protection independently of per-service defaults', async () => {
+ render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={()=>{}} /></LangProvider></ThemeProvider>);
+ fireEvent.click(screen.getByRole('button', {name:/defaults/i}));
+ fireEvent.change(await screen.findByLabelText('Allocation policy'), {target:{value:'strict'}});
+ fireEvent.change(screen.getByLabelText('RAM headroom (MB)'), {target:{value:'512'}});
+ fireEvent.click(screen.getByRole('button', {name:'Save host protection'}));
+ await waitFor(() => expect(SaveConfig).toHaveBeenCalledWith({revision:1, hostProtection:{mode:'strict',cpuHeadroom:0,memoryHeadroomMB:512,cpuWarningPercent:0,memoryWarningPercent:0}}));
+ await waitFor(() => expect((screen.getByRole('button', {name:'Save host protection'}) as HTMLButtonElement).disabled).toBe(true));
 });
 
 it('saves a new baseline and discards to that baseline',async()=>{

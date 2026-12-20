@@ -23,7 +23,7 @@ type PreviewState struct {
 // StartPreview starts the saved build only after validating ownership and the
 // captured configuration/endpoint identity. Static bytes are served by the
 // artifact store; command previews use the generic service owner and health gate.
-func StartPreview(projectID, serviceID string, expectedRevision int64) (PreviewState, error) {
+func StartPreview(projectID, serviceID string, expectedRevision int64, confirmation ...func(string) bool) (PreviewState, error) {
 	token, err := AcquireProjectAdmission(projectID, "service preview")
 	if err != nil {
 		return PreviewState{}, err
@@ -74,7 +74,11 @@ func StartPreview(projectID, serviceID string, expectedRevision int64) (PreviewS
 		return PreviewState{}, fmt.Errorf("service %s requires a current successful build", serviceID)
 	}
 
-	if err := checkStrictHostAllocation("", nil); err != nil {
+	var confirm func(string) bool
+	if len(confirmation) != 0 {
+		confirm = confirmation[0]
+	}
+	if err := checkHostAllocation("", nil, confirm); err != nil {
 		return PreviewState{}, err
 	}
 	runID, runCtx, createdRun, err := reservePreviewApplicationRun(projectID)

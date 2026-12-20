@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BringOnline, ConsumeLoginLaunch, LoginEnabled, SetLoginEnabled } from '../../wailsjs/go/main/App';
+import { BringOnline, ConsumeLoginLaunch, LoginEnabled, RecoverProjects, SetLoginEnabled } from '../../wailsjs/go/main/App';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 import type { ProjectState } from '../types';
 
@@ -27,13 +27,13 @@ export function useRecovery(projects: ProjectState[], loaded: boolean, refresh: 
     setFeedback(prev => ({ ...prev, [projectID]: { message, error } }));
   }), []);
 
-  async function start(ids: string[]) {
+  async function start(ids: string[], unattended = false) {
     if (!ids.length) return;
     setError('');
     setBusy(true);
     setFeedback(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.includes(id))));
     try {
-      const results = await BringOnline(ids);
+      const results = await (unattended ? RecoverProjects(ids) : BringOnline(ids));
       setFeedback(prev => {
         const next = { ...prev };
         for (const [id, message] of Object.entries(results)) {
@@ -59,7 +59,7 @@ export function useRecovery(projects: ProjectState[], loaded: boolean, refresh: 
     checkedLogin.current = true;
     LoginEnabled().then(setLogin).catch(err => setError(String(err)));
     ConsumeLoginLaunch().then(launch => {
-      if (launch) return start(ids);
+      if (launch) return start(ids, true);
     }).catch(err => setError(String(err)));
   }, [loaded, projects, selected]);
 
