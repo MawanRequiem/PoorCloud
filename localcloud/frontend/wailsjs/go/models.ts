@@ -574,6 +574,48 @@ export namespace projects {
 	        this.startupSeconds = source["startupSeconds"];
 	    }
 	}
+	export class LiveLimitImpact {
+	    currentCPUCores: number;
+	    currentMemoryMB: number;
+	    cpu: string;
+	    memory: string;
+
+	    static createFrom(source: any = {}) {
+	        return new LiveLimitImpact(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.currentCPUCores = source["currentCPUCores"];
+	        this.currentMemoryMB = source["currentMemoryMB"];
+	        this.cpu = source["cpu"];
+	        this.memory = source["memory"];
+	    }
+	}
+	export class LiveLimitRequest {
+	    projectID: string;
+	    serviceID: string;
+	    applicationRunID: string;
+	    serviceRunID: string;
+	    configRevision: number;
+	    cpuCores: number;
+	    memoryMB: number;
+
+	    static createFrom(source: any = {}) {
+	        return new LiveLimitRequest(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.projectID = source["projectID"];
+	        this.serviceID = source["serviceID"];
+	        this.applicationRunID = source["applicationRunID"];
+	        this.serviceRunID = source["serviceRunID"];
+	        this.configRevision = source["configRevision"];
+	        this.cpuCores = source["cpuCores"];
+	        this.memoryMB = source["memoryMB"];
+	    }
+	}
 	export class ServiceBuildRecord {
 	    artifactID?: string;
 	    projectID: string;

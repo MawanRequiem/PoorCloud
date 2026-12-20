@@ -34,10 +34,13 @@ import {
   StartService,
   StartPreview,
   StopService,
+  ApplyLiveLimits,
+  PrepareLiveLimits,
+  RestartWithLimits,
 } from "../../wailsjs/go/main/App";
 import { useT } from "../i18n";
 import type { ProjectState } from "../types";
-import type { core } from "../../wailsjs/go/models";
+import type { core, projects } from "../../wailsjs/go/models";
 
 interface ProjectDetailProps {
   project: ProjectState;
@@ -71,6 +74,26 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const isPartial = project.processStatus === "partial";
   const [serviceAction, setServiceAction] = useState<string | null>(null);
   const [serviceError, setServiceError] = useState("");
+  const [limitDraft, setLimitDraft] = useState<projects.LiveLimitRequest>();
+  const [limitImpact, setLimitImpact] = useState<projects.LiveLimitImpact>();
+  const [limitBusy, setLimitBusy] = useState(false);
+
+  const applyLimits = async (restart: boolean) => {
+    if (!limitDraft || !limitImpact || limitBusy) return;
+    setLimitBusy(true);
+    setServiceError("");
+    try {
+      if (restart) await RestartWithLimits(limitDraft);
+      else await ApplyLiveLimits({ ...limitDraft, memoryMB: limitImpact.currentMemoryMB });
+      setLimitDraft(undefined);
+      setLimitImpact(undefined);
+    } catch (err) {
+      setServiceError(String(err));
+    } finally {
+      setLimitBusy(false);
+      onUpdated?.();
+    }
+  };
   const isStarting = project.processStatus === "starting" || project.status === "launching";
   const isStopping = project.processStatus === "stopping";
 
@@ -382,6 +405,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 <ul className="mt-3 divide-y divide-line">
                   {project.services.map(service => {
                     const active = service.status === "running";
+                    const applicationRunID = project.runID;
+                    const serviceRunID = service.runID;
                     const backend = project.services?.find(item => item.role === "backend");
                     const configuredService = project.config?.services?.find(item => item.serviceID === service.serviceID);
                     const previewKind = configuredService?.previewKind;
@@ -393,6 +418,11 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                         {service.error && <p className="mt-1 text-xs text-bad-fg break-words">{service.error}</p>}
                       </div>
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        {active && applicationRunID && serviceRunID && service.pid && !service.runtimeMode && configuredService && <button type="button" className={action} disabled={limitBusy || !!serviceAction || !!previewAction || isStopping} onClick={() => {
+                          setServiceError("");
+                          setLimitImpact(undefined);
+                          setLimitDraft({projectID: project.projectID, serviceID: service.serviceID, applicationRunID, serviceRunID, configRevision: project.configRevision, cpuCores: configuredService.cpuCores, memoryMB: configuredService.memoryMB});
+                        }}>Edit {service.serviceID} limits</button>}
                         {!!previewKind && (
                           <button type="button" disabled={!!previewAction || isStopping}
                             className={action}
@@ -431,6 +461,31 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                     </li>;
                   })}
                 </ul>
+                {limitDraft && <form className="mt-3 space-y-3 border-t border-line pt-3" onSubmit={async e => {
+                  e.preventDefault();
+                  if (limitBusy) return;
+                  setLimitBusy(true);
+                  setServiceError("");
+                  try { setLimitImpact(await PrepareLiveLimits(limitDraft)); }
+                  catch (err) { setServiceError(String(err)); }
+                  finally { setLimitBusy(false); }
+                }}>
+                  <h3 className="font-semibold">Limits for {limitDraft.serviceID}</h3>
+                  <fieldset disabled={limitBusy} className="grid gap-2 sm:grid-cols-2">
+                    <label className="grid gap-1">CPU cores<input className="panel-input" type="number" min="0.01" max="128" step="any" required value={Number.isNaN(limitDraft.cpuCores) ? "" : limitDraft.cpuCores} onChange={e => { setLimitImpact(undefined); setLimitDraft({ ...limitDraft, cpuCores: e.target.valueAsNumber }); }} /></label>
+                    <label className="grid gap-1">RAM (MB)<input className="panel-input" type="number" min="1" max="1048576" required value={Number.isNaN(limitDraft.memoryMB) ? "" : limitDraft.memoryMB} onChange={e => { setLimitImpact(undefined); setLimitDraft({ ...limitDraft, memoryMB: e.target.valueAsNumber }); }} /></label>
+                  </fieldset>
+                  {limitImpact && <dl className="grid gap-1 text-sm text-muted" aria-live="polite">
+                    <div className="flex flex-wrap gap-2"><dt>CPU</dt><dd>{limitImpact.currentCPUCores} to {limitDraft.cpuCores} cores ({limitImpact.cpu})</dd></div>
+                    <div className="flex flex-wrap gap-2"><dt>RAM</dt><dd>{limitImpact.currentMemoryMB} to {limitDraft.memoryMB} MB ({limitImpact.memory})</dd></div>
+                  </dl>}
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={action} disabled={limitBusy} onClick={() => { setLimitDraft(undefined); setLimitImpact(undefined); setServiceError(""); }}>Cancel</button>
+                    {!limitImpact && <button type="submit" className={action} disabled={limitBusy}>Review changes</button>}
+                    {limitImpact?.cpu === "live" && <button type="button" className={action} disabled={limitBusy} onClick={() => void applyLimits(false)}>Apply live changes</button>}
+                    {limitImpact && (limitImpact.cpu === "restart" || limitImpact.cpu === "blocked" || limitImpact.memory === "restart") && <button type="button" className={action} disabled={limitBusy} onClick={() => void applyLimits(true)}>Apply and restart {limitDraft.serviceID}</button>}
+                  </div>
+                </form>}
               </section>
             )}
 

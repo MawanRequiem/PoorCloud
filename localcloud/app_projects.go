@@ -324,6 +324,18 @@ func (a *App) StopService(projectID, serviceID string) error {
 	return projects.StopService(projectID, serviceID)
 }
 
+func (a *App) PrepareLiveLimits(request projects.LiveLimitRequest) (projects.LiveLimitImpact, error) {
+	return projects.PrepareLiveLimits(request)
+}
+
+func (a *App) ApplyLiveLimits(request projects.LiveLimitRequest) error {
+	return projects.ApplyLiveLimits(request)
+}
+
+func (a *App) RestartWithLimits(request projects.LiveLimitRequest) error {
+	return projects.RestartWithLimits(request, a.manualApplicationCallbacks())
+}
+
 func (a *App) StartApplicationOperation(projectID string, expectedRevision int64) (*operations.OperationState, error) {
 	state, err := projects.StartApplicationOperation(projectID, expectedRevision, a.manualApplicationCallbacks())
 	return &state, err

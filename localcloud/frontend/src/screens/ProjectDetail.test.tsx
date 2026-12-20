@@ -3,10 +3,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ProjectDetail } from './ProjectDetail';
 import { LangProvider } from '../i18n';
 import type { ProjectState } from '../types';
-import { StartService, UpdateProjectSettings } from '../../wailsjs/go/main/App';
+import { ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
  StartService:vi.fn().mockResolvedValue(undefined),StopService:vi.fn().mockResolvedValue(undefined),
+ PrepareLiveLimits:vi.fn(async () => ({currentCPUCores:1,currentMemoryMB:512,cpu:'live',memory:'restart'})),
+ ApplyLiveLimits:vi.fn().mockResolvedValue(undefined), RestartWithLimits:vi.fn().mockResolvedValue(undefined),
  UpdateProjectSettings:vi.fn().mockResolvedValue(undefined),RemoveProject:vi.fn(),
  ScanProject:vi.fn().mockResolvedValue({scripts:{dev:'vite'}}),ListConnections:vi.fn().mockResolvedValue([]),
 }));
@@ -46,6 +48,19 @@ it('preserves service topology and backend delivery settings when saving',async(
  expect(saved.backendEndpoint).toEqual(config.backendEndpoint);
  expect(saved.vercelDelivery).toEqual(config.vercelDelivery);
  expect(saved.run).toEqual(config.run);
+});
+
+it('applies only the live CPU change without restarting for a RAM change', async () => {
+ const services = [{serviceID:'web',role:'web',status:'running',health:'healthy',port:5173,runID:'service-run',pid:123}];
+ const config = {...project.config, services:[{serviceID:'web',cpuCores:1,memoryMB:512}]};
+ render(<View p={{...project,runID:'app-run',status:'running',processStatus:'running',services,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Edit web limits'}));
+ fireEvent.change(screen.getByLabelText('CPU cores'),{target:{value:'0.5'}});
+ fireEvent.change(screen.getByLabelText('RAM (MB)'),{target:{value:'1024'}});
+ fireEvent.click(screen.getByRole('button',{name:'Review changes'}));
+ fireEvent.click(await screen.findByRole('button',{name:'Apply live changes'}));
+ await waitFor(() => expect(ApplyLiveLimits).toHaveBeenCalledWith({projectID:'p1',serviceID:'web',serviceRunID:'service-run',applicationRunID:'app-run',configRevision:1,cpuCores:0.5,memoryMB:512}));
+ expect(RestartWithLimits).not.toHaveBeenCalled();
 });
 
 it('locks settings while a paired application is partially running',()=>{
