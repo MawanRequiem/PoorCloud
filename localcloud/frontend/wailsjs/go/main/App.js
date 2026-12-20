@@ -58,6 +58,10 @@ export function GetFrontendDeploymentStatus(arg1, arg2) {
   return window['go']['main']['App']['GetFrontendDeploymentStatus'](arg1, arg2);
 }
 
+export function GetHostSample() {
+  return window['go']['main']['App']['GetHostSample']();
+}
+
 export function GetOperation(arg1) {
   return window['go']['main']['App']['GetOperation'](arg1);
 }

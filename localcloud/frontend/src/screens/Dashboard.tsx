@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Power } from 'lucide-react';
-import { GetSystemInfo } from '../../wailsjs/go/main/App';
+import { GetHostSample, GetSystemInfo } from '../../wailsjs/go/main/App';
 import type { core } from '../../wailsjs/go/models';
 import { useLang } from '../i18n';
 import type { useRecovery } from '../lib/useRecovery';
@@ -27,6 +27,7 @@ const amount = (v?: number) => Number.isFinite(v) && v! > 0 ? String(v) : '—';
 export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, onStart, onStop, onStopBatch, onRemove, onAddProject, onLogs }: Props) {
   const { t, lang } = useLang();
   const text = (en: string, id: string) => lang === 'id' ? id : en;
+  const [sample, setSample] = useState<core.HostSample>();
   const [host, setHost] = useState<core.SystemInfo>();
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState(new Set<string>());
@@ -37,6 +38,19 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
     let active = true;
     GetSystemInfo().then(value => { if (active) setHost(value); }).catch(() => {});
     return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      if (!document.hidden) {
+        try { const next = await GetHostSample(); if (!stopped) setSample(next); }
+        catch { if (!stopped) setSample(undefined); }
+      }
+      if (!stopped) timer = setTimeout(poll, 1500);
+    };
+    void poll();
+    return () => { stopped = true; clearTimeout(timer); };
   }, []);
   const visible = projects.filter(p => p.name?.toLowerCase().includes(query.trim().toLowerCase()) || !query.trim());
   const picked = projects.filter(p => selected.has(p.projectID));
@@ -57,8 +71,8 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
         </div>
       </header>
       <dl className="panel-capacity" aria-label={text('Host capacity', 'Kapasitas host')}>
-        <div><dt>{text('Logical CPUs', 'CPU logis')}</dt><dd>{amount(host?.cpuCores)}</dd></div>
-        <div><dt>{text('Detected RAM', 'RAM terdeteksi')}</dt><dd>{host?.totalRamMB ? `${host.totalRamMB} MB` : '—'}</dd></div>
+        <div><dt>{text('Logical CPUs', 'CPU logis')}</dt><dd>{amount(host?.cpuCores)}</dd><small className="text-muted">{typeof sample?.cpuPercent === 'number' ? `${sample.cpuPercent.toFixed(1)}% ${text('in use', 'terpakai')}` : text('CPU load unavailable', 'Beban CPU tidak tersedia')}</small></div>
+        <div><dt>{text('Detected RAM', 'RAM terdeteksi')}</dt><dd>{host?.totalRamMB ? `${host.totalRamMB} MB` : '—'}</dd><small className="text-muted">{typeof sample?.memoryAvailableMB === 'number' ? `${sample.memoryAvailableMB} MB ${text('available', 'tersedia')}` : text('Available RAM unknown', 'RAM tersedia tidak diketahui')}</small></div>
         <div><dt>{text('Managed projects running', 'Proyek berjalan')}</dt><dd>{projects.filter(active).length} / {projects.length}</dd></div>
       </dl>
       <section aria-labelledby="project-table-heading">

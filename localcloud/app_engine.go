@@ -58,3 +58,6 @@ func (a *App) InstallCloudflared() (string, error) {
 		})
 	})
 }
+
+// GetHostSample returns nullable desktop host telemetry.
+func (a *App) GetHostSample() core.HostSample { return core.SampleHost() }

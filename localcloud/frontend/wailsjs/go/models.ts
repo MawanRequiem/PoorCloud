@@ -110,6 +110,22 @@ export namespace core {
 		    return a;
 		}
 	}
+	export class HostSample {
+	    timestamp: number;
+	    cpuPercent?: number;
+	    memoryAvailableMB?: number;
+
+	    static createFrom(source: any = {}) {
+	        return new HostSample(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.timestamp = source["timestamp"];
+	        this.cpuPercent = source["cpuPercent"];
+	        this.memoryAvailableMB = source["memoryAvailableMB"];
+	    }
+	}
 
 
 	export class SystemInfo {

@@ -15,6 +15,7 @@ vi.mock('../../wailsjs/runtime/runtime', () => ({
   },
 }));
 vi.mock('../../wailsjs/go/main/App', () => ({
+  GetHostSample: vi.fn(async () => ({ cpuPercent: 0, memoryAvailableMB: 0, timestamp: 1 })),
   GetSystemInfo: vi.fn(async () => ({ cpuCores: 8, totalRamMB: 16384, os: "linux", arch: "amd64" })),
   GetProjectLogs: vi.fn(async () => []), GetServiceLogs: vi.fn(async () => []),
   ListProjects: vi.fn(), BringOnline: vi.fn(), ConsumeLoginLaunch: vi.fn(),
@@ -112,4 +113,10 @@ it('keeps service logs pinned when navigating back to the host', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Pin log source' }));
   expect(screen.queryByRole('combobox', { name: 'Log service' })).toBeNull();
   expect(screen.getByText('All projects')).toBeTruthy();
+});
+
+it('reports a measured zero instead of treating it as missing', async () => {
+  render(view);
+  expect(await screen.findByText('0.0% in use')).toBeTruthy();
+  expect(screen.getByText('0 MB available')).toBeTruthy();
 });
