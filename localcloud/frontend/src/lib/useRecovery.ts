@@ -5,21 +5,10 @@ import { EventsOn } from '../../wailsjs/runtime/runtime';
 import type { ProjectState } from '../types';
 import { useLang } from '../i18n';
 
-const selectionKey = 'lc-recovery-projects';
 type Feedback = { message: string; error: boolean };
-
-function savedSelection(): string[] {
-  try {
-    const ids: unknown = JSON.parse(localStorage.getItem(selectionKey) ?? '[]');
-    return Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string'))] : [];
-  } catch {
-    return [];
-  }
-}
 
 export function useRecovery(projects: ProjectState[], loaded: boolean, refresh: () => void) {
   const {lang} = useLang();
-  const [selected, setSelected] = useState(savedSelection);
   const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
   const [busy, setBusy] = useState(false);
   const [unattended, setUnattended] = useState(false);
@@ -61,9 +50,6 @@ export function useRecovery(projects: ProjectState[], loaded: boolean, refresh: 
 
   useEffect(() => {
     if (!loaded) return;
-    const current = new Set(projects.map(p => p.projectID));
-    const ids = selected.filter(id => current.has(id));
-    if (ids.length !== selected.length) setSelected(ids);
     if (checkedLogin.current) return;
     checkedLogin.current = true;
     LoginEnabled().then(setLogin).catch(err => setError(String(err)));
@@ -71,16 +57,7 @@ export function useRecovery(projects: ProjectState[], loaded: boolean, refresh: 
     ConsumeLoginLaunch().then(launch => {
       if (launch) return start([], true);
     }).catch(err => setError(String(err)));
-  }, [loaded, projects, selected]);
-
-  useEffect(() => {
-    if (!loaded) return;
-    try {
-      localStorage.setItem(selectionKey, JSON.stringify(selected));
-    } catch (err) {
-      setError(String(err));
-    }
-  }, [loaded, selected]);
+  }, [loaded]);
 
   async function toggleLogin(enabled: boolean) {
     setError('');
@@ -125,9 +102,6 @@ export function useRecovery(projects: ProjectState[], loaded: boolean, refresh: 
     }
   }
 
-  function toggle(id: string) {
-    setSelected(prev => prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]);
-  }
-
-  return { selected, toggle, feedback, busy, unattended, login, toggleLogin, error, settings, settingsBusy, saveSettings, setPriority, cancel, start: () => start(selected) };
+  const selected = (settings?.projects ?? []).filter(member => projects.some(project => project.projectID === member.projectID)).map(member => member.projectID);
+  return { selected, feedback, busy, unattended, login, toggleLogin, error, settings, settingsBusy, saveSettings, setPriority, cancel, start: () => start(selected) };
 }

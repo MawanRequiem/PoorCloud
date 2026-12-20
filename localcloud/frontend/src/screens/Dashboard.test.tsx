@@ -61,12 +61,11 @@ it('warns on measured RAM exhaustion without treating idle CPU as unknown', asyn
   expect(screen.queryByText(/CPU usage reached/)).toBeNull();
 });
 
-it('remembers selection, reports failures and receives per-project updates', async () => {
+it('starts saved members, reports failures and receives per-project updates', async () => {
   vi.mocked(BringOnline).mockResolvedValue({a:'', b:'Port busy'});
+  vi.mocked(LoadConfig).mockResolvedValue(core.AppConfig.createFrom({recovery:{delaySeconds:0, projects:[{projectID:'a',priority:'critical'},{projectID:'b',priority:'normal'}]}}));
   render(view);
-  fireEvent.click(await screen.findByRole('checkbox', {name:/Select API for Bring online/}));
-  fireEvent.click(screen.getByRole('checkbox', {name:/Select Web for Bring online/}));
-  expect(localStorage.getItem('lc-recovery-projects')).toBe('["a","b"]');
+  await screen.findByText('2 enrolled for recovery');
   fireEvent.click(screen.getByRole('checkbox', {name:/desktop login/i}));
   await waitFor(() => expect(SetLoginEnabled).toHaveBeenCalledWith(true));
   expect(BringOnline).not.toHaveBeenCalled();
@@ -83,18 +82,16 @@ it('saves login membership without changing the manual selection', async () => {
   await waitFor(() => expect((priority as HTMLSelectElement).disabled).toBe(false));
   fireEvent.change(priority, {target:{value:'critical'}});
   await waitFor(() => expect(SaveConfig).toHaveBeenCalledWith(expect.objectContaining({recovery:{delaySeconds:0,projects:[{projectID:'a',priority:'critical'}]}})));
-  expect((screen.getByRole('checkbox', {name:/Select API for Bring online/}) as HTMLInputElement).checked).toBe(false);
+  expect((screen.getByRole('checkbox', {name:/Select API for batch actions/}) as HTMLInputElement).checked).toBe(false);
 });
 
-it('waits for the registry before consuming login, filtering saved IDs and starting once', async () => {
-  localStorage.setItem('lc-recovery-projects', '["gone","a","a"]');
+it('waits for the registry before consuming login and starts once', async () => {
   vi.mocked(ConsumeLoginLaunch).mockResolvedValue(true);
   render(view);
   expect(ConsumeLoginLaunch).not.toHaveBeenCalled();
   await waitFor(() => expect(RecoverProjects).toHaveBeenCalledExactlyOnceWith());
   expect(ConsumeLoginLaunch).toHaveBeenCalledTimes(1);
   expect(BringOnline).not.toHaveBeenCalled();
-  expect(localStorage.getItem('lc-recovery-projects')).toBe('["a"]');
 });
 
 it('disables automatic deployments without starting a stopped service or deploying', async () => {
@@ -125,7 +122,8 @@ it('expands service rows without changing the saved recovery list', async () => 
   expect(screen.getByRole('button', { name: /backend.*logs/i })).toBeTruthy();
   expect(screen.getByText('8000')).toBeTruthy();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select API for batch actions' }));
-  expect(localStorage.getItem('lc-recovery-projects')).toBe('[]');
+  expect(SaveConfig).not.toHaveBeenCalled();
+  expect((screen.getByRole('combobox', {name:'Login priority for API'}) as HTMLSelectElement).value).toBe('');
 });
 
 it('keeps service logs pinned when navigating back to the host', async () => {

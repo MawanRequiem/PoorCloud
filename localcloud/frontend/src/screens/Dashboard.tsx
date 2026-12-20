@@ -134,7 +134,6 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
                   <td className="font-mono">{running ? amount(p.ramMB) : '—'} / {amount(limit)} MB</td>
                   <td><span className="font-mono">{amount(p.port)}</span><small className="block text-muted">{p.tunnelStatus === 'CONNECTED' ? t.tunnelConnected : p.config?.publishing?.mode === 'off' ? t.localOnly : p.tunnelStatus === 'FAILED' ? t.tunnelFailed : p.tunnelStatus ? p.tunnelStatus.toLowerCase() : '—'}</small></td>
                   <td><div className="flex flex-wrap items-center gap-2">
-                    <input type="checkbox" checked={recovery.selected.includes(id)} onChange={() => recovery.toggle(id)} aria-label={t.selectRecovery(name)} />
                     <select className="panel-input" aria-label={text(`Login priority for ${name}`, `Prioritas login untuk ${name}`)} disabled={!recovery.settings || recovery.settingsBusy} value={recovery.settings?.projects?.find(member => member.projectID === id)?.priority ?? ''} onChange={e => void recovery.setPriority(id, e.target.value)}>
                       <option value="">{text('Not at login', 'Tidak saat login')}</option><option value="critical">{text('Critical', 'Kritis')}</option><option value="high">{text('High', 'Tinggi')}</option><option value="normal">Normal</option><option value="low">{text('Low', 'Rendah')}</option>
                     </select>
@@ -152,7 +151,7 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
         </div>
       </section>
       <section aria-label={t.recoveryLabel} className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
-        <span>{text(`${recovery.selected.length} selected for Bring online`, `${recovery.selected.length} dipilih untuk Online-kan`)}</span>
+        <span>{text(`${recovery.selected.length} enrolled for recovery`, `${recovery.selected.length} terdaftar untuk pemulihan`)}</span>
         <label className="flex items-center gap-2"><input type="checkbox" checked={!!recovery.login} disabled={recovery.login === undefined} onChange={e => recovery.toggleLogin(e.target.checked)} />{t.loginRecovery}</label>
         {recovery.settings && <form className="flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); if (delayDraft !== undefined) void recovery.saveSettings({delaySeconds: delayDraft}); }}>
           <label className="flex items-center gap-2">{text('Login delay (seconds)', 'Jeda login (detik)')}<input className="panel-input w-20" type="number" min="0" max="300" required value={delayDraft === undefined ? recovery.settings.delaySeconds : Number.isNaN(delayDraft) ? '' : delayDraft} onChange={e => setDelayDraft(e.target.valueAsNumber)} /></label>
