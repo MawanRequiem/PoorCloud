@@ -126,7 +126,9 @@ func TestServiceSecretWriteRejectsUnsafeKeysAndBrowserBuildRemovesSecrets(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, removeKeys, err := serviceEnvironment(projectID, project.Config.Services[0], false)
+	service := project.Config.Services[0]
+	service.EnvBindings = map[string]string{"DATABASE_URL": "non-secret collision"}
+	env, removeKeys, err := serviceEnvironment(projectID, service, false)
 	if err != nil {
 		t.Fatal(err)
 	}

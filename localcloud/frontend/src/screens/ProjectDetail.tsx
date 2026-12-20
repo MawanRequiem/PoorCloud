@@ -44,6 +44,8 @@ import {
   ApplyGitDeployment,
   GetServiceHistory,
   ListProjectActivity,
+  GetSystemInfo,
+  LoadConfig,
 } from "../../wailsjs/go/main/App";
 import { useT } from "../i18n";
 import type { ProjectState } from "../types";
@@ -204,6 +206,32 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [draftActions, setDraftActions] = useState<projects.URLAction[]>(project.config?.urlActions ?? []);
   const [environmentDraft, setEnvironmentDraft] = useState(() => formatEnvironment(project.config?.environment));
   const [serviceEnvironments, setServiceEnvironments] = useState<Record<string,{inherit:boolean;values:string}>>({});
+  const [environmentReview, setEnvironmentReview] = useState<{serviceID:string; rows:{key:string; sources:string[]}[]}>();
+  const [environmentReviewError, setEnvironmentReviewError] = useState('');
+  async function reviewEnvironment(service: projects.ServiceConfig) {
+    setEnvironmentReview(undefined);
+    setEnvironmentReviewError('');
+    try {
+      const draft = serviceEnvironments[service.serviceID];
+      const inherits = draft?.inherit ?? service.inheritEnvironment;
+      const [host, config] = await Promise.all([GetSystemInfo(), inherits ? LoadConfig() : undefined]);
+      const effective = new Map<string,{key:string;sources:string[]}>();
+      const add = (keys:string[], source:string) => {
+        for (const key of keys) {
+          const normalized = host.os === 'windows' ? key.toUpperCase() : key;
+          const previous = effective.get(normalized);
+          effective.set(normalized,{key,sources:[...(previous?.sources??[]),source]});
+        }
+      };
+      if (config) {
+        add(Object.keys(config.environment??{}),'Global');
+        add(Object.keys(parseEnvironment(environmentDraft)),'Project');
+      }
+      add(Object.keys(draft ? parseEnvironment(draft.values) : service.envBindings??{}),'Service');
+      add(Object.keys(service.secretRefs??{}),'Credential');
+      setEnvironmentReview({serviceID:service.serviceID,rows:[...effective.values()].sort((a,b)=>a.key.localeCompare(b.key))});
+    } catch (err) { setEnvironmentReviewError(String(err)); }
+  }
   const [actionResults, setActionResults] = useState<projects.URLActionResult[]>([]);
   const [actionsBusy, setActionsBusy] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -967,15 +995,18 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
             {!!project.config?.services?.length && <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
               <h3 className="font-semibold">Environment variables</h3>
               <p className="text-muted">For opted-in services: global defaults, then project values, then service overrides. Store credentials in Vault, not here. Browser builds can expose non-secret values.</p>
-              <label className="grid gap-1">Project variables (NAME=value)<textarea rows={3} className="panel-input font-mono" value={environmentDraft} disabled={settingsLocked} onChange={e=>setEnvironmentDraft(e.target.value)}/></label>
+              <label className="grid gap-1">Project variables (NAME=value)<textarea rows={3} className="panel-input font-mono" value={environmentDraft} disabled={settingsLocked} onChange={e=>{setEnvironmentReview(undefined);setEnvironmentDraft(e.target.value);}}/></label>
               {project.config.services.map(service=>{
                 const draft=serviceEnvironments[service.serviceID]??{inherit:!!service.inheritEnvironment,values:formatEnvironment(service.envBindings)};
                 return <fieldset key={service.serviceID} className="space-y-2 rounded-lg border border-line p-3" disabled={settingsLocked}><legend className="px-1 font-semibold">{service.serviceID}</legend>
-                  <label className="flex items-center gap-2"><input type="checkbox" checked={draft.inherit} onChange={e=>setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,inherit:e.target.checked}})}/>Inherit global and project variables</label>
-                  <label className="grid gap-1">{service.serviceID} overrides (NAME=value)<textarea rows={3} className="panel-input font-mono" value={draft.values} onChange={e=>setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,values:e.target.value}})}/></label>
+                  <label className="flex items-center gap-2"><input type="checkbox" checked={draft.inherit} onChange={e=>{setEnvironmentReview(undefined);setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,inherit:e.target.checked}});}}/>Inherit global and project variables</label>
+                  <label className="grid gap-1">{service.serviceID} overrides (NAME=value)<textarea rows={3} className="panel-input font-mono" value={draft.values} onChange={e=>{setEnvironmentReview(undefined);setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,values:e.target.value}});}}/></label>
+                  <button type="button" className="panel-button" onClick={()=>void reviewEnvironment(service)}>Review {service.serviceID} variable sources</button>
+                  {environmentReview?.serviceID===service.serviceID && <div className="text-muted"><p>Reviewed sources only. Save, then restart or rebuild to use changes. Engine-owned endpoint variables apply last.</p><dl>{environmentReview.rows.map(row=><div key={row.key} className="flex flex-wrap gap-2"><dt className="font-mono">{row.key}</dt><dd>{row.sources.at(-1)}{row.sources.length>1 ? ` overrides ${row.sources.slice(0,-1).join(', ')}` : ''}</dd></div>)}</dl></div>}
                 </fieldset>;
               })}
             </section>}
+            {environmentReviewError && <p role="alert" className="text-bad-fg">{environmentReviewError}</p>}
             {/* Save Action Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl border border-line bg-surface">
               <div>

@@ -191,6 +191,10 @@ func serviceEnvironment(projectID string, service ServiceConfig, includeSecrets 
 		removeKeys := make([]string, 0, len(service.SecretRefs))
 		for envKey := range service.SecretRefs {
 			removeKeys = append(removeKeys, envKey)
+			if runtime.GOOS == "windows" {
+				envKey = strings.ToUpper(envKey)
+			}
+			delete(env, envKey)
 		}
 		sort.Strings(removeKeys)
 		return env, removeKeys, nil

@@ -10,6 +10,8 @@ vi.mock('../../wailsjs/go/main/App',()=>({
  PrepareLiveLimits:vi.fn(async () => ({currentCPUCores:1,currentMemoryMB:512,cpu:'live',memory:'restart'})),
  ApplyLiveLimits:vi.fn().mockResolvedValue(undefined), RestartWithLimits:vi.fn().mockResolvedValue(undefined),
  GetServiceHistory:vi.fn(async () => [{dayStartMS:Date.UTC(2026,0,2),cpu:{coverageMS:60000,mean:125,peak:200},memory:{coverageMS:0,mean:0,peak:0}}]),
+ GetSystemInfo:vi.fn(async () => ({os:'windows'})),
+ LoadConfig:vi.fn(async () => ({environment:{app_mode:'global'}})),
  UpdateProjectSettings:vi.fn().mockResolvedValue(undefined),RemoveProject:vi.fn(),
  ScanProject:vi.fn().mockResolvedValue({scripts:{dev:'vite'}}),ListConnections:vi.fn().mockResolvedValue([]),
 }));
@@ -70,6 +72,16 @@ it('shows per-service CPU above one core and labels missing RAM', async () => {
  fireEvent.click(screen.getByRole('button',{name:'History: api'}));
  expect(await screen.findByText('125.0% / 200.0%')).toBeTruthy();
  expect(screen.getByText('No RAM reading')).toBeTruthy();
+});
+
+it('shows overridden environment sources without exposing credential references', async () => {
+ const config = {...project.config,environment:{APP_MODE:'project'},services:[{serviceID:'api',inheritEnvironment:true,envBindings:{APP_MODE:'service'},secretRefs:{DATABASE_URL:'vault:opaque'}}]};
+ render(<View p={{...project,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.click(screen.getByRole('button',{name:'Review api variable sources'}));
+ expect(await screen.findByText('Service overrides Global, Project')).toBeTruthy();
+ expect(screen.getByText('Credential')).toBeTruthy();
+ expect(screen.queryByText(/vault:opaque/)).toBeNull();
 });
 
 it('locks settings while a paired application is partially running',()=>{
