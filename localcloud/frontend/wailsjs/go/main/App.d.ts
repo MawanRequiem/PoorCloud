@@ -142,6 +142,8 @@ export function RestartWithLimits(arg1:projects.LiveLimitRequest):Promise<void>;
 
 export function RetryPublishing(arg1:string):Promise<void>;
 
+export function RevokeVaultSecret(arg1:string,arg2:projects.VaultConsumer):Promise<void>;
+
 export function RotateVaultSecret(arg1:string,arg2:string,arg3:number,arg4:Array<projects.VaultConsumer>):Promise<projects.VaultItem>;
 
 export function RunURLActions(arg1:string,arg2:number):Promise<Array<projects.URLActionResult>>;

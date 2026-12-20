@@ -2,6 +2,7 @@ package projects
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -121,25 +122,26 @@ func ListVaultSecrets() ([]VaultItem, error) {
 	_, items, err := loadVault()
 	return items, err
 }
-func authorizeVaultConsumer(id string, consumer VaultConsumer) error {
+func authorizeVaultConsumer(id string, consumer VaultConsumer) (bool, error) {
 	vaultMu.Lock()
 	defer vaultMu.Unlock()
 	if err := validateServiceEnvironmentKey(consumer.EnvKey); err != nil {
-		return err
+		return false, err
 	}
 	path, items, err := loadVault()
 	if err != nil {
-		return err
+		return false, err
 	}
 	for i := range items {
 		if items[i].ID == id {
-			if !slices.Contains(items[i].Consumers, consumer) {
-				items[i].Consumers = append(items[i].Consumers, consumer)
+			if slices.Contains(items[i].Consumers, consumer) {
+				return false, nil
 			}
-			return saveVault(path, items)
+			items[i].Consumers = append(items[i].Consumers, consumer)
+			return true, saveVault(path, items)
 		}
 	}
-	return fmt.Errorf("vault item not found")
+	return false, fmt.Errorf("vault item not found")
 }
 func resolveVaultSecret(id, project, service, key string) (string, error) {
 	vaultMu.Lock()
@@ -184,6 +186,56 @@ func RotateVaultSecret(id, value string, version int64, reviewed []VaultConsumer
 	}
 	return VaultItem{}, fmt.Errorf("vault item not found")
 }
+// RevokeVaultSecret removes authorization before clearing the saved reference.
+// If saving the project fails, resolution stays blocked and revocation can be retried.
+func RevokeVaultSecret(id string, consumer VaultConsumer) error {
+	if err := validateServiceEnvironmentKey(consumer.EnvKey); err != nil {
+		return err
+	}
+	token, err := AcquireProjectAdmission(consumer.ProjectID, "vault revocation")
+	if err != nil {
+		return err
+	}
+	defer token.Release()
+	if err := removeVaultConsumer(id, consumer); err != nil {
+		return err
+	}
+	if _, err := SnapshotProject(consumer.ProjectID); err != nil {
+		return nil // Removed projects have no reference to clear.
+	}
+	return changeProject(consumer.ProjectID, func(p *Project) error {
+		for i := range p.Config.Services {
+			service := &p.Config.Services[i]
+			if service.ServiceID == consumer.ServiceID && service.SecretRefs[consumer.EnvKey] == "vault:"+id {
+				delete(service.SecretRefs, consumer.EnvKey)
+				p.ConfigRevision++
+				break
+			}
+		}
+		return nil
+	})
+}
+
+func removeVaultConsumer(id string, consumer VaultConsumer) error {
+	vaultMu.Lock()
+	defer vaultMu.Unlock()
+	path, items, err := loadVault()
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if items[i].ID != id {
+			continue
+		}
+		if j := slices.Index(items[i].Consumers, consumer); j >= 0 {
+			items[i].Consumers = slices.Delete(items[i].Consumers, j, j+1)
+			return saveVault(path, items)
+		}
+		return nil
+	}
+	return fmt.Errorf("vault item not found")
+}
+
 func BindVaultSecret(id string, consumer VaultConsumer) error {
 	token, err := AcquireProjectAdmission(consumer.ProjectID, "vault binding")
 	if err != nil {
@@ -201,16 +253,19 @@ func BindVaultSecret(id string, consumer VaultConsumer) error {
 	if err != nil {
 		return err
 	}
-	if err := authorizeVaultConsumer(id, consumer); err != nil {
+	added, err := authorizeVaultConsumer(id, consumer)
+	if err != nil {
 		return err
 	}
-	return changeProject(consumer.ProjectID, func(p *Project) error {
+	var previous string
+	err = changeProject(consumer.ProjectID, func(p *Project) error {
 		for i := range p.Config.Services {
 			s := &p.Config.Services[i]
 			if s.ServiceID == consumer.ServiceID {
 				if s.SecretRefs == nil {
 					s.SecretRefs = map[string]string{}
 				}
+				previous = s.SecretRefs[consumer.EnvKey]
 				s.SecretRefs[consumer.EnvKey] = "vault:" + id
 				p.ConfigRevision++
 				return nil
@@ -218,4 +273,14 @@ func BindVaultSecret(id string, consumer VaultConsumer) error {
 		}
 		return fmt.Errorf("service not found")
 	})
+	if err != nil {
+		if added {
+			return errors.Join(err, removeVaultConsumer(id, consumer))
+		}
+		return err
+	}
+	if oldID, ok := strings.CutPrefix(previous, "vault:"); ok && oldID != id {
+		return removeVaultConsumer(oldID, consumer)
+	}
+	return nil
 }

@@ -395,6 +395,10 @@ func (a *App) RotateVaultSecret(id, value string, version int64, consumers []pro
 func (a *App) BindVaultSecret(id string, consumer projects.VaultConsumer) error {
 	return projects.BindVaultSecret(id, consumer)
 }
+
+func (a *App) RevokeVaultSecret(id string, consumer projects.VaultConsumer) error {
+	return projects.RevokeVaultSecret(id, consumer)
+}
 func (a *App) ListProjectActivity(projectID, journal string) ([]core.Activity, error) {
 	if _, err := projects.SnapshotProject(projectID); err != nil {
 		return nil, err

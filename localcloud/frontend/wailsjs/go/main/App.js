@@ -266,6 +266,10 @@ export function RetryPublishing(arg1) {
   return window['go']['main']['App']['RetryPublishing'](arg1);
 }
 
+export function RevokeVaultSecret(arg1, arg2) {
+  return window['go']['main']['App']['RevokeVaultSecret'](arg1, arg2);
+}
+
 export function RotateVaultSecret(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RotateVaultSecret'](arg1, arg2, arg3, arg4);
 }
