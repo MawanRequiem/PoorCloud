@@ -293,16 +293,15 @@ func BuildService(projectID, serviceID string, expectedRevision int64) (operatio
 	}
 	transferred = true
 	go func() {
-		defer func() {
-			release()
-			cancel()
-		}()
-		runBuildOperation(projectID, *selected, handle, command, endpointSnapshot, endpointGeneration)
+		defer cancel()
+		err, superseded := runBuildOperation(projectID, *selected, handle, command, endpointSnapshot, endpointGeneration)
+		release()
+		finishBuildOperation(handle, err, superseded)
 	}()
 	return handle.Snapshot(), nil
 }
 
-func runBuildOperation(projectID string, service ServiceConfig, handle *operations.Handle, command process.CommandConfig, endpointSnapshot string, endpointGeneration int64) {
+func runBuildOperation(projectID string, service ServiceConfig, handle *operations.Handle, command process.CommandConfig, endpointSnapshot string, endpointGeneration int64) (error, bool) {
 	onEvent := func(event string, data interface{}) {
 		if event != "build-log" {
 			return
@@ -332,8 +331,7 @@ func runBuildOperation(projectID string, service ServiceConfig, handle *operatio
 		if artifact != nil {
 			discardArtifactFromStore(projectID, service.ServiceID, artifact)
 		}
-		finishBuildOperation(handle, buildErr, false)
-		return
+		return buildErr, false
 	}
 
 	state := handle.Snapshot()
@@ -349,28 +347,25 @@ func runBuildOperation(projectID string, service ServiceConfig, handle *operatio
 		if artifact != nil {
 			discardArtifactFromStore(projectID, service.ServiceID, artifact)
 		}
-		finishBuildOperation(handle, err, true)
-		return
+		return err, true
 	}
 	if service.PreviewKind == PreviewKindStatic {
 		if err := retainStaticCandidate(projectID, service.ServiceID, record, artifact); err != nil {
 			discardArtifactFromStore(projectID, service.ServiceID, artifact)
-			finishBuildOperation(handle, err, false)
-			return
+			return err, false
 		}
 	}
 	if err := recordServiceBuild(projectID, record); err != nil {
 		if artifact != nil {
 			discardArtifactFromStore(projectID, service.ServiceID, artifact)
 		}
-		finishBuildOperation(handle, err, true)
-		return
+		return err, true
 	}
 	if artifact != nil {
 		handle.SetArtifactID(artifact.ID)
 	}
 	handle.SetPhase("succeeded")
-	finishBuildOperation(handle, nil, false)
+	return nil, false
 }
 
 func runFiniteBuild(ctx context.Context, command process.CommandConfig, onEvent func(string, interface{})) error {

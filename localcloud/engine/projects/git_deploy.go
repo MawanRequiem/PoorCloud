@@ -9,21 +9,22 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
-	"time"
+	"localcloud/engine/core"
 )
 
 type GitUpdate struct {
-	ReviewID       string `json:"reviewID"`
-	ProjectID      string `json:"projectID"`
-	ServiceID      string `json:"serviceID"`
-	ConfigRevision int64  `json:"configRevision"`
-	Root           string `json:"root"`
-	Branch         string `json:"branch"`
-	Remote         string `json:"remote"`
-	Current        string `json:"current"`
-	Incoming       string `json:"incoming"`
+	ReviewID       string   `json:"reviewID"`
+	ProjectID      string   `json:"projectID"`
+	ServiceIDs     []string `json:"serviceIDs"`
+	ConfigRevision int64    `json:"configRevision"`
+	Root           string   `json:"root"`
+	Branch         string   `json:"branch"`
+	Remote         string   `json:"remote"`
+	Current        string   `json:"current"`
+	Incoming       string   `json:"incoming"`
 }
 
 var gitReviews = struct {
@@ -116,7 +117,7 @@ func prepareGitUpdate(ctx context.Context, root, branch, remote string) (GitUpda
 	return GitUpdate{Root: top, Branch: branch, Remote: remote, Current: current, Incoming: incoming}, nil
 }
 
-func PrepareGitDeployment(ctx context.Context, id, serviceID, branch, remote string, revision int64) (GitUpdate, error) {
+func PrepareGitDeployment(ctx context.Context, id string, serviceIDs []string, branch, remote string, revision int64) (GitUpdate, error) {
 	token, err := AcquireProjectAdmission(id, "git review")
 	if err != nil {
 		return GitUpdate{}, err
@@ -129,32 +130,58 @@ func PrepareGitDeployment(ctx context.Context, id, serviceID, branch, remote str
 	if p.ConfigRevision != revision {
 		return GitUpdate{}, fmt.Errorf("settings changed; reload before reviewing")
 	}
-	var service *ServiceConfig
-	for i := range p.Config.Services {
-		if p.Config.Services[i].ServiceID == serviceID {
-			service = &p.Config.Services[i]
-			break
+	if len(serviceIDs) == 0 || len(serviceIDs) > len(p.Config.Services) {
+		return GitUpdate{}, fmt.Errorf("select one or more local services")
+	}
+	var top string
+	selected := make(map[string]bool, len(serviceIDs))
+	for _, id := range serviceIDs {
+		if selected[id] {
+			return GitUpdate{}, fmt.Errorf("duplicate service selection")
 		}
-	}
-	if service == nil {
-		return GitUpdate{}, fmt.Errorf("select local service")
-	}
-	if err := authorizeServiceRoot(p.Config, *service); err != nil {
-		return GitUpdate{}, err
-	}
-	top, err := gitOutput(ctx, service.RootDir, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return GitUpdate{}, err
-	}
-	top = filepath.Clean(filepath.FromSlash(top))
-	if !authorizedRootContains(p.Config.AuthorizedRoots, top) && !pathEqualOrWithin(p.Config.Run.ProjectPath, top) {
-		return GitUpdate{}, fmt.Errorf("repository root is outside authorized workspace")
+		selected[id] = true
+		var service *ServiceConfig
+		for i := range p.Config.Services {
+			if p.Config.Services[i].ServiceID == id {
+				service = &p.Config.Services[i]
+				break
+			}
+		}
+		if service == nil {
+			return GitUpdate{}, fmt.Errorf("selected service no longer exists")
+		}
+		if err := authorizeServiceRoot(p.Config, *service); err != nil {
+			return GitUpdate{}, err
+		}
+		value, err := gitOutput(ctx, service.RootDir, "rev-parse", "--show-toplevel")
+		if err != nil {
+			return GitUpdate{}, err
+		}
+		root, err := filepath.EvalSymlinks(filepath.FromSlash(value))
+		if err != nil {
+			return GitUpdate{}, err
+		}
+		if !authorizedRootContains(p.Config.AuthorizedRoots, root) && !pathEqualOrWithin(p.Config.Run.ProjectPath, root) {
+			return GitUpdate{}, fmt.Errorf("repository root is outside authorized workspace")
+		}
+		if top != "" && root != top {
+			return GitUpdate{}, fmt.Errorf("deploy separately for services from different repositories")
+		}
+		top = root
 	}
 	review, err := prepareGitUpdate(ctx, top, branch, remote)
 	if err != nil {
 		return GitUpdate{}, err
 	}
-	review.ReviewID, review.ProjectID, review.ServiceID, review.ConfigRevision = uuid.NewString(), id, serviceID, revision
+	review.ReviewID, review.ProjectID, review.ConfigRevision = uuid.NewString(), id, revision
+	// Store the backend-first order regardless of checkbox click order.
+	for _, role := range []ServiceRole{ServiceRoleBackend, ServiceRoleWeb, ServiceRoleFrontend} {
+		for _, service := range p.Config.Services {
+			if service.Role == role && selected[service.ServiceID] {
+				review.ServiceIDs = append(review.ServiceIDs, service.ServiceID)
+			}
+		}
+	}
 	gitReviews.Lock()
 	defer gitReviews.Unlock()
 	for key, previous := range gitReviews.byID {
@@ -169,7 +196,7 @@ func PrepareGitDeployment(ctx context.Context, id, serviceID, branch, remote str
 	return review, nil
 }
 
-func ApplyGitDeployment(ctx context.Context, reviewID string, cb ApplicationCallbacks) error {
+func ApplyGitDeployment(ctx context.Context, reviewID string, cb ApplicationCallbacks) (result error) {
 	gitReviews.Lock()
 	review, ok := gitReviews.byID[reviewID]
 	delete(gitReviews.byID, reviewID)
@@ -189,59 +216,70 @@ func ApplyGitDeployment(ctx context.Context, reviewID string, cb ApplicationCall
 		token.Release()
 		return err
 	}
-	var selected *ServiceConfig
-	for i := range p.Config.Services {
-		if p.Config.Services[i].ServiceID == review.ServiceID {
-			selected = &p.Config.Services[i]
-			break
-		}
-	}
-	if selected == nil {
-		token.Release()
-		return fmt.Errorf("reviewed service was removed")
-	}
 	if review.Current == review.Incoming {
 		token.Release()
 		return nil
 	}
-	// Source checkout is updated once. Only the selected service is deployed.
-	// Development watchers of sibling services may see shared source changes.
-	if err = applyGitUpdate(ctx, review); err != nil {
-		token.Release()
-		return err
-	}
-	active := false
-	for _, state := range ListProjects() {
-		if state.ProjectID == review.ProjectID {
-			for _, service := range state.Services {
-				if service.ServiceID == review.ServiceID && service.Status == "running" {
-					active = true
-				}
-			}
+	defer func() {
+		status := "succeeded"
+		if result != nil {
+			status = "failed"
 		}
-	}
-	if selected.PreviewKind != "static" && active {
-		err = stopServiceAdmitted(review.ProjectID, review.ServiceID)
-	}
+		_ = core.RecordActivity("deployments", core.Activity{ProjectID: review.ProjectID, OperationID: review.ReviewID, Kind: "git", Status: status})
+	}()
+	// Fetch happened during review. Advance the shared checkout once, then
+	// deploy only the selected services in dependency order.
+	err = applyGitUpdate(ctx, review)
 	token.Release()
 	if err != nil {
 		return err
 	}
-	if selected.PreviewKind != "" {
-		op, err := BuildService(review.ProjectID, review.ServiceID, review.ConfigRevision)
-		if err != nil {
-			return err
+	for _, id := range review.ServiceIDs {
+		if err := deployGitService(ctx, review, id, cb); err != nil {
+			return fmt.Errorf("checkout updated to %s; deployment of %s failed: %w", review.Incoming, id, err)
 		}
-		if err = WaitForProjectOperation(ctx, op.ID); err != nil {
-			return err
-		}
-		_, err = StartPreview(review.ProjectID, review.ServiceID, review.ConfigRevision, cb.ConfirmHostWarning)
-		return err
-	}
-	if active {
-		return StartService(review.ProjectID, review.ServiceID, cb)
 	}
 	return nil
+}
+
+func deployGitService(ctx context.Context, review GitUpdate, id string, cb ApplicationCallbacks) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p, err := SnapshotProject(review.ProjectID)
+	if err != nil {
+		return err
+	}
+	if p.ConfigRevision != review.ConfigRevision {
+		return fmt.Errorf("settings changed since review")
+	}
+	for _, service := range p.Config.Services {
+		if service.ServiceID != id {
+			continue
+		}
+		active := managedServiceAvailable(review.ProjectID, p.RunID, id)
+		if service.PreviewKind != PreviewKindStatic && active {
+			if err := StopService(review.ProjectID, id); err != nil {
+				return err
+			}
+		}
+		if service.PreviewKind != "" {
+			op, err := BuildService(review.ProjectID, id, review.ConfigRevision)
+			if err != nil {
+				return err
+			}
+			if err := WaitForProjectOperation(ctx, op.ID); err != nil {
+				return err
+			}
+			_, err = StartPreview(review.ProjectID, id, review.ConfigRevision, cb.ConfirmHostWarning)
+			return err
+		}
+		if active {
+			return startService(review.ProjectID, id, review.ConfigRevision, cb, ctx)
+		}
+		return nil
+	}
+	return fmt.Errorf("selected service no longer exists")
 }
 
 func applyGitUpdate(ctx context.Context, reviewed GitUpdate) error {

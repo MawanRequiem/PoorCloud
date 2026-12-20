@@ -865,7 +865,7 @@ export namespace projects {
 	export class GitUpdate {
 	    reviewID: string;
 	    projectID: string;
-	    serviceID: string;
+	    serviceIDs: string[];
 	    configRevision: number;
 	    root: string;
 	    branch: string;
@@ -881,7 +881,7 @@ export namespace projects {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.reviewID = source["reviewID"];
 	        this.projectID = source["projectID"];
-	        this.serviceID = source["serviceID"];
+	        this.serviceIDs = source["serviceIDs"];
 	        this.configRevision = source["configRevision"];
 	        this.root = source["root"];
 	        this.branch = source["branch"];

@@ -204,7 +204,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [actionResults, setActionResults] = useState<projects.URLActionResult[]>([]);
   const [actionsBusy, setActionsBusy] = useState(false);
   const [actionError, setActionError] = useState("");
-  const [gitService, setGitService] = useState("");
+  const [gitServices, setGitServices] = useState<string[]>(() => project.config?.services?.slice(0,1).map(service=>service.serviceID) ?? []);
   const [gitBranch,setGitBranch] = useState("main");
   const [gitRemote,setGitRemote] = useState("origin");
   const [gitReview,setGitReview] = useState<projects.GitUpdate>();
@@ -212,7 +212,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [gitMessage,setGitMessage] = useState("");
   const reviewGit = async () => {
     setGitBusy(true);setGitMessage("");setGitReview(undefined);
-    try { setGitReview(await PrepareGitDeployment(project.projectID,gitService||project.config?.services?.[0]?.serviceID||"",gitBranch,gitRemote,project.configRevision)); }
+    try { setGitReview(await PrepareGitDeployment(project.projectID,gitServices,gitBranch,gitRemote,project.configRevision)); }
     catch(err){setGitMessage(String(err));}
     finally{setGitBusy(false);}
   };
@@ -584,12 +584,12 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
             {!!project.config?.services?.length && <section className="rounded-xl border border-line bg-surface p-4 space-y-3">
               <h3 className="font-semibold">Manual Git deployment</h3>
               <form className="grid gap-2 sm:grid-cols-3" onSubmit={e=>{e.preventDefault();void reviewGit();}}>
-                <label className="grid gap-1">Service<select className="panel-input" disabled={gitBusy} value={gitService||project.config?.services?.[0]?.serviceID} onChange={e=>{setGitReview(undefined);setGitService(e.target.value);}}>{project.config.services.map(service=><option key={service.serviceID}>{service.serviceID}</option>)}</select></label>
+                <fieldset disabled={gitBusy} className="grid gap-1"><legend>Services to deploy</legend>{project.config.services.map(service=><label key={service.serviceID} className="flex items-center gap-2"><input type="checkbox" checked={gitServices.includes(service.serviceID)} onChange={e=>{setGitReview(undefined);setGitServices(old=>e.target.checked?[...old,service.serviceID]:old.filter(id=>id!==service.serviceID));}}/>{service.serviceID}</label>)}</fieldset>
                 <label className="grid gap-1">Remote<input className="panel-input" required disabled={gitBusy} value={gitRemote} onChange={e=>{setGitReview(undefined);setGitRemote(e.target.value);}}/></label>
                 <label className="grid gap-1">Branch<input className="panel-input" required disabled={gitBusy} value={gitBranch} onChange={e=>{setGitReview(undefined);setGitBranch(e.target.value);}}/></label>
-                <button className="panel-button" disabled={gitBusy}>{gitBusy?'Working…':'Fetch and review'}</button>
+                <button className="panel-button" disabled={gitBusy||!gitServices.length}>{gitBusy?'Working…':'Fetch and review'}</button>
               </form>
-              {gitReview && <div className="space-y-2 border-t border-line pt-3"><p className="text-muted break-all">{gitReview.root} · {gitReview.branch}</p><p className="font-mono break-all">{gitReview.current} → {gitReview.incoming}</p><p className="text-warn-fg">Only a clean fast-forward checkout will be updated. Shared files and development watchers may affect other services. Only {gitReview.serviceID} will be built or restarted.</p><button type="button" className="panel-button panel-primary" disabled={gitBusy||gitReview.current===gitReview.incoming} onClick={()=>void deployGit()}>Approve pull and deploy</button></div>}
+              {gitReview && <div className="space-y-2 border-t border-line pt-3"><p className="text-muted break-all">{gitReview.root} · {gitReview.branch}</p><p className="font-mono break-all">{gitReview.current} → {gitReview.incoming}</p><p className="text-warn-fg">Only a clean fast-forward checkout will be updated. Shared files and development watchers may affect other services. Build and restart order: {gitReview.serviceIDs.join(', ')}.</p><button type="button" className="panel-button panel-primary" disabled={gitBusy||gitReview.current===gitReview.incoming} onClick={()=>void deployGit()}>Approve pull and deploy</button></div>}
               {gitMessage&&<p role="status" className="break-words">{gitMessage}</p>}
             </section>}
             {!!project.config?.urlActions?.length && <section className="rounded-xl border border-line bg-surface p-4 space-y-2">

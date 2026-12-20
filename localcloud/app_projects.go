@@ -476,8 +476,8 @@ func (a *App) DockerContainerAction(id, action string) error {
 	return projects.DockerContainerAction(a.appContext(), id, action)
 }
 
-func (a *App) PrepareGitDeployment(projectID, serviceID, branch, remote string, revision int64) (projects.GitUpdate, error) {
-	return projects.PrepareGitDeployment(a.appContext(), projectID, serviceID, branch, remote, revision)
+func (a *App) PrepareGitDeployment(projectID string, serviceIDs []string, branch, remote string, revision int64) (projects.GitUpdate, error) {
+	return projects.PrepareGitDeployment(a.appContext(), projectID, serviceIDs, branch, remote, revision)
 }
 
 func (a *App) ApplyGitDeployment(reviewID string) error {
