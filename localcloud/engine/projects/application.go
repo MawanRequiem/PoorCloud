@@ -52,6 +52,7 @@ type ApplicationCallbacks struct {
 	ConfirmHostWarning  func(message string) bool // nil for unattended launches
 	RetryFailedServices bool
 	ReuseBuildsOnly     bool // unattended recovery cannot authorize a build
+	BuildMissing        bool // explicitly approved setup build before startup
 	retryCount          int
 }
 
@@ -929,11 +930,18 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 	if err == nil && processFrontend != nil && !isDirectPublicBackendWithFrontend {
 		_, err = decision.ServiceBindings(config, false)
 	}
-	if err == nil && backend != nil && backend.PreviewKind == PreviewKindCommand {
-		err = checkConfiguredBuild(p, *backend)
-	}
-	if err == nil && !isDirectPublicBackendWithFrontend && frontend != nil && frontend.PreviewKind != "" {
-		err = checkConfiguredBuild(p, *frontend)
+	var buildServices []string
+	for _, service := range []*ServiceConfig{backend, frontend} {
+		if err != nil || service == nil || service.PreviewKind == "" || (service == frontend && isDirectPublicBackendWithFrontend) {
+			continue
+		}
+		if buildErr := checkConfiguredBuild(p, *service); buildErr != nil {
+			if cb.BuildMissing && !publish {
+				buildServices = append(buildServices, service.ServiceID)
+			} else {
+				err = buildErr
+			}
+		}
 	}
 	if err != nil {
 		registry.mu.Unlock()
@@ -963,6 +971,7 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 	p.RunConfig.ProjectPath, p.RunConfig.Port = primary.RootDir, primary.Port
 	p.RunConfig.MemoryMB, p.RunConfig.CPUCores, p.RunConfig.Runtime = primary.MemoryMB, primary.CPUCores, string(primary.Runtime)
 	p.publishPort = primary.Port
+	configRevision := p.ConfigRevision
 	registry.mu.Unlock()
 	registry.persistMu.Unlock()
 	defer finishApplicationStartup(projectID, runID, done, startupCancel)
@@ -985,6 +994,18 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 		endpointResolution, err = decision.ServiceBindings(config, false)
 		if err != nil {
 			return fail(err)
+		}
+	}
+	for _, serviceID := range buildServices {
+		if err := startupCtx.Err(); err != nil {
+			return fail(err)
+		}
+		build, err := BuildService(projectID, serviceID, configRevision)
+		if err == nil {
+			err = WaitForProjectOperation(startupCtx, build.ID)
+		}
+		if err != nil {
+			return fail(fmt.Errorf("build service %s: %w", serviceID, err))
 		}
 	}
 	// 1. Start backend and check local health

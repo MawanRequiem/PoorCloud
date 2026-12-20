@@ -315,7 +315,9 @@ func (a *App) StopPublishing(projectID string) error {
 // StartApplication launches a configured standalone service or ordered
 // frontend/backend pair and emits service-aware events.
 func (a *App) StartApplication(projectID string) error {
-	return projects.StartApplication(projectID, a.manualApplicationCallbacks())
+	cb := a.manualApplicationCallbacks()
+	cb.BuildMissing = true
+	return projects.StartApplication(projectID, cb)
 }
 
 func (a *App) StopApplication(projectID string) error {

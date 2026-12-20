@@ -289,6 +289,28 @@ func TestR04CancelPreviewWhileBackendChecksReadiness(t *testing.T) {
 	}
 }
 
+func TestR04ReviewedLaunchBuildsStaticBeforeStartingBackend(t *testing.T) {
+	r04Reset(t)
+	root := t.TempDir()
+	r04WriteContent(t, root, "FAIL")
+	id := r04Register(t, r04StaticConfig(t, root, true))
+	cb := ApplicationCallbacks{BuildMissing: true}
+	if err := StartApplication(id, cb); err == nil || !strings.Contains(err.Error(), "build") {
+		t.Fatalf("launch accepted a failed build: %v", err)
+	}
+	if service := r04ServiceState(t, id, "backend"); service.Status == "running" {
+		t.Fatal("failed build started the backend")
+	}
+	r04WriteContent(t, root, "A")
+	if err := StartApplication(id, cb); err != nil {
+		t.Fatal(err)
+	}
+	p := r04State(t, id)
+	if got := r04Get(t, p.GatewayURL, 200); got != "A" || p.TunnelURL != "" {
+		t.Fatalf("private launch did not serve the new build: %q, public URL %q", got, p.TunnelURL)
+	}
+}
+
 func TestR04StaticPairRoutingAndFailureRetainsPreview(t *testing.T) {
 	r04Reset(t)
 	root := t.TempDir()
