@@ -13,6 +13,10 @@ func (a *App) GetSystemInfo() core.SystemInfo {
 	return core.GetSystemInfo()
 }
 
+func (a *App) GetHostHistory() ([]core.HostDayRollup, error) {
+	return core.LoadHostHistory()
+}
+
 // DownloadBunPortable downloads bun portable into the app storage directory, emits progress, returns path to binary.
 func (a *App) DownloadBunPortable(_ string) (string, error) {
 	destDir, err := core.GetStorageDir()

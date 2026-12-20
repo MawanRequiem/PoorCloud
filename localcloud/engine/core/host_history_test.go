@@ -1,0 +1,40 @@
+package core
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestHostHistorySurvivesPartialWritesAndExpiresOldDays(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 1, 8, 12, 0, 0, 0, time.UTC)
+	cpu := 25.0
+	for _, at := range []time.Time{now.AddDate(0, 0, -7), now.Add(-2*time.Minute)} {
+		if err := appendHostHistory(dir, HostSample{Timestamp: at.UnixMilli(), CPUPercent: &cpu}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(dir, "2026-01-08.jsonl")
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"timestamp":`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendHostHistory(dir, HostSample{Timestamp: now.Add(-time.Minute).UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readHostHistory(dir, now)
+	if err != nil || len(got) != 1 || got[0].CPU.CoverageMS != 60_000 || got[0].CPU.Mean != 25 {
+		t.Fatalf("history: %+v, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "2026-01-01.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("expired history remains: %v", err)
+	}
+}

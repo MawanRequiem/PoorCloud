@@ -41,6 +41,8 @@ export function GetEngineStatus():Promise<Record<string, any>>;
 
 export function GetFrontendDeploymentStatus(arg1:string,arg2:string):Promise<vercel.VercelDeploymentStatus>;
 
+export function GetHostHistory():Promise<Array<core.HostDayRollup>>;
+
 export function GetHostSample():Promise<core.HostSample>;
 
 export function GetOperation(arg1:string):Promise<operations.OperationState>;

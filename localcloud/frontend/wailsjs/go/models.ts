@@ -180,6 +180,56 @@ export namespace core {
 		    return a;
 		}
 	}
+	export class MetricRollup {
+	    mean: number;
+	    peak: number;
+	    coverageMS: number;
+
+	    static createFrom(source: any = {}) {
+	        return new MetricRollup(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mean = source["mean"];
+	        this.peak = source["peak"];
+	        this.coverageMS = source["coverageMS"];
+	    }
+	}
+	export class HostDayRollup {
+	    dayStartMS: number;
+	    cpu: MetricRollup;
+	    memoryAvailable: MetricRollup;
+
+	    static createFrom(source: any = {}) {
+	        return new HostDayRollup(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.dayStartMS = source["dayStartMS"];
+	        this.cpu = this.convertValues(source["cpu"], MetricRollup);
+	        this.memoryAvailable = this.convertValues(source["memoryAvailable"], MetricRollup);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 
 	export class HostSample {
 	    timestamp: number;
@@ -201,6 +251,7 @@ export namespace core {
 	        this.memoryStatus = source["memoryStatus"];
 	    }
 	}
+
 
 
 

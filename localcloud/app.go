@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"localcloud/engine/core"
 	"localcloud/engine/process"
 	"localcloud/engine/projects"
 	"localcloud/engine/scanner"
@@ -39,6 +40,9 @@ func (a *App) appContext() context.Context {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	projects.SetRootContext(ctx)
+	go core.CollectHostHistory(ctx, func(err error) {
+		wailsRuntime.LogWarning(ctx, "Host history unavailable: "+err.Error())
+	})
 	projects.SetBuildLogPublisher(func(projectID, serviceID, operationID string, lines []string) {
 		entries := process.GetServiceLogs(projectID, serviceID)
 		if len(entries) > len(lines) {
