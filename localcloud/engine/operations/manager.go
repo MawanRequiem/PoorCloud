@@ -125,6 +125,27 @@ func (manager *Manager) Get(operationID string) (OperationState, error) {
 	return handle.Snapshot(), nil
 }
 
+// Wait returns the terminal result or cancels work when its waiter is canceled.
+func (manager *Manager) Wait(ctx context.Context, operationID string) error {
+	manager.mu.RLock()
+	handle := manager.operations[operationID]
+	manager.mu.RUnlock()
+	if handle == nil {
+		return fmt.Errorf("operation %s not found", operationID)
+	}
+	select {
+	case <-ctx.Done():
+		handle.Cancel()
+		return ctx.Err()
+	case <-handle.Done():
+		state := handle.Snapshot()
+		if state.Status == string(StatusSucceeded) {
+			return nil
+		}
+		return fmt.Errorf("operation %s: %s", state.Status, state.Message)
+	}
+}
+
 func (manager *Manager) Cancel(operationID string) error {
 	manager.mu.RLock()
 	handle := manager.operations[operationID]

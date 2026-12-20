@@ -6,7 +6,7 @@ import { FrontendConnection } from '../components/FrontendConnection';
 import { LangProvider } from '../i18n';
 import type { ProjectState } from '../types';
 import { core } from '../../wailsjs/go/models';
-import { BringOnline, ConsumeLoginLaunch, LoadConfig, RecoverProjects, SetLoginEnabled, ListProjects, ConnectFrontend, SyncFrontendDeployment } from '../../wailsjs/go/main/App';
+import { BringOnline, ConsumeLoginLaunch, LoadConfig, RecoverProjects, SaveConfig, SetLoginEnabled, ListProjects, ConnectFrontend, SyncFrontendDeployment } from '../../wailsjs/go/main/App';
 
 const events = new Map<string, (data: unknown) => void>();
 vi.mock('../../wailsjs/runtime/runtime', () => ({
@@ -20,7 +20,7 @@ vi.mock('../../wailsjs/go/main/App', () => ({
   GetSystemInfo: vi.fn(async () => ({ cpuCores: 8, totalRamMB: 16384, os: "linux", arch: "amd64" })),
   GetProjectLogs: vi.fn(async () => []), GetServiceLogs: vi.fn(async () => []),
   ListProjects: vi.fn(), BringOnline: vi.fn(), RecoverProjects: vi.fn(async () => ({})), ConsumeLoginLaunch: vi.fn(),
-  LoadConfig: vi.fn(async () => ({})),
+  LoadConfig: vi.fn(async () => ({})), SaveConfig: vi.fn(async () => {}), CancelRecovery: vi.fn(async () => {}),
   LoginEnabled: vi.fn(async () => false), SetLoginEnabled: vi.fn(async () => {}),
   ListConnections: vi.fn(async () => [{ provider: 'vercel', connectionID: 'v' }]),
   ConnectFrontend: vi.fn(async () => {}), SyncFrontendDeployment: vi.fn(async () => ({status:'READY'})),
@@ -37,6 +37,7 @@ const view = <StrictMode><LangProvider><App /></LangProvider></StrictMode>;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(LoadConfig).mockImplementation(async () => core.AppConfig.createFrom({revision: 1}));
   localStorage.clear();
   localStorage.setItem('lc-lang', 'en');
   vi.mocked(ListProjects).mockResolvedValue(projects as any);
@@ -46,7 +47,7 @@ beforeEach(() => {
 
 it('warns on measured RAM exhaustion without treating idle CPU as unknown', async () => {
   const config = core.AppConfig.createFrom({ hostProtection: {cpuWarningPercent: 80, memoryWarningPercent: 90} });
-  vi.mocked(LoadConfig).mockResolvedValueOnce(config).mockResolvedValueOnce(config);
+  vi.mocked(LoadConfig).mockResolvedValue(config);
   render(view);
   expect(await screen.findByText('RAM usage reached 90% warning threshold.')).toBeTruthy();
   expect(screen.queryByText(/CPU usage reached/)).toBeNull();
@@ -55,8 +56,8 @@ it('warns on measured RAM exhaustion without treating idle CPU as unknown', asyn
 it('remembers selection, reports failures and receives per-project updates', async () => {
   vi.mocked(BringOnline).mockResolvedValue({a:'', b:'Port busy'});
   render(view);
-  fireEvent.click(await screen.findByRole('checkbox', {name:/Select API for recovery/}));
-  fireEvent.click(screen.getByRole('checkbox', {name:/Select Web for recovery/}));
+  fireEvent.click(await screen.findByRole('checkbox', {name:/Select API for Bring online/}));
+  fireEvent.click(screen.getByRole('checkbox', {name:/Select Web for Bring online/}));
   expect(localStorage.getItem('lc-recovery-projects')).toBe('["a","b"]');
   fireEvent.click(screen.getByRole('checkbox', {name:/desktop login/i}));
   await waitFor(() => expect(SetLoginEnabled).toHaveBeenCalledWith(true));
@@ -68,12 +69,21 @@ it('remembers selection, reports failures and receives per-project updates', asy
   expect(screen.getByText(/Tunnel verified/)).toBeTruthy();
 });
 
+it('saves login membership without changing the manual selection', async () => {
+  render(view);
+  const priority = await screen.findByRole('combobox', {name:'Login priority for API'});
+  await waitFor(() => expect((priority as HTMLSelectElement).disabled).toBe(false));
+  fireEvent.change(priority, {target:{value:'critical'}});
+  await waitFor(() => expect(SaveConfig).toHaveBeenCalledWith(expect.objectContaining({recovery:{delaySeconds:0,projects:[{projectID:'a',priority:'critical'}]}})));
+  expect((screen.getByRole('checkbox', {name:/Select API for Bring online/}) as HTMLInputElement).checked).toBe(false);
+});
+
 it('waits for the registry before consuming login, filtering saved IDs and starting once', async () => {
   localStorage.setItem('lc-recovery-projects', '["gone","a","a"]');
   vi.mocked(ConsumeLoginLaunch).mockResolvedValue(true);
   render(view);
   expect(ConsumeLoginLaunch).not.toHaveBeenCalled();
-  await waitFor(() => expect(RecoverProjects).toHaveBeenCalledExactlyOnceWith(['a']));
+  await waitFor(() => expect(RecoverProjects).toHaveBeenCalledExactlyOnceWith());
   expect(ConsumeLoginLaunch).toHaveBeenCalledTimes(1);
   expect(BringOnline).not.toHaveBeenCalled();
   expect(localStorage.getItem('lc-recovery-projects')).toBe('["a"]');

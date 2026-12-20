@@ -58,6 +58,8 @@ For native Windows acceptance, build and run on Windows with WebView2, verify li
 
 - P03 in progress. CPU changes bind to project revision, application run and service run. Job Object and owned cgroup v2 writes check readback and attempt rollback; failed rollback marks enforcement unknown. Native Windows tests exercised updates, rejected reuse after stop, and covered config-write rollback without replacing either service. WSL exercised CPU quota file readback, not a delegated cgroup. Explicit service restart applies proposed settings to the selected command, requires an enforced result before saving, and restores the previous settings on failure. Project detail reviews current/proposed limits before offering live CPU apply or explicit service restart. Live memory and native Linux cgroup acceptance remain open.
 
+- P04 in progress. Login recovery reads membership, priority and delay from app config, separate from Bring online selection. It waits for readiness in priority order, reports per-project results, and supports cancellation. Existing manual selections are not automatically enrolled at login. Per-service retries, tray and single-instance acceptance remain open.
+
 ## Executor prompt
 
 Use the approved decisions and implement P01 only in the first increment. Read the dashboard, application shell, project detail, log terminal, generated bridge and recovery hook before editing. Start by adding an expandable paired-service test and a pin-through-navigation test. Preserve existing recovery consent and Vercel behavior. Label unavailable readings; never port simulated data. Reuse the log viewer and platform hooks. Run the commands above; capture both themes and document next pending package before asking to advance scope.

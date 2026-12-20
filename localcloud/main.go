@@ -43,6 +43,7 @@ func main() {
 		},
 		OnShutdown: func(ctx context.Context) {
 			// Stop all active runs on shutdown (starting, running, stopping, reconnecting)
+			app.CancelRecovery()
 			projects.ShutdownAllProjects()
 			process.CleanupZombies()
 		},

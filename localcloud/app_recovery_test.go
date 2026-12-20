@@ -1,9 +1,33 @@
 package main
 
 import (
-	"localcloud/engine/projects"
+	"context"
+	"reflect"
 	"testing"
+
+	"localcloud/engine/core"
+	"localcloud/engine/projects"
 )
+
+func TestRecoveryPriorityAndCancellation(t *testing.T) {
+	settings := core.RecoveryConfig{Projects: []core.RecoveryProject{
+		{ProjectID: "low", Priority: "low"}, {ProjectID: "high", Priority: "high"},
+		{ProjectID: "normal", Priority: "normal"}, {ProjectID: "critical", Priority: "critical"},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var attempted []string
+	results := runRecovery(ctx, settings, func(ctx context.Context, id string) error {
+		attempted = append(attempted, id)
+		if id == "high" {
+			cancel()
+		}
+		return ctx.Err()
+	})
+	if !reflect.DeepEqual(attempted, []string{"critical", "high"}) || results["critical"] != "" || results["high"] == "" || results["normal"] == "" || results["low"] == "" {
+		t.Fatalf("attempted=%v results=%v", attempted, results)
+	}
+}
 
 func TestAutomaticDeployRequiresFreshVerifiedTunnel(t *testing.T) {
 	const origin = "https://green-bird.trycloudflare.com"

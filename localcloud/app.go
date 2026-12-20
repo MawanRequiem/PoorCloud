@@ -12,10 +12,12 @@ import (
 
 // App struct
 type App struct {
-	ctx          context.Context
-	syncMu       sync.Mutex
-	hostDialogMu sync.Mutex
-	syncs        map[string]*frontendSync
+	ctx            context.Context
+	syncMu         sync.Mutex
+	hostDialogMu   sync.Mutex
+	recoveryMu     sync.Mutex
+	recoveryCancel context.CancelFunc
+	syncs          map[string]*frontendSync
 }
 
 // NewApp creates a new App application struct

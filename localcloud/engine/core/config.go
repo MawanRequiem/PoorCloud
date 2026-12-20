@@ -38,6 +38,16 @@ type ProviderConnection struct {
 	LastValidAt  int64  `json:"lastValidAt"`
 }
 
+type RecoveryProject struct {
+	ProjectID string `json:"projectID"`
+	Priority  string `json:"priority"`
+}
+
+type RecoveryConfig struct {
+	DelaySeconds int               `json:"delaySeconds"`
+	Projects     []RecoveryProject `json:"projects"`
+}
+
 type AppConfig struct {
 	SchemaVersion    int                  `json:"schemaVersion,omitempty"`
 	Revision         int64                `json:"revision,omitempty"`
@@ -48,6 +58,7 @@ type AppConfig struct {
 	WindowBounds     *WindowBounds        `json:"windowBounds,omitempty"`
 	Connections      []ProviderConnection `json:"connections,omitempty"`
 	HostProtection   *HostProtection      `json:"hostProtection,omitempty"`
+	Recovery         *RecoveryConfig      `json:"recovery,omitempty"`
 }
 
 var (
@@ -149,6 +160,23 @@ func SaveConfig(cfg *AppConfig) error {
 		return fmt.Errorf("configuration changed elsewhere; reload before saving")
 	}
 	candidate := *cfg
+	if recovery := candidate.Recovery; recovery != nil {
+		if recovery.DelaySeconds < 0 || recovery.DelaySeconds > 300 {
+			return fmt.Errorf("recovery delay must be between 0 and 300 seconds")
+		}
+		seen := make(map[string]bool, len(recovery.Projects))
+		for _, project := range recovery.Projects {
+			if project.ProjectID == "" || seen[project.ProjectID] {
+				return fmt.Errorf("recovery projects must have unique nonempty IDs")
+			}
+			seen[project.ProjectID] = true
+			switch project.Priority {
+			case "critical", "high", "normal", "low":
+			default:
+				return fmt.Errorf("invalid recovery priority %q", project.Priority)
+			}
+		}
+	}
 	if candidate.HostProtection != nil {
 		if err := candidate.HostProtection.Validate(); err != nil {
 			return err

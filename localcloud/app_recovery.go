@@ -1,11 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
-	"localcloud/engine/projects"
+	"slices"
 	"strings"
+	"time"
+
+	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"localcloud/engine/core"
+	"localcloud/engine/projects"
 )
 
 // BringOnline uses saved publishing modes only. One broken project must not block the rest.
@@ -13,9 +18,107 @@ func (a *App) BringOnline(ids []string) map[string]string {
 	return a.bringProjectsOnline(ids, a.confirmHostWarning)
 }
 
-// RecoverProjects starts saved projects without prompting for host overrides.
-func (a *App) RecoverProjects(ids []string) map[string]string {
-	return a.bringProjectsOnline(ids, nil)
+// RecoverProjects starts persisted recovery members, not the dashboard selection.
+func (a *App) RecoverProjects() (map[string]string, error) {
+	cfg, err := core.LoadConfig()
+	if err != nil || cfg.Recovery == nil {
+		return nil, err
+	}
+	a.recoveryMu.Lock()
+	if a.recoveryCancel != nil {
+		a.recoveryMu.Unlock()
+		return nil, fmt.Errorf("recovery is already running")
+	}
+	ctx, cancel := context.WithCancel(a.appContext())
+	a.recoveryCancel = cancel
+	a.recoveryMu.Unlock()
+	defer func() {
+		cancel()
+		a.recoveryMu.Lock()
+		a.recoveryCancel = nil
+		a.recoveryMu.Unlock()
+	}()
+	return runRecovery(ctx, *cfg.Recovery, a.recoverProject), nil
+}
+
+func (a *App) CancelRecovery() {
+	a.recoveryMu.Lock()
+	defer a.recoveryMu.Unlock()
+	if a.recoveryCancel != nil {
+		a.recoveryCancel()
+	}
+}
+
+func runRecovery(ctx context.Context, settings core.RecoveryConfig, start func(context.Context, string) error) map[string]string {
+	priority := map[string]int{"critical": 0, "high": 1, "normal": 2, "low": 3}
+	members := slices.Clone(settings.Projects)
+	slices.SortStableFunc(members, func(a, b core.RecoveryProject) int { return priority[a.Priority] - priority[b.Priority] })
+	if settings.DelaySeconds > 0 && len(members) > 0 {
+		timer := time.NewTimer(time.Duration(settings.DelaySeconds) * time.Second)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+	}
+	results := make(map[string]string, len(members))
+	for _, member := range members {
+		err := ctx.Err()
+		if err == nil {
+			err = start(ctx, member.ProjectID)
+		}
+		results[member.ProjectID] = ""
+		if err != nil {
+			results[member.ProjectID] = err.Error()
+		}
+	}
+	return results
+}
+
+func (a *App) recoverProject(ctx context.Context, id string) error {
+	p, err := projects.SnapshotProject(id)
+	if err != nil {
+		return err
+	}
+	if p.NeedsAttention {
+		return fmt.Errorf("review project settings: %s", p.AttentionReason)
+	}
+	if len(p.Config.Services) > 0 && (p.ProcessStatus == "stopped" || p.ProcessStatus == "failed") {
+		cb := a.applicationCallbacks()
+		start := projects.StartApplicationOperation
+		if p.Config.Publishing.Mode != projects.PublishingModeOff {
+			start = projects.PublishApplicationOperation
+		}
+		state, err := start(id, p.ConfigRevision, cb)
+		if err != nil {
+			return err
+		}
+		return projects.WaitForProjectOperation(ctx, state.ID)
+	}
+	if err := a.bringOnline(p, nil); err != nil {
+		return err
+	}
+	wait, cancel := context.WithTimeout(ctx, time.Duration(max(45, p.Config.Health.StartupSeconds))*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		p, err = projects.SnapshotProject(id)
+		if err != nil {
+			return err
+		}
+		if p.ProcessStatus == "running" && p.HealthStatus == "healthy" {
+			return nil
+		}
+		if p.ProcessStatus == "failed" || p.ProcessStatus == "stopped" || p.ProcessStatus == "stopping" || p.HealthStatus == "unhealthy" {
+			return fmt.Errorf("project did not become healthy (%s)", p.ProcessStatus)
+		}
+		select {
+		case <-wait.Done():
+			return fmt.Errorf("waiting for project readiness: %w", wait.Err())
+		case <-ticker.C:
+		}
+	}
 }
 
 func (a *App) bringProjectsOnline(ids []string, confirm func(string) bool) map[string]string {

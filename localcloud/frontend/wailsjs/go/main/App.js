@@ -22,6 +22,10 @@ export function CancelOperation(arg1) {
   return window['go']['main']['App']['CancelOperation'](arg1);
 }
 
+export function CancelRecovery() {
+  return window['go']['main']['App']['CancelRecovery']();
+}
+
 export function ConnectFrontend(arg1, arg2) {
   return window['go']['main']['App']['ConnectFrontend'](arg1, arg2);
 }
@@ -158,8 +162,8 @@ export function RecoverFrontendDeployment(arg1, arg2) {
   return window['go']['main']['App']['RecoverFrontendDeployment'](arg1, arg2);
 }
 
-export function RecoverProjects(arg1) {
-  return window['go']['main']['App']['RecoverProjects'](arg1);
+export function RecoverProjects() {
+  return window['go']['main']['App']['RecoverProjects']();
 }
 
 export function RegisterAndStartApplication(arg1, arg2) {

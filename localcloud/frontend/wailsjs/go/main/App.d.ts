@@ -19,6 +19,8 @@ export function CancelFrontendOperation(arg1:string):Promise<void>;
 
 export function CancelOperation(arg1:string):Promise<void>;
 
+export function CancelRecovery():Promise<void>;
+
 export function ConnectFrontend(arg1:string,arg2:projects.FrontendConfig):Promise<void>;
 
 export function ConnectProvider(arg1:string,arg2:string,arg3:string):Promise<core.ProviderConnection>;
@@ -87,7 +89,7 @@ export function PublishApplicationOperation(arg1:string,arg2:number):Promise<ope
 
 export function RecoverFrontendDeployment(arg1:string,arg2:string):Promise<projects.FrontendDeployment>;
 
-export function RecoverProjects(arg1:Array<string>):Promise<Record<string, string>>;
+export function RecoverProjects():Promise<Record<string, string>>;
 
 export function RegisterAndStartApplication(arg1:scanner.ApplicationScanResult,arg2:projects.ProjectConfig):Promise<string>;
 

@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"context"
 	"fmt"
 	"sync/atomic"
 
@@ -66,6 +67,10 @@ func InstallRuntimeOperation(catalogID string, onComplete func(operations.Operat
 		}
 	}()
 	return handle.Snapshot(), nil
+}
+
+func WaitForProjectOperation(ctx context.Context, operationID string) error {
+	return projectOperations.Wait(ctx, operationID)
 }
 
 func GetProjectOperation(operationID string) (operations.OperationState, error) {
