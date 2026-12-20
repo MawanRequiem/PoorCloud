@@ -2,6 +2,7 @@
 # package_deb.sh - Package Wails localcloud app into a .deb file for Ubuntu/Debian
 
 set -e
+umask 022
 
 # Move to the root of the localcloud project
 cd "$(dirname "$0")/.."
@@ -17,6 +18,7 @@ if [ ! -f build/bin/localcloud ]; then
 fi
 DEB_DIR=$(mktemp -d)
 trap 'rm -rf "$DEB_DIR"' EXIT
+chmod 755 "$DEB_DIR"
 mkdir -p "$DEB_DIR"/DEBIAN
 mkdir -p "$DEB_DIR"/usr/bin
 mkdir -p "$DEB_DIR"/usr/share/applications
@@ -24,8 +26,8 @@ mkdir -p "$DEB_DIR"/usr/share/pixmaps
 
 # 3. Copy files
 echo "Copying compiled binary and assets..."
-cp build/bin/localcloud "$DEB_DIR"/usr/bin/localcloud
-cp build/appicon.png "$DEB_DIR"/usr/share/pixmaps/localcloud.png
+install -m755 build/bin/localcloud "$DEB_DIR"/usr/bin/localcloud
+install -m644 build/appicon.png "$DEB_DIR"/usr/share/pixmaps/localcloud.png
 
 # 4. Generate Debian Control File
 echo "Generating DEBIAN/control file..."
