@@ -86,7 +86,9 @@ Section
 
     SetOutPath $INSTDIR
 
+    ClearErrors
     !insertmacro wails.files
+    IfErrors appInUse
 
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
@@ -95,14 +97,23 @@ Section
     !insertmacro wails.associateCustomProtocols
 
     !insertmacro wails.writeUninstaller
+    Goto done
+
+    appInUse:
+        SetErrorLevel 1
+        IfSilent +2
+        MessageBox MB_OK|MB_ICONEXCLAMATION "Could not replace PoorCloud. Quit the running app and check installation folder permissions."
+        Abort
+    done:
 SectionEnd
 
 Section "uninstall"
     !insertmacro wails.setShellContext
 
-    RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
-
-    RMDir /r $INSTDIR
+    # Delete only installer-owned files, never user data or unknown files.
+    ClearErrors
+    Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    IfErrors appInUse
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
@@ -111,4 +122,12 @@ Section "uninstall"
     !insertmacro wails.unassociateCustomProtocols
 
     !insertmacro wails.deleteUninstaller
+    RMDir "$INSTDIR"
+    Goto done
+
+    appInUse:
+        SetErrorLevel 1
+        IfSilent +2
+        MessageBox MB_OK|MB_ICONEXCLAMATION "Close PoorCloud before uninstalling. No user files were removed."
+    done:
 SectionEnd

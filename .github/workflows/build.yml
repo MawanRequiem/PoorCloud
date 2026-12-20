@@ -113,7 +113,12 @@ jobs:
           RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
         run: |
           cd localcloud
-          wails build -tags webkit2_41 -clean -ldflags "-X localcloud/engine/core.InstalledVersion=${GITHUB_REF_NAME} -X localcloud/engine/core.ReleasePublicKey=${RELEASE_PUBLIC_KEY}"
+          version=dev
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a numeric release tag' >&2; exit 1; }
+            version=$GITHUB_REF_NAME
+          fi
+          wails build -tags webkit2_41 -clean -ldflags "-X localcloud/engine/core.InstalledVersion=${version} -X localcloud/engine/core.ReleasePublicKey=${RELEASE_PUBLIC_KEY}"
 
       - name: Package Debian release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -151,7 +156,17 @@ jobs:
           RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
         run: |
           cd localcloud
-          wails build -clean -nsis -ldflags "-X localcloud/engine/core.InstalledVersion=$env:GITHUB_REF_NAME -X localcloud/engine/core.ReleasePublicKey=$env:RELEASE_PUBLIC_KEY"
+          $version = 'dev'
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected a numeric release tag' }
+            $version = $env:GITHUB_REF_NAME
+            $config = Get-Content wails.json -Raw | ConvertFrom-Json
+            if ($null -eq $config.info) { $config | Add-Member -NotePropertyName info -NotePropertyValue ([pscustomobject]@{}) -Force }
+            $config.info | Add-Member -NotePropertyName productVersion -NotePropertyValue ($version.Substring(1)) -Force
+            [IO.File]::WriteAllText((Resolve-Path wails.json).Path, ($config | ConvertTo-Json -Depth 20))
+          }
+          wails build -clean -nsis -ldflags "-X localcloud/engine/core.InstalledVersion=$version -X localcloud/engine/core.ReleasePublicKey=$env:RELEASE_PUBLIC_KEY"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path build/bin/localcloud.exe -DestinationPath build/bin/poorcloud-windows-amd64.zip
 
       - name: Upload artifact
