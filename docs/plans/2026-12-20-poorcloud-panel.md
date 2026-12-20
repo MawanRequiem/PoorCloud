@@ -60,6 +60,8 @@ For native Windows acceptance, build and run on Windows with WebView2, verify li
 
 - P04 in progress. Login recovery reads membership, priority and delay from app config, separate from Bring online selection. It waits for readiness in priority order, reports per-project results, and supports cancellation. Existing manual selections are not automatically enrolled at login. Previously ready dev services started by login recovery can retry after exit with bounded backoff. Intentional stop suppresses pending retry; native Windows regression verifies sibling preservation. Wails single-instance integration is enabled on Windows and Linux. Native single-instance acceptance and tray remain open.
 
+- P05 in progress. Process output masks known secrets before truncation and buffering. Host rollup logic weights readings by observed time, excludes gaps and missing values, and avoids double-counting clock rollbacks. Durable collection, service rollups, rotated logs, and event/deployment journals remain open.
+
 ## Executor prompt
 
 Use the approved decisions and implement P01 only in the first increment. Read the dashboard, application shell, project detail, log terminal, generated bridge and recovery hook before editing. Start by adding an expandable paired-service test and a pin-through-navigation test. Preserve existing recovery consent and Vercel behavior. Label unavailable readings; never port simulated data. Reuse the log viewer and platform hooks. Run the commands above; capture both themes and document next pending package before asking to advance scope.
