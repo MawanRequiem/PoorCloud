@@ -114,7 +114,13 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
     setError('');
     try {
       const id = saved || await SaveApplication(scan.rootDir, projects.ProjectConfig.createFrom({
-        services, publishing:{mode:linked?'temporary':'off',target:backendOnly?'api':'site'},
+        services: services.map(service => service.recipe ? service : projects.ServiceConfig.createFrom({
+          ...service,
+          devCommand: service.devCommand?.executable.trim() ? service.devCommand : undefined,
+          buildCommand: service.buildCommand?.executable.trim() ? service.buildCommand : undefined,
+          previewCommand: service.previewCommand?.executable.trim() ? service.previewCommand : undefined,
+        })),
+        publishing:{mode:linked?'temporary':'off',target:backendOnly?'api':'site'},
         backendEndpoint:linked?{mode:'tunnel',tunnelMode:'temporary',gatewayMode:'direct',apiPrefix:'/api'}:undefined,
         frontend:linked?{...vercel,target:'preview',requestMode:'browser',autoSync:false}:undefined,
       }));
@@ -161,8 +167,22 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
           <label className="grid gap-1">Port<input className="panel-input" type="number" required min={1025} max={65535} value={service.port||''} onChange={e=>update(index,{port:e.target.valueAsNumber})}/></label>
           <label className="grid gap-1">CPU cores<input className="panel-input" type="number" required min={0.01} max={128} step="any" value={service.cpuCores||''} onChange={e=>update(index,{cpuCores:e.target.valueAsNumber})}/></label>
           <label className="grid gap-1">RAM (MB)<input className="panel-input" type="number" required min={1} max={1048576} value={service.memoryMB||''} onChange={e=>update(index,{memoryMB:e.target.valueAsNumber})}/></label>
-          <label className="grid gap-1">{text('Deployment','Deployment')}<select className="panel-input" value={service.previewKind??''} onChange={e=>update(index,{previewKind:e.target.value})}><option value="">Development</option>{service.role!=='backend'&&service.outputDir&&<option value="static">Static hosting</option>}{supportsProduction(service)&&<option value="command">Production server</option>}</select></label>
-          {service.recipe ? <p className="text-muted sm:col-span-2">Recipe: {service.recipe.id} · {[service.recipe.devScript,service.recipe.buildScript,service.recipe.previewScript].filter(Boolean).join(' / ')} <button type="button" className="panel-button ml-2" onClick={()=>update(index,{recipe:undefined,runtime:'custom',previewKind:'',devCommand:projects.StructuredCommand.createFrom({executable:'',args:[]})})}>{text('Use custom command','Gunakan perintah kustom')}</button></p> : <div className="grid gap-2 sm:col-span-2"><label className="grid gap-1">{text('Start executable','Executable mulai')}<input className="panel-input" required value={service.devCommand?.executable??''} onChange={e=>update(index,{devCommand:projects.StructuredCommand.createFrom({executable:e.target.value,args:service.devCommand?.args??[]})})}/></label><label className="grid gap-1">{text('Arguments (one per line)','Argumen (satu per baris)')}<textarea className="panel-input" rows={3} value={service.devCommand?.args?.join('\n')??''} onChange={e=>update(index,{devCommand:projects.StructuredCommand.createFrom({executable:service.devCommand?.executable??'',args:e.target.value ? e.target.value.split('\n') : []})})}/></label></div>}
+          <label className="grid gap-1">Deployment<select className="panel-input" value={service.previewKind??''} onChange={e=>update(index,{previewKind:e.target.value})}>
+            <option value="">{service.recipe ? text('Development','Pengembangan') : text('Custom command','Perintah kustom')}</option>
+            {service.role!=='backend'&&(!service.recipe||service.recipe.buildScript)&&<option value="static">{text('Static hosting','Hosting statis')}</option>}
+            {(!service.recipe||supportsProduction(service))&&<option value="command">{text('Production server','Server produksi')}</option>}
+          </select></label>
+          {service.recipe ? <p className="text-muted sm:col-span-2">Recipe: {service.recipe.id} · {[service.recipe.devScript,service.recipe.buildScript,service.recipe.previewScript].filter(Boolean).join(' / ')} <button type="button" className="panel-button ml-2" onClick={()=>update(index,{recipe:undefined,runtime:'custom',previewKind:''})}>{text('Use custom command','Gunakan perintah kustom')}</button></p> :
+            (service.previewKind === 'static' ? ['buildCommand'] as const : service.previewKind === 'command' ? ['buildCommand', 'previewCommand'] as const : ['devCommand'] as const).map(key => {
+              const command = service[key];
+              const label = key === 'buildCommand' ? text('Build','Build') : key === 'previewCommand' ? text('Production','Produksi') : text('Start','Mulai');
+              const setCommand = (executable: string, args?: string[]) => update(index,{[key]:projects.StructuredCommand.createFrom({executable,args})});
+              return <fieldset key={key} className="grid min-w-0 gap-2 sm:col-span-2">
+                <legend className="font-medium">{text(`${label} command`,`Perintah ${label.toLowerCase()}`)}</legend>
+                <label className="grid gap-1">{text(`${label} executable`,`Executable ${label.toLowerCase()}`)}<input className="panel-input" required value={command?.executable??''} onChange={e=>setCommand(e.target.value,command?.args)}/></label>
+                <label className="grid gap-1">{text('Arguments (one per line)','Argumen (satu per baris)')}<textarea className="panel-input" rows={3} value={command?.args?.join('\n')??''} onChange={e=>setCommand(command?.executable??'',e.target.value ? e.target.value.split('\n') : undefined)}/></label>
+              </fieldset>;
+            })}
           {service.previewKind==='static'&&<label className="grid gap-1 sm:col-span-2">{text('Build output folder','Folder hasil build')}<input className="panel-input" required value={service.outputDir??''} onChange={e=>update(index,{outputDir:e.target.value})}/></label>}
         </fieldset>)}
         {services.length===1 && !saved && <button type="button" className="panel-button" disabled={busy} onClick={()=>void addService()}>{text('Add separate service folder','Tambah folder layanan terpisah')}</button>}
