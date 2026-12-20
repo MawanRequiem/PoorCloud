@@ -7,6 +7,22 @@ import (
 	"time"
 )
 
+func TestHostHistoryDoesNotGrowPastDailyBudget(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2026, 1, 8, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(dir, "2026-01-08.jsonl")
+	if err := os.WriteFile(path, make([]byte, maxHostDayBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendHostHistory(dir, HostSample{Timestamp: at.UnixMilli()}); err == nil {
+		t.Fatal("write beyond daily storage budget succeeded")
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() != maxHostDayBytes {
+		t.Fatalf("rejected append changed history: %v, %v", info, err)
+	}
+}
+
 func TestHostHistorySurvivesPartialWritesAndExpiresOldDays(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 1, 8, 12, 0, 0, 0, time.UTC)
