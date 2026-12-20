@@ -278,7 +278,17 @@ func deployGitService(ctx context.Context, review GitUpdate, id string, cb Appli
 		if service.ServiceID != id {
 			continue
 		}
-		active := managedServiceAvailable(review.ProjectID, p.RunID, id)
+		registry.mu.RLock()
+		current := registry.projects[review.ProjectID]
+		var run *managedService
+		if current != nil && current.RunID == p.RunID {
+			run = current.serviceRuns[id]
+		}
+		active := run != nil && run.status == "running" && !run.stopping
+		// Startup failure cleans up the process but retains its error. An
+		// explicit retry may restart that service, not a healthy sibling.
+		retry := run != nil && !run.stopping && (run.status == "failed" || run.status == "stopped" && run.errText != "")
+		registry.mu.RUnlock()
 		if service.PreviewKind != PreviewKindStatic && active {
 			if err := StopService(review.ProjectID, id); err != nil {
 				return err
@@ -295,7 +305,7 @@ func deployGitService(ctx context.Context, review GitUpdate, id string, cb Appli
 			_, err = startPreview(ctx, review.ProjectID, id, review.ConfigRevision, cb.ConfirmHostWarning, false)
 			return err
 		}
-		if active {
+		if active || retry {
 			return startService(review.ProjectID, id, review.ConfigRevision, cb, ctx)
 		}
 		return nil

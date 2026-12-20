@@ -135,6 +135,17 @@ func TestGitDeploymentRetriesCheckedOutRevision(t *testing.T) {
 	if got := r04Get(t, preview.URL, 200); got != "A" {
 		t.Fatalf("backend failure replaced previous frontend: %q", got)
 	}
+	commit("RECOVERED")
+	coordinated, err = PrepareGitDeployment(ctx, id, []string{"static", "backend"}, "main", "origin", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyGitDeployment(ctx, coordinated.ReviewID, ApplicationCallbacks{}); err != nil {
+		t.Fatalf("coordinated retry could not recover failed backend: %v", err)
+	}
+	if got := r04Get(t, preview.URL, 200); got != "RECOVERED" {
+		t.Fatalf("retry did not replace frontend after backend recovery: %q", got)
+	}
 }
 
 func TestGitDeploymentRequiresReviewedFastForward(t *testing.T) {
