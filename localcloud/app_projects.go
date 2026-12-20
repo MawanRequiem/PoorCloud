@@ -416,9 +416,23 @@ func (a *App) SaveApplication(root string, cfg projects.ProjectConfig) (string, 
 	if err != nil {
 		return "", err
 	}
-	// Only the scanned workspace grants root authorization. Do not accept
-	// an expanded root list from the webview on initial import.
+	cfg.Run.ProjectPath = scan.RootDir
+	// Outside roots may only come from the separate native folder picker.
+	a.importRootMu.Lock()
+	defer a.importRootMu.Unlock()
 	cfg.AuthorizedRoots = nil
+	if a.importRoot != "" {
+		for _, service := range cfg.Services {
+			if service.RootDir == a.importRoot {
+				cfg.AuthorizedRoots = []string{a.importRoot}
+				break
+			}
+		}
+	}
+	for i := range cfg.Services {
+		cfg.Services[i].BindAddress = "127.0.0.1"
+		cfg.Services[i].PublicBindConfirmed = false
+	}
 	cfg, err = projects.PrepareApplicationConfig(scan, cfg)
 	if err != nil {
 		return "", err
@@ -426,7 +440,11 @@ func (a *App) SaveApplication(root string, cfg projects.ProjectConfig) (string, 
 	if err := a.preparePublishing(&cfg); err != nil {
 		return "", err
 	}
-	return projects.RegisterApplicationWithConfig(scan, cfg)
+	id, err := projects.RegisterApplicationWithConfig(scan, cfg)
+	if err == nil {
+		a.importRoot = ""
+	}
+	return id, err
 }
 
 // RegisterAndStartApplication is the application-oriented counterpart to the

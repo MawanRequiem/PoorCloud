@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { PickDirectory, ScanApplication, SaveApplication, StartApplication } from '../../wailsjs/go/main/App';
+import { ListConnections, PickDirectory, PickImportService, ScanApplication, SaveApplication, StartApplication } from '../../wailsjs/go/main/App';
 import { OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime';
-import { projects, type scanner } from '../../wailsjs/go/models';
+import { projects, type core, type scanner } from '../../wailsjs/go/models';
 import { useDialogFocus } from '../lib/useDialogFocus';
 import { useLang } from '../i18n';
 
@@ -17,6 +17,17 @@ export function AddProjectModal({open, ...props}: Props) {
   return open ? <ImportDialog {...props} /> : null;
 }
 
+function serviceDraft(candidate: scanner.ServiceCandidate) {
+  return projects.ServiceConfig.createFrom({
+    ...candidate, devCommand: candidate.recipe ? undefined : candidate.devCommand,
+    buildCommand: candidate.recipe ? undefined : candidate.buildCommand,
+    previewCommand: candidate.recipe ? undefined : candidate.previewCommand,
+    previewKind: candidate.previewKind === 'static' ? 'static' : candidate.previewKind === 'command' && (candidate.previewCommand || candidate.recipe?.previewScript) ? 'command' : '',
+    runtimeKind: 'native', bindAddress: '127.0.0.1', memoryMB: 512, cpuCores: 1,
+    health: {path: '/', expectedStatus: 200, startupSeconds: 45},
+  });
+}
+
 function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>) {
   const {lang, t} = useLang();
   const text = (en: string, id: string) => lang === 'id' ? id : en;
@@ -28,6 +39,10 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
   const [review, setReview] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
+  const [connections, setConnections] = useState<core.ProviderConnection[]>();
+  const [vercel, setVercel] = useState({connectionID: '', projectID: '', teamID: '', envKey: 'NEXT_PUBLIC_API_URL'});
+  const backendOnly = services.length === 1 && services[0].role === 'backend';
+  const linked = backendOnly && !!vercel.connectionID;
   useDialogFocus(dialog, () => { if (!busy) onClose(); });
   useEffect(() => { dialog.current?.showModal(); }, []);
 
@@ -41,10 +56,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
       setRoot(folder);
       setScan(result);
       setReview(false);
-      setServices(result.services.map(candidate => projects.ServiceConfig.createFrom({
-        ...candidate, runtimeKind:'native', bindAddress:'127.0.0.1', memoryMB:512, cpuCores:1,
-        health:{path:'/',expectedStatus:200,startupSeconds:45},
-      })));
+      setServices(result.services.map(serviceDraft));
     } catch (err) { setError(String(err)); }
     finally { setBusy(false); }
   };
@@ -53,21 +65,43 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
     OnFileDrop((_x, _y, paths) => { if (paths[0]) void discover(false, paths[0]); }, true);
     return () => OnFileDropOff();
   }, [scan, busy]);
+  const addService = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const extra = await PickImportService();
+      if (!extra) return;
+      const next = serviceDraft(extra.services[0]);
+      const first = services[0];
+      if (next.rootDir === first.rootDir) throw new Error('Choose a different service folder.');
+      const firstRole = first.role === 'backend' ? 'backend' : 'frontend';
+      const secondRole = firstRole === 'backend' ? 'frontend' : 'backend';
+      const port = next.port === first.port ? (first.port === 65535 ? 65534 : first.port + 1) : next.port;
+      setServices([
+        projects.ServiceConfig.createFrom({...first, serviceID:firstRole, role:firstRole}),
+        projects.ServiceConfig.createFrom({...next, serviceID:secondRole, role:secondRole, port}),
+      ]);
+      setReview(false);
+    } catch (err) { setError(String(err)); }
+    finally { setBusy(false); }
+  };
+
   const save = async (launch: boolean) => {
     if (!scan || !services.length || busy) return;
     setBusy(true);
     setError('');
     try {
       const id = saved || await SaveApplication(scan.rootDir, projects.ProjectConfig.createFrom({
-        services, publishing:{mode:'off',target:services.some(s=>s.role==='backend') && !services.some(s=>s.role==='frontend') ? 'api' : 'site'},
+        services, publishing:{mode:linked?'temporary':'off',target:backendOnly?'api':'site'},
+        backendEndpoint:linked?{mode:'tunnel',tunnelMode:'temporary',gatewayMode:'direct',apiPrefix:'/api'}:undefined,
+        frontend:linked?{...vercel,target:'preview',requestMode:'browser',autoSync:false}:undefined,
       }));
       setSaved(id);
-      onComplete();
       if (launch) await StartApplication(id);
       onComplete();
       onViewProject?.(id);
       onClose();
-    } catch (err) { setError(String(err)); }
+    } catch (err) { setError(String(err)); onComplete(); }
     finally { setBusy(false); }
   };
   const update = (index: number, patch: Partial<projects.ServiceConfig>) => {
@@ -100,7 +134,17 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
           {service.recipe ? <p className="text-muted sm:col-span-2">Recipe: {service.recipe.id} · {[service.recipe.devScript,service.recipe.buildScript,service.recipe.previewScript].filter(Boolean).join(' / ')} <button type="button" className="panel-button ml-2" onClick={()=>update(index,{recipe:undefined,runtime:'custom',devCommand:projects.StructuredCommand.createFrom({executable:'',args:[]})})}>{text('Use custom command','Gunakan perintah kustom')}</button></p> : <div className="grid gap-2 sm:col-span-2"><label className="grid gap-1">{text('Start executable','Executable mulai')}<input className="panel-input" required value={service.devCommand?.executable??''} onChange={e=>update(index,{devCommand:projects.StructuredCommand.createFrom({executable:e.target.value,args:service.devCommand?.args??[]})})}/></label><label className="grid gap-1">{text('Arguments (one per line)','Argumen (satu per baris)')}<textarea className="panel-input" rows={3} value={service.devCommand?.args?.join('\n')??''} onChange={e=>update(index,{devCommand:projects.StructuredCommand.createFrom({executable:service.devCommand?.executable??'',args:e.target.value ? e.target.value.split('\n') : []})})}/></label></div>}
           {service.previewKind==='static'&&<label className="grid gap-1 sm:col-span-2">{text('Build output folder','Folder hasil build')}<input className="panel-input" required value={service.outputDir??''} onChange={e=>update(index,{outputDir:e.target.value})}/></label>}
         </fieldset>)}
-        {review&&<section className="rounded-lg border border-line p-3 space-y-2"><h3 className="font-semibold">{text('Review execution','Tinjau eksekusi')}</h3><p>{services.length} services · {totals.cpu} CPU · {totals.ram} MB RAM</p><p className="text-muted">{text('Private loopback only. No public tunnel or provider changes. Development commands run only if you approve launch. Build static or production artifacts from Project Detail after saving.', 'Hanya loopback privat. Tidak ada tunnel publik atau perubahan provider. Perintah pengembangan dijalankan hanya dengan persetujuan. Build artefak statis atau produksi dari Detail Proyek setelah menyimpan.')}</p></section>}
+        {services.length===1 && !saved && <button type="button" className="panel-button" disabled={busy} onClick={()=>void addService()}>{text('Add separate service folder','Tambah folder layanan terpisah')}</button>}
+        {backendOnly && <details className="rounded-lg border border-line p-3" onToggle={e=>{
+          if(e.currentTarget.open && !connections) ListConnections().then(items=>setConnections((items??[]).filter(item=>item.provider==='vercel'))).catch(err=>setError(String(err)));
+        }}>
+          <summary className="cursor-pointer">Link existing Vercel frontend</summary>
+          <fieldset disabled={busy||!!saved} className="mt-3 grid gap-2 sm:grid-cols-2" onChange={()=>setReview(false)}>
+            <label className="grid gap-1">Vercel connection<select className="panel-input" value={vercel.connectionID} onChange={e=>setVercel({...vercel,connectionID:e.target.value})}><option value="">No connection</option>{connections?.map(item=><option key={item.connectionID} value={item.connectionID}>{item.displayName}</option>)}</select></label>
+            {linked && <><label className="grid gap-1">Vercel project ID<input className="panel-input" required value={vercel.projectID} onChange={e=>setVercel({...vercel,projectID:e.target.value})}/></label><label className="grid gap-1">Team ID (optional)<input className="panel-input" value={vercel.teamID} onChange={e=>setVercel({...vercel,teamID:e.target.value})}/></label><label className="grid gap-1">Preview environment key<input className="panel-input" required value={vercel.envKey} onChange={e=>setVercel({...vercel,envKey:e.target.value})}/></label></>}
+          </fieldset>
+        </details>}
+        {review&&<section className="rounded-lg border border-line p-3 space-y-2"><h3 className="font-semibold">{text('Review execution','Tinjau eksekusi')}</h3><p>{services.length} services · {totals.cpu} CPU · {totals.ram} MB RAM</p><ul className="space-y-1">{services.map(service=><li key={service.serviceID} className="break-all font-mono">{service.serviceID}: {service.recipe ? `${service.recipe.id} ${service.recipe.devScript??''}` : JSON.stringify([service.devCommand?.executable,...(service.devCommand?.args??[])])}</li>)}</ul><p className="text-muted">{text('Launch privately on loopback. No public tunnel or provider changes occur during setup. Build static or production artifacts from Project Detail after saving.', 'Mulai privat di loopback. Penyiapan tidak membuat tunnel publik atau perubahan provider. Build artefak dari Detail Proyek setelah menyimpan.')}</p>{linked && <p className="text-warn-fg">Saved for later: publish API through a Quick Tunnel and link Vercel preview project {vercel.projectID}. Both require separate actions.</p>}</section>}
         <div className="flex flex-wrap gap-2"><button type="button" className="panel-button" disabled={busy||!!saved} onClick={()=>{setScan(undefined);setReview(false);}}>{t.back}</button>{!review?<button className="panel-button panel-primary" disabled={busy}>{text('Review configuration','Tinjau konfigurasi')}</button>:<><button type="button" className="panel-button" disabled={busy} onClick={()=>void save(false)}>{text('Save only','Simpan saja')}</button><button type="button" className="panel-button panel-primary" disabled={busy||!canStart||services.some(s=>s.previewKind==='command')} onClick={()=>void save(true)}>{busy?text('Working…','Memproses…'):text('Approve private launch','Setujui mulai privat')}</button></>}</div>
       </form>}
       {error&&<p role="alert" className="break-words text-bad-fg">{error}</p>}

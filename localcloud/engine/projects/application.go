@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -113,11 +114,21 @@ func PrepareApplicationConfig(scan *scanner.ApplicationScanResult, cfg ProjectCo
 		return cfg, fmt.Errorf("application scan found no services")
 	}
 	authorizedRoots := append([]string(nil), cfg.AuthorizedRoots...)
-	for _, service := range cfg.Services {
-		if !pathEqualOrWithin(scan.RootDir, service.RootDir) && !authorizedRootContains(cfg.AuthorizedRoots, service.RootDir) {
+	for i := range cfg.Services {
+		service := &cfg.Services[i]
+		root, err := filepath.EvalSymlinks(service.RootDir)
+		if err != nil {
+			return ProjectConfig{}, fmt.Errorf("resolve service %s root: %w", service.ServiceID, err)
+		}
+		root, err = filepath.Abs(root)
+		if err != nil {
+			return ProjectConfig{}, err
+		}
+		if !pathEqualOrWithin(scan.RootDir, root) && !authorizedRootContains(cfg.AuthorizedRoots, root) {
 			return ProjectConfig{}, fmt.Errorf("service %s root is outside the selected workspace; select its folder explicitly", service.ServiceID)
 		}
-		authorizedRoots = append(authorizedRoots, service.RootDir)
+		service.RootDir = root
+		authorizedRoots = append(authorizedRoots, root)
 	}
 	authorizedRoots = append(authorizedRoots, scan.RootDir)
 	cfg.AuthorizedRoots = authorizedRoots

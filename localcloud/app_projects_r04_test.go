@@ -58,6 +58,51 @@ func TestSaveApplicationNeverExecutesOrGrantsOutsideRoots(t *testing.T) {
 	}
 }
 
+func TestSaveApplicationConsumesSeparatelyApprovedRoot(t *testing.T) {
+	storage := t.TempDir()
+	core.SetStorageDir(storage)
+	t.Cleanup(core.ResetStorageDir)
+	projects.ResetForTesting(storage)
+	root, second := t.TempDir(), t.TempDir()
+	for _, dir := range []string{root, second} {
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"fixture","scripts":{"dev":"node index.js"}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	primary, err := scanner.ScanApplication(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra, err := scanner.ScanApplication(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{importRoot: extra.Services[0].RootDir}
+	primary.Services[0].Role, primary.Services[0].ServiceID = "frontend", "frontend"
+	extra.Services[0].Role, extra.Services[0].ServiceID, extra.Services[0].Port = "backend", "backend", 4080
+	primary.Services = append(primary.Services, extra.Services[0])
+	cfg, err := projects.PrepareApplicationConfig(primary, projects.ProjectConfig{AuthorizedRoots: []string{app.importRoot}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Services[0].BindAddress = "0.0.0.0"
+	cfg.Services[0].PublicBindConfirmed = true
+	id, err := app.SaveApplication(root, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := projects.SnapshotProject(id)
+	if err != nil || len(state.Config.Services) != 2 || state.RunID != "" {
+		t.Fatalf("pair import failed: %+v, %v", state, err)
+	}
+	if service := state.Config.Services[0]; service.BindAddress != "127.0.0.1" || service.PublicBindConfirmed {
+		t.Fatalf("import enabled a public bind: %+v", service)
+	}
+	if _, err := app.SaveApplication(root, cfg); err == nil {
+		t.Fatal("secondary approval was reused")
+	}
+}
+
 func TestR04WailsBuildPreviewAdapterGate(t *testing.T) {
 	storage := t.TempDir()
 	core.SetStorageDir(storage)

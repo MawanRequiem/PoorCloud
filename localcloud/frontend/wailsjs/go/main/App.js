@@ -194,6 +194,10 @@ export function PickDirectory() {
   return window['go']['main']['App']['PickDirectory']();
 }
 
+export function PickImportService() {
+  return window['go']['main']['App']['PickImportService']();
+}
+
 export function PrepareGitDeployment(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['PrepareGitDeployment'](arg1, arg2, arg3, arg4, arg5);
 }

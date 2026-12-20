@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"localcloud/engine/core"
 	"localcloud/engine/process"
 	"localcloud/engine/projects"
@@ -20,6 +21,8 @@ type App struct {
 	recoveryMu     sync.Mutex
 	recoveryCancel context.CancelFunc
 	syncs          map[string]*frontendSync
+	importRootMu   sync.Mutex
+	importRoot     string
 }
 
 // NewApp creates a new App application struct
@@ -69,6 +72,25 @@ func (a *App) PickDirectory() (string, error) {
 	return wailsRuntime.OpenDirectoryDialog(a.appContext(), wailsRuntime.OpenDialogOptions{
 		Title: "Pilih folder proyek",
 	})
+}
+
+// PickImportService grants one secondary import root for this app session.
+func (a *App) PickImportService() (*scanner.ApplicationScanResult, error) {
+	folder, err := a.PickDirectory()
+	if err != nil || folder == "" {
+		return nil, err
+	}
+	scan, err := scanner.ScanApplication(folder)
+	if err != nil {
+		return nil, err
+	}
+	if len(scan.Services) != 1 {
+		return nil, fmt.Errorf("select a folder containing one service")
+	}
+	a.importRootMu.Lock()
+	a.importRoot = scan.Services[0].RootDir
+	a.importRootMu.Unlock()
+	return scan, nil
 }
 
 // ScanProject delegates to the engine scanner for framework/port/runtime detection.

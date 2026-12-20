@@ -186,8 +186,12 @@ func authorizeServiceRoot(config ProjectConfig, service ServiceConfig) error {
 	if config.Run.ProjectPath != "" {
 		authorized = append(authorized, config.Run.ProjectPath)
 	}
+	candidate, err := filepath.EvalSymlinks(service.RootDir)
+	if err != nil {
+		return fmt.Errorf("resolve service %s root: %w", service.ServiceID, err)
+	}
 	for _, root := range authorized {
-		if pathEqualOrWithin(root, service.RootDir) {
+		if pathEqualOrWithin(root, candidate) {
 			return nil
 		}
 	}

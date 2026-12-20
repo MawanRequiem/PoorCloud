@@ -102,6 +102,23 @@ func TestAppManagedBunDetection(t *testing.T) {
 	}
 }
 
+func TestScanApplicationDoesNotProbeExecutables(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"name":"no-exec","scripts":{"dev":"node server.js"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ResetRuntimeCache()
+	t.Cleanup(ResetRuntimeCache)
+	if _, err := ScanApplication(root); err != nil {
+		t.Fatal(err)
+	}
+	untouched := false
+	runtimeCache.syncOnce.Do(func() { untouched = true })
+	if !untouched {
+		t.Fatal("manifest-only application scan probed runtime executables")
+	}
+}
+
 func TestScanApplicationDetectsFrontendBackendMonorepo(t *testing.T) {
 	root := t.TempDir()
 	frontend := filepath.Join(root, "frontend")

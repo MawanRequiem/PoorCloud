@@ -207,6 +207,17 @@ func writeFingerprintPart(digest io.Writer, name string, data []byte) {
 // ScanProject reads package.json from folderPath, detects framework, port, and runtimes.
 // ponytail: in-memory cache reuses results if package.json hasn't changed.
 func ScanProject(folderPath string) (*ScanResult, error) {
+	result, err := scanPackageManifest(folderPath)
+	if err != nil {
+		return nil, err
+	}
+	runtimeCache.syncOnce.Do(sniffRuntimes)
+	result.HasNode, result.NodeVersion = runtimeCache.hasNode, runtimeCache.nodeVersion
+	result.HasBun, result.BunVersion = runtimeCache.hasBun, runtimeCache.bunVersion
+	return result, nil
+}
+
+func scanPackageManifest(folderPath string) (*ScanResult, error) {
 	pkgPath := filepath.Join(folderPath, "package.json")
 	data, err := readBoundedFile(pkgPath, maxManifestBytes)
 	if err != nil {
@@ -243,8 +254,6 @@ func ScanProject(folderPath string) (*ScanResult, error) {
 	devCommand := detectDevCommand(raw.Scripts)
 	defaultPort := detectDefaultPort(devCommand, raw.Scripts, framework)
 
-	runtimeCache.syncOnce.Do(sniffRuntimes)
-
 	result := &ScanResult{
 		Name:                raw.Name,
 		Version:             raw.Version,
@@ -254,10 +263,6 @@ func ScanProject(folderPath string) (*ScanResult, error) {
 		DefaultPort:         defaultPort,
 		Framework:           framework,
 		ManifestFingerprint: fingerprint,
-		HasNode:             runtimeCache.hasNode,
-		NodeVersion:         runtimeCache.nodeVersion,
-		HasBun:              runtimeCache.hasBun,
-		BunVersion:          runtimeCache.bunVersion,
 		ProjectPath:         folderPath,
 	}
 
@@ -298,6 +303,14 @@ func cloneScanResult(result ScanResult) ScanResult {
 // project script, imports application code, or recursively walks user files.
 func ScanApplication(folderPath string) (*ApplicationScanResult, error) {
 	if err := core.ValidatePath(folderPath); err != nil {
+		return nil, err
+	}
+	folderPath, err := filepath.EvalSymlinks(folderPath)
+	if err != nil {
+		return nil, err
+	}
+	folderPath, err = filepath.Abs(folderPath)
+	if err != nil {
 		return nil, err
 	}
 	roots, err := discoverServiceRoots(folderPath)
@@ -438,7 +451,7 @@ func scanServiceCandidate(root string) (ServiceCandidate, error) {
 }
 
 func scanPackageCandidate(root string) (ServiceCandidate, error) {
-	result, err := ScanProject(root)
+	result, err := scanPackageManifest(root)
 	if err != nil {
 		return ServiceCandidate{}, err
 	}
