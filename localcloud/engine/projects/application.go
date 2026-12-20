@@ -1094,7 +1094,7 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 			if err != nil {
 				return fail(err)
 			}
-			if _, err := startStaticPreview(projectID, *frontend, backend, runID, runCtx, endpointResolution, snapshot.Builds[frontend.ServiceID]); err != nil {
+			if _, err := startStaticPreview(projectID, *frontend, backend, runID, runCtx, startupCtx, endpointResolution, snapshot.Builds[frontend.ServiceID]); err != nil {
 				return fail(err)
 			}
 		}

@@ -2,6 +2,8 @@ package projects
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -216,7 +218,7 @@ func TestR04StaticStandaloneAndSameURLRebuild(t *testing.T) {
 	if operation.Status != string(operations.StatusSucceeded) || operation.ArtifactID == "" {
 		t.Fatalf("unexpected build operation: %+v", operation)
 	}
-	preview, err := StartPreview(id, "static", 1)
+	preview, err := StartPreview(t.Context(), id, "static", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +235,7 @@ func TestR04StaticStandaloneAndSameURLRebuild(t *testing.T) {
 	if second.Status != string(operations.StatusSucceeded) {
 		t.Fatalf("rebuild operation = %+v", second)
 	}
-	secondPreview, err := StartPreview(id, "static", 1)
+	secondPreview, err := StartPreview(t.Context(), id, "static", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,13 +247,55 @@ func TestR04StaticStandaloneAndSameURLRebuild(t *testing.T) {
 	}
 }
 
+func TestR04CancelPreviewWhileBackendChecksReadiness(t *testing.T) {
+	r04Reset(t)
+	root := t.TempDir()
+	r04WriteContent(t, root, "A")
+	cfg := r04StaticConfig(t, root, true)
+	cfg.Services[0].EnvBindings["POORCLOUD_HEALTH_MARKER"] = filepath.Join(root, "not-ready")
+	cfg.Services[0].Health.StartupSeconds = 10
+	id := r04Register(t, cfg)
+	r04Build(t, id, "static", 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := StartPreview(ctx, id, "static", 1)
+		result <- err
+	}()
+	deadline := time.After(5 * time.Second)
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for r04ServiceState(t, id, "backend").Status != "running" {
+		select {
+		case err := <-result:
+			t.Fatalf("preview returned before cancellation: %v", err)
+		case <-deadline:
+			t.Fatal("backend did not start")
+		case <-ticker.C:
+		}
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("preview cancellation: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("preview waited for the readiness deadline after cancellation")
+	}
+	if p := r04State(t, id); p.ProcessStatus != "stopped" || p.GatewayURL != "" {
+		t.Fatalf("canceled preview left an active run: %+v", p)
+	}
+}
+
 func TestR04StaticPairRoutingAndFailureRetainsPreview(t *testing.T) {
 	r04Reset(t)
 	root := t.TempDir()
 	r04WriteContent(t, root, "A")
 	id := r04Register(t, r04StaticConfig(t, root, true))
 	r04Build(t, id, "static", 1)
-	preview, err := StartPreview(id, "static", 1)
+	preview, err := StartPreview(t.Context(), id, "static", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +322,7 @@ func TestR04HTTPLeaseHeldDuringRebuild(t *testing.T) {
 	r04WriteContent(t, root, "LARGE")
 	id := r04Register(t, r04StaticConfig(t, root, false))
 	r04Build(t, id, "static", 1)
-	preview, err := StartPreview(id, "static", 1)
+	preview, err := StartPreview(t.Context(), id, "static", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +340,7 @@ func TestR04HTTPLeaseHeldDuringRebuild(t *testing.T) {
 	if rebuild.Status != string(operations.StatusSucceeded) {
 		t.Fatalf("rebuild = %+v", rebuild)
 	}
-	if _, err := StartPreview(id, "static", 1); err != nil {
+	if _, err := StartPreview(t.Context(), id, "static", 1); err != nil {
 		t.Fatal(err)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, 8*1024*1024))
@@ -385,7 +429,7 @@ func TestR04ChangedEndpointRejectsOldArtifact(t *testing.T) {
 	r04WriteContent(t, root, "A")
 	id := r04Register(t, r04StaticConfig(t, root, true))
 	r04Build(t, id, "static", 1)
-	preview, err := StartPreview(id, "static", 1)
+	preview, err := StartPreview(t.Context(), id, "static", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +452,7 @@ func TestR04ChangedEndpointRejectsOldArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 	revision := r04State(t, id).ConfigRevision
-	if _, err := StartPreview(id, "static", revision); err == nil || !strings.Contains(err.Error(), "current successful build") {
+	if _, err := StartPreview(t.Context(), id, "static", revision); err == nil || !strings.Contains(err.Error(), "current successful build") {
 		t.Fatalf("changed endpoint accepted old artifact: %v", err)
 	}
 }
@@ -452,7 +496,7 @@ func TestR04SSRPreviewRequiresBuildAndPerformsBackendFetch(t *testing.T) {
 	if failed.Status != string(operations.StatusFailed) {
 		t.Fatalf("initial SSR build = %+v", failed)
 	}
-	if _, err := StartPreview(id, "ssr", 1); err == nil || !strings.Contains(err.Error(), "current successful build") {
+	if _, err := StartPreview(t.Context(), id, "ssr", 1); err == nil || !strings.Contains(err.Error(), "current successful build") {
 		t.Fatalf("preview accepted failed build: %v", err)
 	}
 	r04WriteContent(t, root, "BUILD")
@@ -460,7 +504,7 @@ func TestR04SSRPreviewRequiresBuildAndPerformsBackendFetch(t *testing.T) {
 	if built.Status != string(operations.StatusSucceeded) {
 		t.Fatalf("SSR build = %+v", built)
 	}
-	preview, err := StartPreview(id, "ssr", 1)
+	preview, err := StartPreview(t.Context(), id, "ssr", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -518,7 +562,7 @@ func TestR04GlobalBuildBoundAndRemoveDuringLease(t *testing.T) {
 	r04WriteContent(t, root, "LARGE")
 	id := r04Register(t, r04StaticConfig(t, root, false))
 	r04Build(t, id, "static", 1)
-	preview, err := StartPreview(id, "static", 1)
+	preview, err := StartPreview(t.Context(), id, "static", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,7 +598,7 @@ func TestR04RestartRestoresStoppedAndReusesVerifiedBuild(t *testing.T) {
 	r04WriteContent(t, root, "A")
 	id := r04Register(t, r04StaticConfig(t, root, false))
 	r04Build(t, id, "static", 1)
-	preview, err := StartPreview(id, "static", 1)
+	preview, err := StartPreview(t.Context(), id, "static", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -577,7 +621,7 @@ func TestR04RestartRestoresStoppedAndReusesVerifiedBuild(t *testing.T) {
 		t.Fatalf("unvalidated artifact metadata was exposed after restart: %+v", service)
 	}
 	r04WriteContent(t, root, "FAIL")
-	restored, err := StartPreview(id, "static", state.ConfigRevision)
+	restored, err := StartPreview(t.Context(), id, "static", state.ConfigRevision)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,7 +646,7 @@ func TestR04RestartRestoresStoppedAndReusesVerifiedBuild(t *testing.T) {
 	if err := os.WriteFile(matches[0], []byte("X"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := StartPreview(id, "static", state.ConfigRevision); err == nil || !strings.Contains(err.Error(), "verification failed") {
+	if _, err := StartPreview(t.Context(), id, "static", state.ConfigRevision); err == nil || !strings.Contains(err.Error(), "verification failed") {
 		t.Fatalf("tampered cached bytes were not refused: %v", err)
 	}
 }

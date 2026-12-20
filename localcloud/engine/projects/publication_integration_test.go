@@ -328,7 +328,7 @@ func TestStandaloneWebsitePublication(t *testing.T) {
 					t.Fatal(err)
 				}
 				waitPublicationOperation(t, build.ID, "succeeded")
-				if _, err := StartPreview(id, frontend.ServiceID, 2); err != nil {
+				if _, err := StartPreview(t.Context(), id, frontend.ServiceID, 2); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -296,7 +296,7 @@ func deployGitService(ctx context.Context, review GitUpdate, id string, cb Appli
 			if err := WaitForProjectOperation(ctx, op.ID); err != nil {
 				return err
 			}
-			_, err = StartPreview(review.ProjectID, id, review.ConfigRevision, cb.ConfirmHostWarning)
+			_, err = StartPreview(ctx, review.ProjectID, id, review.ConfigRevision, cb.ConfirmHostWarning)
 			return err
 		}
 		if active {

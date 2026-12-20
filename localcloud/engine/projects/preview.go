@@ -23,7 +23,10 @@ type PreviewState struct {
 // StartPreview starts the saved build only after validating ownership and the
 // captured configuration/endpoint identity. Static bytes are served by the
 // artifact store; command previews use the generic service owner and health gate.
-func StartPreview(projectID, serviceID string, expectedRevision int64, confirmation ...func(string) bool) (_ PreviewState, resultErr error) {
+func StartPreview(ctx context.Context, projectID, serviceID string, expectedRevision int64, confirmation ...func(string) bool) (_ PreviewState, resultErr error) {
+	if err := ctx.Err(); err != nil {
+		return PreviewState{}, err
+	}
 	token, err := AcquireProjectAdmission(projectID, "service preview")
 	if err != nil {
 		return PreviewState{}, err
@@ -96,16 +99,38 @@ func StartPreview(projectID, serviceID string, expectedRevision int64, confirmat
 		}()
 	}
 
+	startupCtx, cancel := context.WithCancel(runCtx)
+	stopCancel := context.AfterFunc(ctx, cancel)
+	defer stopCancel()
+	done := make(chan struct{})
+	registry.mu.Lock()
+	p = registry.projects[projectID]
+	if p == nil || p.RunID != runID || p.stopDone != nil {
+		registry.mu.Unlock()
+		cancel()
+		return PreviewState{}, fmt.Errorf("application stopped during preview startup")
+	}
+	p.startupDone, p.startupCancel = done, cancel
+	registry.mu.Unlock()
+	defer finishApplicationStartup(projectID, runID, done, cancel)
+	defer func() {
+		if resultErr != nil && ctx.Err() != nil {
+			resultErr = ctx.Err()
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return PreviewState{}, err
+	}
 	if backend != nil && backend.ServiceID != serviceID {
-		if err := startPreviewBackend(projectID, *backend, runID, runCtx, endpoint); err != nil {
+		if err := startPreviewBackend(projectID, *backend, runID, runCtx, startupCtx, endpoint); err != nil {
 			return PreviewState{}, err
 		}
 	}
 
 	if selected.PreviewKind == PreviewKindStatic {
-		return startStaticPreview(projectID, *selected, backend, runID, runCtx, endpoint, build)
+		return startStaticPreview(projectID, *selected, backend, runID, runCtx, startupCtx, endpoint, build)
 	}
-	return startCommandPreview(projectID, *selected, runID, runCtx, endpoint, build)
+	return startCommandPreview(projectID, *selected, runID, runCtx, startupCtx, endpoint, build)
 }
 
 func reservePreviewApplicationRun(projectID string) (string, context.Context, bool, error) {
@@ -137,20 +162,17 @@ func reservePreviewApplicationRun(projectID string) (string, context.Context, bo
 	return runID, runCtx, true, nil
 }
 
-func startPreviewBackend(projectID string, backend ServiceConfig, runID string, runCtx context.Context, endpoint ServiceEndpointResolution) error {
-	registry.mu.RLock()
-	p := registry.projects[projectID]
-	run := p.serviceRuns[backend.ServiceID]
-	registry.mu.RUnlock()
-	if run != nil && run.status == "running" && run.health == "healthy" && !run.stopping {
+func startPreviewBackend(projectID string, backend ServiceConfig, runID string, runCtx, startupCtx context.Context, endpoint ServiceEndpointResolution) error {
+	if managedServiceAvailable(projectID, runID, backend.ServiceID) {
 		return nil
 	}
-	startupCtx, cancel := context.WithCancel(runCtx)
-	defer cancel()
 	return startAndCheckService(projectID, backend, ServiceCommandDev, runID, runCtx, startupCtx, endpoint, ApplicationCallbacks{})
 }
 
-func startStaticPreview(projectID string, service ServiceConfig, backend *ServiceConfig, runID string, runCtx context.Context, endpoint ServiceEndpointResolution, build ServiceBuildRecord) (PreviewState, error) {
+func startStaticPreview(projectID string, service ServiceConfig, backend *ServiceConfig, runID string, runCtx, startupCtx context.Context, endpoint ServiceEndpointResolution, build ServiceBuildRecord) (PreviewState, error) {
+	if err := startupCtx.Err(); err != nil {
+		return PreviewState{}, err
+	}
 	registry.mu.RLock()
 	p := registry.projects[projectID]
 	previousRun := p.serviceRuns[service.ServiceID]
@@ -185,6 +207,9 @@ func startStaticPreview(projectID string, service ServiceConfig, backend *Servic
 		}
 		candidate = &ownedStaticArtifact{artifact: *artifact, record: build}
 		defer runtime.store.Discard(artifact)
+	}
+	if err := startupCtx.Err(); err != nil {
+		return PreviewState{}, err
 	}
 	if candidate.record != build || candidate.artifact.ID != build.ArtifactID {
 		return PreviewState{}, fmt.Errorf("service %s artifact ownership or identity changed; rebuild it", service.ServiceID)
@@ -327,7 +352,10 @@ func currentEndpointConfig(projectID string) *BackendEndpointConfig {
 	return p.Config.BackendEndpoint
 }
 
-func startCommandPreview(projectID string, service ServiceConfig, runID string, runCtx context.Context, endpoint ServiceEndpointResolution, build ServiceBuildRecord) (PreviewState, error) {
+func startCommandPreview(projectID string, service ServiceConfig, runID string, runCtx, startupCtx context.Context, endpoint ServiceEndpointResolution, build ServiceBuildRecord) (PreviewState, error) {
+	if err := startupCtx.Err(); err != nil {
+		return PreviewState{}, err
+	}
 	backend, frontend, _, err := currentApplicationServices(projectID)
 	if err != nil {
 		return PreviewState{}, err
@@ -351,8 +379,6 @@ func startCommandPreview(projectID string, service ServiceConfig, runID string, 
 		existingGateway = g
 	}
 
-	startupCtx, cancel := context.WithCancel(runCtx)
-	defer cancel()
 	if err := startAndCheckService(projectID, service, ServiceCommandPreview, runID, runCtx, startupCtx, endpoint, ApplicationCallbacks{}); err != nil {
 		return PreviewState{}, err
 	}

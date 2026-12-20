@@ -129,7 +129,7 @@ func TestR05PublicHealthChangeInvalidatesVercelArtifact(t *testing.T) {
 	if after.ConfigRevision != before.ConfigRevision || after.EndpointGeneration == before.EndpointGeneration || after.Builds["static"] != before.Builds["static"] {
 		t.Fatal("public health transition changed saved config/build instead of endpoint generation")
 	}
-	if _, err := StartPreview(id, "static", 1); err == nil || !strings.Contains(err.Error(), "current successful build") {
+	if _, err := StartPreview(t.Context(), id, "static", 1); err == nil || !strings.Contains(err.Error(), "current successful build") {
 		t.Fatalf("old public-bound artifact was accepted after endpoint invalidation: %v", err)
 	}
 }

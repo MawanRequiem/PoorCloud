@@ -94,7 +94,7 @@ func (a *App) recoverProject(ctx context.Context, id string) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if _, err := projects.StartPreview(id, service.ServiceID, p.ConfigRevision); err != nil {
+			if _, err := projects.StartPreview(ctx, id, service.ServiceID, p.ConfigRevision); err != nil {
 				return err
 			}
 			if p.Config.Publishing.Mode != projects.PublishingModeOff && ctx.Err() == nil {

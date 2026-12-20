@@ -368,7 +368,7 @@ func (a *App) BuildService(projectID, serviceID string, expectedRevision int64) 
 }
 
 func (a *App) StartPreview(projectID, serviceID string, expectedRevision int64) (*projects.PreviewState, error) {
-	state, err := projects.StartPreview(projectID, serviceID, expectedRevision, a.confirmHostWarning)
+	state, err := projects.StartPreview(a.appContext(), projectID, serviceID, expectedRevision, a.confirmHostWarning)
 	return &state, err
 }
 
