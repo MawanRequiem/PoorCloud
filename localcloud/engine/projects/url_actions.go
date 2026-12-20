@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,9 +32,11 @@ type URLAction struct {
 }
 
 type URLActionResult struct {
-	ID      string `json:"id"`
-	Status  string `json:"status"`
-	Message string `json:"message,omitempty"`
+	ID                 string `json:"id"`
+	Status             string `json:"status"`
+	Message            string `json:"message,omitempty"`
+	ConfigRevision     int64  `json:"configRevision"`
+	EndpointGeneration int64  `json:"endpointGeneration"`
 }
 
 var envActionKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -172,47 +177,78 @@ func updateEndpointEnv(roots []string, a URLAction, endpoint string) error {
 	return opened.Rename(relTmp, relative)
 }
 
-func sendEndpointWebhook(ctx context.Context, destination, endpoint string) error {
+func sendEndpointWebhook(ctx context.Context, destination, endpoint string, network publicBackendProbeIO, current func() bool) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	target, addresses, err := vercel.ResolvePublicBackendURL(ctx, destination, nil)
+	target, addresses, err := vercel.ResolvePublicBackendURL(ctx, destination, network.lookupIP)
 	if err != nil {
-		return err
+		return "failed", err // No request was sent.
 	}
 	port := target.Port()
 	if port == "" {
 		port = "443"
 	}
-	tr := &http.Transport{Proxy: nil, DisableKeepAlives: true, MaxResponseHeaderBytes: 32 << 10, TLSHandshakeTimeout: 3 * time.Second, ResponseHeaderTimeout: 5 * time.Second, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-		if address != net.JoinHostPort(target.Hostname(), port) {
-			return nil, fmt.Errorf("webhook destination changed")
-		}
-		var dialer net.Dialer
-		for _, ip := range addresses {
-			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
-			if err == nil {
-				return conn, nil
+	dial := network.dialContext
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
+	}
+	tr := &http.Transport{
+		DisableKeepAlives: true, MaxResponseHeaderBytes: 32 << 10,
+		TLSHandshakeTimeout: 3 * time.Second, ResponseHeaderTimeout: 5 * time.Second,
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: target.Hostname(), RootCAs: network.rootCAs},
+		DialContext: func(dialCtx context.Context, protocol, address string) (net.Conn, error) {
+			if address != net.JoinHostPort(target.Hostname(), port) {
+				return nil, fmt.Errorf("webhook destination changed")
 			}
-		}
-		return nil, fmt.Errorf("webhook destination unavailable")
-	}}
+			// Retry connection setup only. Never retransmit a POST after a write.
+			for attempt := range 2 {
+				for _, ip := range addresses {
+					if ctx.Err() != nil || !current() {
+						return nil, fmt.Errorf("webhook endpoint superseded")
+					}
+					conn, err := dial(dialCtx, protocol, net.JoinHostPort(ip.IP.String(), port))
+					if err == nil {
+						return conn, nil
+					}
+				}
+				if attempt == 0 {
+					timer := time.NewTimer(200 * time.Millisecond)
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+						return nil, ctx.Err()
+					case <-timer.C:
+					}
+				}
+			}
+			return nil, fmt.Errorf("webhook destination unavailable")
+		},
+	}
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	body, _ := json.Marshal(map[string]string{"url": endpoint})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(body))
 	if err != nil {
-		return err
+		return "failed", err
+	}
+	if ctx.Err() != nil || !current() {
+		return "blocked", fmt.Errorf("webhook endpoint superseded")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	response, err := client.Do(req)
+	var connected atomic.Bool
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+	response, err := client.Do(req.WithContext(httptrace.WithClientTrace(ctx, trace)))
 	if err != nil {
-		return fmt.Errorf("webhook outcome unknown: %w", err)
+		if !connected.Load() {
+			return "failed", fmt.Errorf("webhook connection could not be established")
+		}
+		return "unknown", fmt.Errorf("webhook did not return a response; verify delivery before retrying")
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return fmt.Errorf("webhook returned HTTP %d", response.StatusCode)
+		return "unknown", fmt.Errorf("webhook returned HTTP %d; verify delivery before retrying", response.StatusCode)
 	}
-	return nil
+	return "succeeded", nil
 }
 
 func writeURLActionRecord(path string, data []byte) error {
@@ -233,6 +269,63 @@ func writeURLActionRecord(path string, data []byte) error {
 		return err
 	}
 	return os.Rename(file.Name(), path)
+}
+
+// ReconcileURLAction records an operator-verified outcome. It does not send a
+// webhook; a separately requested run consumes the retryable record.
+func ReconcileURLAction(id, actionID string, revision, generation int64, delivered bool) error {
+	token, err := AcquireProjectAdmission(id, "URL action reconciliation")
+	if err != nil {
+		return err
+	}
+	defer token.Release()
+	p, err := SnapshotProject(id)
+	if err != nil {
+		return err
+	}
+	if p.ConfigRevision != revision || p.EndpointGeneration != generation || p.PublicHealth.Status != "healthy" {
+		return fmt.Errorf("endpoint or settings changed; reload before reconciling")
+	}
+	found := false
+	for _, action := range p.Config.URLActions {
+		if action.ID == actionID && action.Kind == "webhook" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("webhook action no longer configured")
+	}
+	storage, err := core.GetStorageDir()
+	if err != nil {
+		return err
+	}
+	path := urlActionRecordPath(filepath.Join(storage, "url-actions"), p, actionID)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read uncertain action record: %w", err)
+	}
+	var result URLActionResult
+	if err := json.Unmarshal(data, &result); err != nil || result.ID != actionID || result.Status != "unknown" && result.Status != "running" {
+		return fmt.Errorf("action does not have an uncertain delivery")
+	}
+	if delivered {
+		result.Status = "succeeded"
+		result.Message = "Delivery verified by operator"
+	} else {
+		result.Status = "failed"
+		result.Message = "Non-delivery verified by operator"
+	}
+	data, err = json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	return writeURLActionRecord(path, data)
+}
+
+func urlActionRecordPath(dir string, p *Project, actionID string) string {
+	identity := fmt.Sprintf("%s:%s:%d:%d:%s:%s", p.ProjectID, p.RunID, p.ConfigRevision, p.EndpointGeneration, actionID, p.PublicHealth.URL)
+	return filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(identity))))
 }
 
 // RunURLActions runs only explicit saved actions for the current verified URL.
@@ -270,12 +363,13 @@ func RunURLActions(ctx context.Context, id string, expectedRevision int64) ([]UR
 	}
 	results := make([]URLActionResult, 0, len(p.Config.URLActions))
 	for _, a := range p.Config.URLActions {
-		r := URLActionResult{ID: a.ID}
-		path := filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d:%d:%s:%s", id, p.RunID, p.ConfigRevision, p.EndpointGeneration, a.ID, endpoint)))))
+		r := URLActionResult{ID: a.ID, ConfigRevision: p.ConfigRevision, EndpointGeneration: p.EndpointGeneration}
+		path := urlActionRecordPath(dir, p, a.ID)
 		if old, e := os.ReadFile(path); e == nil {
 			if json.Unmarshal(old, &r) != nil {
 				return nil, fmt.Errorf("URL action journal unreadable")
 			}
+			r.ConfigRevision, r.EndpointGeneration = p.ConfigRevision, p.EndpointGeneration
 			if r.Status == "running" {
 				r.Status = "unknown"
 			}
@@ -297,17 +391,16 @@ func RunURLActions(ctx context.Context, id string, expectedRevision int64) ([]UR
 		if err := writeURLActionRecord(path, encoded); err != nil {
 			return nil, err
 		}
+		r.Status, r.Message = "succeeded", ""
 		if a.Kind == "env" {
 			err = updateEndpointEnv(roots, a, endpoint)
-		} else {
-			err = sendEndpointWebhook(ctx, a.Destination, endpoint)
-		}
-		r.Status = "succeeded"
-		if err != nil {
-			r.Status = "failed"
-			if a.Kind == "webhook" {
-				r.Status = "unknown"
+			if err != nil {
+				r.Status = "failed"
 			}
+		} else {
+			r.Status, err = sendEndpointWebhook(ctx, a.Destination, endpoint, publicBackendProbeIO{}, valid)
+		}
+		if err != nil {
 			r.Message = err.Error()
 		}
 		encoded, _ = json.Marshal(r)

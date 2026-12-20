@@ -1500,6 +1500,8 @@ export namespace projects {
 	    id: string;
 	    status: string;
 	    message?: string;
+	    configRevision: number;
+	    endpointGeneration: number;
 
 	    static createFrom(source: any = {}) {
 	        return new URLActionResult(source);
@@ -1510,6 +1512,8 @@ export namespace projects {
 	        this.id = source["id"];
 	        this.status = source["status"];
 	        this.message = source["message"];
+	        this.configRevision = source["configRevision"];
+	        this.endpointGeneration = source["endpointGeneration"];
 	    }
 	}
 	export class VaultConsumer {

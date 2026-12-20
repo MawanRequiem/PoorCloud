@@ -118,6 +118,8 @@ export function PrepareVercelStaticDeployment(arg1:string,arg2:number):Promise<v
 
 export function PublishApplicationOperation(arg1:string,arg2:number):Promise<operations.OperationState>;
 
+export function ReconcileURLAction(arg1:string,arg2:string,arg3:number,arg4:number,arg5:boolean):Promise<void>;
+
 export function RecoverFrontendDeployment(arg1:string,arg2:string):Promise<projects.FrontendDeployment>;
 
 export function RecoverProjects():Promise<Record<string, string>>;

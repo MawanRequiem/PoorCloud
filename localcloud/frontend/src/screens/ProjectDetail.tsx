@@ -38,6 +38,7 @@ import {
   PrepareLiveLimits,
   RestartWithLimits,
   RunURLActions,
+  ReconcileURLAction,
   PrepareGitDeployment,
   ApplyGitDeployment,
   GetServiceHistory,
@@ -221,6 +222,15 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     try { await ApplyGitDeployment(gitReview.reviewID);setGitMessage("Deployment completed"); }
     catch(err){setGitMessage(String(err));}
     finally{setGitBusy(false);setGitReview(undefined);onUpdated?.();}
+  };
+  const reconcileURLAction = async (result:projects.URLActionResult, delivered:boolean) => {
+    setActionsBusy(true);
+    setActionError('');
+    try {
+      await ReconcileURLAction(project.projectID,result.id,result.configRevision,result.endpointGeneration,delivered);
+      setActionResults(old=>old.map(item=>item.id===result.id?{...item,status:delivered?'succeeded':'failed',message:delivered?'Delivery verified.':'Non-delivery verified. Run pending actions to retry.'}:item));
+    } catch (err) { setActionError(String(err)); }
+    finally { setActionsBusy(false); }
   };
   const runURLActions = async () => {
     setActionsBusy(true);
@@ -586,7 +596,10 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               <h3 className="font-semibold">Endpoint actions</h3>
               <button type="button" className="panel-button" disabled={actionsBusy} onClick={()=>void runURLActions()}>{actionsBusy?'Running…':'Run pending URL actions'}</button>
               {actionError && <p role="alert" className="text-bad-fg">{actionError}</p>}
-              {actionResults.map(result=><p key={result.id} role="status">{project.config?.urlActions?.find(action=>action.id===result.id)?.key || project.config?.urlActions?.find(action=>action.id===result.id)?.destination || result.id} · {result.status} {result.message}</p>)}
+              {actionResults.map(result=>{
+                const config=project.config?.urlActions?.find(action=>action.id===result.id);
+                return <div key={result.id} className="space-y-2"><p role="status" className="break-all">{config?.key || config?.destination || result.id} · {result.status} {result.message}</p>{result.status==='unknown' && config?.kind==='webhook' && <div className="flex flex-wrap gap-2"><button type="button" className="panel-button" disabled={actionsBusy} onClick={()=>void reconcileURLAction(result,true)}>Verified delivered</button><button type="button" className="panel-button" disabled={actionsBusy} onClick={()=>void reconcileURLAction(result,false)}>Verified not delivered</button></div>}</div>;
+              })}
             </section>}
             {project.needsAttention && (
               <div className="flex items-start gap-3 rounded-xl border border-warn/30 bg-warn/10 p-4 text-[13px] text-warn-fg" role="alert">

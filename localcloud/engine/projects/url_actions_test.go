@@ -2,12 +2,31 @@ package projects
 
 import (
 	"context"
-
-	"localcloud/engine/core"
+	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"localcloud/engine/core"
 )
+
+func TestURLActionWebhookDoesNotFollowRedirects(t *testing.T) {
+	requests := make(chan string, 2)
+	_, network := publicProbeFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 1 || body["url"] != "https://api.example.com" || r.Method != http.MethodPost || r.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected webhook request: %v %v", body, err)
+		}
+		requests <- r.URL.Path
+		w.Header().Set("Location", "/other")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	status, err := sendEndpointWebhook(context.Background(), "https://example.com/notify", "https://api.example.com", network, func() bool { return true })
+	if status != "unknown" || err == nil || len(requests) != 1 || <-requests != "/notify" {
+		t.Fatalf("redirect result: %s %v", status, err)
+	}
+}
 
 func TestURLActionsSkipCompletedAndRejectStaleGeneration(t *testing.T) {
 	storage := t.TempDir()
@@ -38,6 +57,35 @@ func TestURLActionsSkipCompletedAndRejectStaleGeneration(t *testing.T) {
 	}
 	if _, err := RunURLActions(context.Background(), "project", 1); err == nil {
 		t.Fatal("stale revision accepted")
+	}
+}
+
+func TestURLActionReconciliationRejectsReplacedEndpoint(t *testing.T) {
+	storage := t.TempDir()
+	ResetForTesting(storage)
+	core.SetStorageDir(storage)
+	t.Cleanup(core.ResetStorageDir)
+	p := &Project{ProjectID: "p", RunID: "run", ConfigRevision: 1, EndpointGeneration: 2, PublicHealth: PublicBackendHealth{Status: "healthy", URL: "https://api.example.com"}, Config: ProjectConfig{URLActions: []URLAction{{ID: "hook", Kind: "webhook", Destination: "https://example.com/notify"}}}}
+	registry.mu.Lock()
+	registry.projects[p.ProjectID] = p
+	registry.mu.Unlock()
+	dir := filepath.Join(storage, "url-actions")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := urlActionRecordPath(dir, p, "hook")
+	if err := writeURLActionRecord(path, []byte(`{"id":"hook","status":"running"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReconcileURLAction("p", "hook", 1, 1, false); err == nil {
+		t.Fatal("stale endpoint reconciliation accepted")
+	}
+	if err := ReconcileURLAction("p", "hook", 1, 2, true); err != nil {
+		t.Fatal(err)
+	}
+	results, err := RunURLActions(context.Background(), "p", 1)
+	if err != nil || len(results) != 1 || results[0].Status != "succeeded" {
+		t.Fatalf("confirmed delivery not preserved: %+v, %v", results, err)
 	}
 }
 

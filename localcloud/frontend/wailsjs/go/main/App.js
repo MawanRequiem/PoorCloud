@@ -218,6 +218,10 @@ export function PublishApplicationOperation(arg1, arg2) {
   return window['go']['main']['App']['PublishApplicationOperation'](arg1, arg2);
 }
 
+export function ReconcileURLAction(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['ReconcileURLAction'](arg1, arg2, arg3, arg4, arg5);
+}
+
 export function RecoverFrontendDeployment(arg1, arg2) {
   return window['go']['main']['App']['RecoverFrontendDeployment'](arg1, arg2);
 }

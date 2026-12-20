@@ -484,6 +484,10 @@ func (a *App) ApplyGitDeployment(reviewID string) error {
 	return projects.ApplyGitDeployment(a.appContext(), reviewID, a.manualApplicationCallbacks())
 }
 
+func (a *App) ReconcileURLAction(projectID, actionID string, revision, generation int64, delivered bool) error {
+	return projects.ReconcileURLAction(projectID, actionID, revision, generation, delivered)
+}
+
 func (a *App) RunURLActions(projectID string, revision int64) ([]projects.URLActionResult, error) {
 	return projects.RunURLActions(a.appContext(), projectID, revision)
 }
