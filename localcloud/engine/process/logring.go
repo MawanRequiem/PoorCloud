@@ -1,6 +1,7 @@
 package process
 
 import (
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -121,6 +122,7 @@ func AppendServiceLogs(projectID, serviceID, runID string, lines []string) {
 	now := time.Now().UnixMilli()
 	ring.lastActive = time.Now()
 
+	batch := make([]LogLineEntry, 0, len(lines))
 	for _, line := range lines {
 		if len(line) > MaxLineLength {
 			line = line[:MaxLineLength] + "… (truncated)"
@@ -144,11 +146,13 @@ func AppendServiceLogs(projectID, serviceID, runID string, lines []string) {
 		}
 
 		ring.entries = append(ring.entries, entry)
+		batch = append(batch, entry)
 		ring.byteSize += entryBytes
 	}
 	ring.mu.Unlock()
 
 	globalLogStore.evictOldestIfNeeded()
+	retainLogBatch(projectID, batch)
 }
 
 // GetProjectLogs returns all service logs for a project in global sequence order.
@@ -184,6 +188,20 @@ func getLogsForProject(projectID string, exactService bool, serviceID string) []
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Seq < result[j].Seq })
 	return result
+}
+
+// ReplayLogs combines recent memory and persisted history without duplicating
+// events that have already been written to disk.
+func ReplayLogs(projectID, serviceID string, exact bool) []LogLineEntry {
+	history, _ := loadArchivedLogs(projectID, serviceID, exact)
+	live := getLogsForProject(projectID, exact, serviceID)
+	if len(history) == 0 {
+		return live
+	}
+	merged := append(history, live...)
+	sort.Slice(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
+	merged = slices.CompactFunc(merged, func(a, b LogLineEntry) bool { return a.Seq == b.Seq })
+	return merged[max(0, len(merged)-MaxLinesPerProject):]
 }
 
 // ClearProjectLogs clears recorded logs for every service in a project.

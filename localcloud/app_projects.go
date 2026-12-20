@@ -111,7 +111,7 @@ func (a *App) GetProject(projectID string) (*projects.ProjectState, error) {
 }
 
 func (a *App) GetProjectLogs(projectID string) []process.LogLineEntry {
-	return process.GetProjectLogs(projectID)
+	return process.ReplayLogs(projectID, "", false)
 }
 
 func (a *App) StopProject(projectID string) error {
@@ -406,7 +406,7 @@ func (a *App) RegisterAndStartApplication(scan *scanner.ApplicationScanResult, c
 }
 
 func (a *App) GetServiceLogs(projectID, serviceID string) []process.LogLineEntry {
-	return process.GetServiceLogs(projectID, serviceID)
+	return process.ReplayLogs(projectID, serviceID, true)
 }
 
 func (a *App) manualApplicationCallbacks() projects.ApplicationCallbacks {
