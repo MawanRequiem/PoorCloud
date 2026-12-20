@@ -2,9 +2,14 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"sync"
 )
+
+const maxConfigFileSize = 2 * 1024 * 1024
 
 type RunConfigSave struct {
 	ScriptName      string  `json:"scriptName"`
@@ -24,21 +29,73 @@ type WindowBounds struct {
 	Height int `json:"height"`
 }
 
-type AppConfig struct {
-	LastProjectPath  string         `json:"lastProjectPath"`
-	LastRunConfig    *RunConfigSave `json:"lastRunConfig,omitempty"`
-	DefaultRunConfig *RunConfigSave `json:"defaultRunConfig,omitempty"`
-	CloudflaredPath  string         `json:"cloudflaredPath,omitempty"`
-	WindowBounds     *WindowBounds  `json:"windowBounds,omitempty"`
+type ProviderConnection struct {
+	ConnectionID string `json:"connectionID"`
+	Provider     string `json:"provider"`    // "cloudflare" | "vercel"
+	DisplayName  string `json:"displayName"` // e.g. "Personal"
+	StorageMode  string `json:"storageMode"` // "secure" | "session"
+	CreatedAt    int64  `json:"createdAt"`
+	LastValidAt  int64  `json:"lastValidAt"`
 }
 
-func getConfigFile() (string, error) {
+type AppConfig struct {
+	SchemaVersion    int                  `json:"schemaVersion,omitempty"`
+	Revision         int64                `json:"revision,omitempty"`
+	LastProjectPath  string               `json:"lastProjectPath"`
+	LastRunConfig    *RunConfigSave       `json:"lastRunConfig,omitempty"`
+	DefaultRunConfig *RunConfigSave       `json:"defaultRunConfig,omitempty"`
+	CloudflaredPath  string               `json:"cloudflaredPath,omitempty"`
+	WindowBounds     *WindowBounds        `json:"windowBounds,omitempty"`
+	Connections      []ProviderConnection `json:"connections,omitempty"`
+}
+
+var (
+	configMu         sync.Mutex
+	storageMu        sync.RWMutex
+	customStorageDir string
+)
+
+// SetStorageDir overrides the configuration storage directory (for tests).
+func SetStorageDir(dir string) {
+	storageMu.Lock()
+	defer storageMu.Unlock()
+	customStorageDir = dir
+}
+
+// ResetStorageDir resets the configuration storage directory to the system default.
+func ResetStorageDir() {
+	storageMu.Lock()
+	defer storageMu.Unlock()
+	customStorageDir = ""
+}
+
+// GetStorageDir returns the current configuration/data directory for LocalCloud.
+func GetStorageDir() (string, error) {
+	storageMu.RLock()
+	dir := customStorageDir
+	storageMu.RUnlock()
+
+	if dir != "" {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return "", err
+		}
+		return dir, nil
+	}
+
 	configDir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(configDir, "localcloud")
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	appDir := filepath.Join(configDir, "localcloud")
+	if err := os.MkdirAll(appDir, 0700); err != nil {
+		return "", err
+	}
+	return appDir, nil
+}
+
+func getConfigFile() (string, error) {
+	dir, err := GetStorageDir()
+	if err != nil {
 		return "", err
 	}
 	return filepath.Join(dir, "config.json"), nil
@@ -51,13 +108,21 @@ func LoadConfig() (*AppConfig, error) {
 		return nil, err
 	}
 
-	data, err := os.ReadFile(file)
+	f, err := os.Open(file)
 	if err != nil {
 		// If file doesn't exist, return a default empty config
 		if os.IsNotExist(err) {
 			return &AppConfig{}, nil
 		}
 		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxConfigFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxConfigFileSize {
+		return nil, fmt.Errorf("configuration file exceeds maximum allowed size (%d bytes)", maxConfigFileSize)
 	}
 
 	var cfg AppConfig
@@ -68,8 +133,34 @@ func LoadConfig() (*AppConfig, error) {
 	return &cfg, nil
 }
 
-// SaveConfig writes the configuration file to disk.
+// SaveConfig writes the configuration file to disk atomically.
 func SaveConfig(cfg *AppConfig) error {
+	if cfg == nil {
+		return fmt.Errorf("configuration cannot be nil")
+	}
+	configMu.Lock()
+	defer configMu.Unlock()
+	current, err := LoadConfig()
+	if err != nil {
+		return fmt.Errorf("configuration is unreadable: %w", err)
+	}
+	if cfg.Revision != current.Revision {
+		return fmt.Errorf("configuration changed elsewhere; reload before saving")
+	}
+	candidate := *cfg
+	candidate.Revision = current.Revision + 1
+	candidate.SchemaVersion = 1
+	if err := writeConfig(&candidate); err != nil {
+		return err
+	}
+	cfg.Revision = candidate.Revision
+	return nil
+}
+
+func writeConfig(cfg *AppConfig) error {
+	if cfg == nil {
+		return fmt.Errorf("configuration cannot be nil")
+	}
 	file, err := getConfigFile()
 	if err != nil {
 		return err
@@ -80,5 +171,38 @@ func SaveConfig(cfg *AppConfig) error {
 		return err
 	}
 
-	return os.WriteFile(file, data, 0600)
+	dir := filepath.Dir(file)
+	tmpFile, err := os.CreateTemp(dir, ".config.*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = tmpFile.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmpFile.Write(data); err != nil {
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+
+	if err := os.Chmod(tmpPath, 0600); err != nil {
+		// best effort on platforms that support it
+		_ = err
+	}
+
+	if err := os.Rename(tmpPath, file); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }

@@ -5,23 +5,24 @@ package keyring
 import (
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
-	"io"
+	"localcloud/engine/core"
 	"os"
 	"os/user"
 	"path/filepath"
+	"strings"
 
 	"github.com/godbus/dbus/v5"
 )
 
 func getSecretsDirLinux() (string, error) {
-	home, err := os.UserHomeDir()
+	base, err := core.GetStorageDir()
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(home, ".config", "localcloud", "secrets")
+	dir := filepath.Join(base, "secrets")
+
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
@@ -29,29 +30,9 @@ func getSecretsDirLinux() (string, error) {
 }
 
 func storeSecretPlatform(service, key, value string) error {
-	// Try D-Bus Secret Service first
-	if err := storeSecretDBus(service, key, value); err == nil {
-		return nil
-	}
-
-	// ponytail: fallback encryption when D-Bus is unavailable (e.g. headless)
-	encrypted, err := encryptAES(value)
-	if err != nil {
-		return err
-	}
-
-	dir, err := getSecretsDirLinux()
-	if err != nil {
-		return err
-	}
-
-	serviceDir := filepath.Join(dir, service)
-	if err := os.MkdirAll(serviceDir, 0700); err != nil {
-		return err
-	}
-
-	filePath := filepath.Join(serviceDir, key+".enc")
-	return os.WriteFile(filePath, encrypted, 0600)
+	// Secret Service over D-Bus is the only OS-secured persistence mechanism on Linux.
+	// We do NOT write unencrypted or weakly-keyed AES fallback files for new writes.
+	return storeSecretDBus(service, key, value)
 }
 
 func getSecretPlatform(service, key string) (string, error) {
@@ -60,7 +41,7 @@ func getSecretPlatform(service, key string) (string, error) {
 		return val, nil
 	}
 
-	// Fallback decryption
+	// If not found in D-Bus, check for a legacy encrypted file from earlier versions
 	dir, err := getSecretsDirLinux()
 	if err != nil {
 		return "", err
@@ -76,36 +57,41 @@ func getSecretPlatform(service, key string) (string, error) {
 }
 
 func deleteSecretPlatform(service, key string) error {
-	// Try delete from D-Bus first
-	_ = deleteSecretDBus(service, key)
+	dbusErr := deleteSecretDBus(service, key)
 
-	dir, err := getSecretsDirLinux()
-	if err != nil {
-		return err
+	// Clean up legacy fallback file if it exists
+	if dir, err := getSecretsDirLinux(); err == nil {
+		filePath := filepath.Join(dir, service, key+".enc")
+		_ = os.Remove(filePath)
 	}
 
-	filePath := filepath.Join(dir, service, key+".enc")
-	_ = os.Remove(filePath)
-	return nil
+	return dbusErr
 }
 
-// ponytail: Helper to interact with Freedesktop Secret Service API over D-Bus
+// storeSecretDBus interacts with Freedesktop Secret Service API over D-Bus
 func storeSecretDBus(service, key, value string) error {
 	conn, err := dbus.SessionBus()
 	if err != nil {
-		return err
+		return fmt.Errorf("D-Bus session bus unavailable: %w", err)
 	}
 
-	// Open session (plain text transport)
+	// Open session (plain text transport over local unix socket)
 	obj := conn.Object("org.freedesktop.secrets", "/org/freedesktop/secrets")
 	var session dbus.ObjectPath
 	var output dbus.Variant
-	err = obj.Call("org.freedesktop.Secret.Service.OpenSession", 0, "plain", dbus.MakeVariant("")).Store(&output, &session)
-	if err != nil {
-		return err
+	call := obj.Call("org.freedesktop.Secret.Service.OpenSession", 0, "plain", dbus.MakeVariant(""))
+	if call.Err != nil {
+		return fmt.Errorf("OpenSession failed: %w", call.Err)
 	}
+	if err := call.Store(&output, &session); err != nil {
+		return fmt.Errorf("OpenSession store failed: %w", err)
+	}
+	defer func() {
+		sessionObj := conn.Object("org.freedesktop.secrets", session)
+		_ = sessionObj.Call("org.freedesktop.Secret.Session.Close", 0)
+	}()
 
-	// Prepare secret structure: [session_path, parameters, value_bytes, content_type]
+	// Secret structure: [session_path, parameters, value_bytes, content_type]
 	secret := struct {
 		Session     dbus.ObjectPath
 		Parameters  []byte
@@ -118,28 +104,34 @@ func storeSecretDBus(service, key, value string) error {
 		ContentType: "text/plain",
 	}
 
-	// Properties and Attributes
-	props := map[string]dbus.Variant{
-		"org.freedesktop.Secret.Item.Label": dbus.MakeVariant(fmt.Sprintf("LocalCloud - %s/%s", service, key)),
-	}
 	attributes := map[string]string{
 		"service":     service,
 		"key":         key,
 		"application": "localcloud",
 	}
 
+	// In Secret Service specification: Attributes belong inside Item properties dictionary
+	props := map[string]dbus.Variant{
+		"org.freedesktop.Secret.Item.Label":      dbus.MakeVariant(fmt.Sprintf("LocalCloud - %s/%s", service, key)),
+		"org.freedesktop.Secret.Item.Attributes": dbus.MakeVariant(attributes),
+	}
+
 	// Call CreateItem on default collection
+	// Signature: CreateItem (IN Dict<String, Variant> properties, IN Secret secret, IN Boolean replace, OUT ObjectPath item, OUT ObjectPath prompt)
 	defaultCol := conn.Object("org.freedesktop.secrets", "/org/freedesktop/secrets/collection/default")
 	var item dbus.ObjectPath
 	var prompt dbus.ObjectPath
-	err = defaultCol.Call("org.freedesktop.Secret.Collection.CreateItem", 0, props, secret, attributes, true).Store(&item, &prompt)
-	return err
+	createCall := defaultCol.Call("org.freedesktop.Secret.Collection.CreateItem", 0, props, secret, true)
+	if createCall.Err != nil {
+		return fmt.Errorf("CreateItem failed: %w", createCall.Err)
+	}
+	return createCall.Store(&item, &prompt)
 }
 
 func getSecretDBus(service, key string) (string, error) {
 	conn, err := dbus.SessionBus()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("D-Bus session bus unavailable: %w", err)
 	}
 
 	// Search items by attributes
@@ -149,21 +141,37 @@ func getSecretDBus(service, key string) (string, error) {
 		"key":         key,
 		"application": "localcloud",
 	}
+	// Collection.SearchItems returns a single array of matched object paths.
+	// (Service.SearchItems returns two arrays: unlocked, locked — but we call the
+	// Collection method here.)
 	var items []dbus.ObjectPath
-	var locked []dbus.ObjectPath
-	err = defaultCol.Call("org.freedesktop.Secret.Collection.SearchItems", 0, attributes).Store(&items, &locked)
-	if err != nil || len(items) == 0 {
-		return "", fmt.Errorf("secret not found in D-Bus")
+	searchCall := defaultCol.Call("org.freedesktop.Secret.Collection.SearchItems", 0, attributes)
+	if searchCall.Err != nil {
+		return "", fmt.Errorf("SearchItems failed: %w", searchCall.Err)
+	}
+	if err := searchCall.Store(&items); err != nil {
+		return "", err
 	}
 
-	// Open session for decryption
+	if len(items) == 0 {
+		return "", fmt.Errorf("secret not found in Secret Service")
+	}
+
+	// Open session for retrieval
 	obj := conn.Object("org.freedesktop.secrets", "/org/freedesktop/secrets")
 	var session dbus.ObjectPath
 	var output dbus.Variant
-	err = obj.Call("org.freedesktop.Secret.Service.OpenSession", 0, "plain", dbus.MakeVariant("")).Store(&output, &session)
-	if err != nil {
+	openCall := obj.Call("org.freedesktop.Secret.Service.OpenSession", 0, "plain", dbus.MakeVariant(""))
+	if openCall.Err != nil {
+		return "", fmt.Errorf("OpenSession failed: %w", openCall.Err)
+	}
+	if err := openCall.Store(&output, &session); err != nil {
 		return "", err
 	}
+	defer func() {
+		sessionObj := conn.Object("org.freedesktop.secrets", session)
+		_ = sessionObj.Call("org.freedesktop.Secret.Session.Close", 0)
+	}()
 
 	// Call GetSecret on the found item
 	itemObj := conn.Object("org.freedesktop.secrets", items[0])
@@ -173,8 +181,11 @@ func getSecretDBus(service, key string) (string, error) {
 		Value       []byte
 		ContentType string
 	}
-	err = itemObj.Call("org.freedesktop.Secret.Item.GetSecret", 0, session).Store(&secret)
-	if err != nil {
+	getCall := itemObj.Call("org.freedesktop.Secret.Item.GetSecret", 0, session)
+	if getCall.Err != nil {
+		return "", fmt.Errorf("GetSecret failed: %w", getCall.Err)
+	}
+	if err := getCall.Store(&secret); err != nil {
 		return "", err
 	}
 
@@ -184,7 +195,7 @@ func getSecretDBus(service, key string) (string, error) {
 func deleteSecretDBus(service, key string) error {
 	conn, err := dbus.SessionBus()
 	if err != nil {
-		return err
+		return nil // D-Bus session bus unavailable; no platform entry
 	}
 
 	defaultCol := conn.Object("org.freedesktop.secrets", "/org/freedesktop/secrets/collection/default")
@@ -193,37 +204,79 @@ func deleteSecretDBus(service, key string) error {
 		"key":         key,
 		"application": "localcloud",
 	}
+	// Collection.SearchItems returns a single array of matched object paths.
 	var items []dbus.ObjectPath
-	var locked []dbus.ObjectPath
-	err = defaultCol.Call("org.freedesktop.Secret.Collection.SearchItems", 0, attributes).Store(&items, &locked)
-	if err != nil || len(items) == 0 {
+	searchCall := defaultCol.Call("org.freedesktop.Secret.Collection.SearchItems", 0, attributes)
+	if searchCall.Err != nil {
+		if isDBusMissingEntryError(searchCall.Err) {
+			return nil // Known missing collection/service; item is not present
+		}
+		return searchCall.Err
+	}
+	if err := searchCall.Store(&items); err != nil {
+		return err
+	}
+	if len(items) == 0 {
 		return nil
 	}
 
 	itemObj := conn.Object("org.freedesktop.secrets", items[0])
 	var prompt dbus.ObjectPath
-	return itemObj.Call("org.freedesktop.Secret.Item.Delete", 0).Store(&prompt)
+	delCall := itemObj.Call("org.freedesktop.Secret.Item.Delete", 0)
+	if delCall.Err != nil {
+		return delCall.Err
+	}
+	return delCall.Store(&prompt)
 }
 
-func encryptAES(plaintext string) ([]byte, error) {
-	key, err := getFallbackKey()
+func isDBusMissingEntryError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "UnknownObject") ||
+		strings.Contains(msg, "ServiceUnknown") ||
+		strings.Contains(msg, "NameHasNoOwner") ||
+		strings.Contains(msg, "does not exist") ||
+		strings.Contains(msg, "No such object")
+}
+
+// MigrateLegacySecret copies a legacy AES-encrypted file into D-Bus Secret Service,
+// verifies it by reading back, and then removes the legacy file.
+func MigrateLegacySecret(service, key string) error {
+	dir, err := getSecretsDirLinux()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	block, err := aes.NewCipher(key)
+
+	filePath := filepath.Join(dir, service, key+".enc")
+	encrypted, err := os.ReadFile(filePath)
 	if err != nil {
-		return nil, err
+		if os.IsNotExist(err) {
+			return nil // No legacy secret to migrate
+		}
+		return err
 	}
-	gcm, err := cipher.NewGCM(block)
+
+	decrypted, err := decryptAES(encrypted)
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("failed to decrypt legacy credential: %w", err)
 	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return nil, err
+
+	// Store in D-Bus Secret Service
+	if err := storeSecretDBus(service, key, decrypted); err != nil {
+		return fmt.Errorf("failed to write to Secret Service during migration: %w", err)
 	}
-	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
-	return ciphertext, nil
+
+	// Verify read-back from Secret Service
+	readBack, err := getSecretDBus(service, key)
+	if err != nil || readBack != decrypted {
+		return fmt.Errorf("read-back verification failed after writing to Secret Service: %v", err)
+	}
+
+	// Migration succeeded, remove the obsolete legacy file
+	_ = os.Remove(filePath)
+	return nil
 }
 
 func decryptAES(ciphertext []byte) (string, error) {

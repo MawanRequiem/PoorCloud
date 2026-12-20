@@ -1,100 +1,222 @@
 package tunnel
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"time"
+
+	"localcloud/engine/core"
 )
 
-// ponytail: same shape as process.DownloadBunPortable — stdlib http, temp
-// file, atomic-ish move into the app bin dir.
+// PinnedCloudflaredVersion defines the exact reviewed release of cloudflared.
+const PinnedCloudflaredVersion = "2024.8.3"
 
-const cloudflaredMaxSize = 200 * 1024 * 1024 // generous cap (~70MB actual)
+// Serialize activation with connector reservation; downloads and probes never
+// hold this lock. A reservation protects the selected executable until reaped.
+var connectorActivation sync.RWMutex
 
-func cloudflaredAssetName() (string, error) {
-	switch runtime.GOOS {
-	case "linux":
-		switch runtime.GOARCH {
-		case "amd64":
-			return "cloudflared-linux-amd64", nil
-		case "arm64":
-			return "cloudflared-linux-arm64", nil
-		}
-	case "windows":
-		if runtime.GOARCH == "amd64" {
-			return "cloudflared-windows-amd64.exe", nil
+type CloudflaredAsset struct {
+	Version string
+	URL     string
+	SHA256  string
+	MaxSize int64
+}
+
+// SHA-256 provenance: https://github.com/cloudflare/cloudflared/releases/tag/2024.8.3
+// Compared with the publisher's release body on 2026-09-14.
+var pinnedAssets = map[string]CloudflaredAsset{
+	"linux/amd64": {
+		Version: PinnedCloudflaredVersion,
+		URL:     "https://github.com/cloudflare/cloudflared/releases/download/2024.8.3/cloudflared-linux-amd64",
+		SHA256:  "a0a4c5ea9df1aab96e3dfc41e63d9ee93afff03cc1690cde89f228aa8891f4ea",
+		MaxSize: 85 * 1024 * 1024,
+	},
+	"linux/arm64": {
+		Version: PinnedCloudflaredVersion,
+		URL:     "https://github.com/cloudflare/cloudflared/releases/download/2024.8.3/cloudflared-linux-arm64",
+		SHA256:  "d9f70fe26a2e050f22ff9532912a9745c4eac268abb9ad10967fe899773b7475",
+		MaxSize: 85 * 1024 * 1024,
+	},
+	"windows/amd64": {
+		Version: PinnedCloudflaredVersion,
+		URL:     "https://github.com/cloudflare/cloudflared/releases/download/2024.8.3/cloudflared-windows-amd64.exe",
+		SHA256:  "38cf822681f0afe89ed6d4b7ee5b2e7fd44880337fcb0d8dd3a1cd9dd8bd83aa",
+		MaxSize: 85 * 1024 * 1024,
+	},
+}
+
+func getPinnedAsset() (CloudflaredAsset, error) {
+	key := fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH)
+	asset, ok := pinnedAssets[key]
+	if !ok {
+		return CloudflaredAsset{}, fmt.Errorf("no reviewed cloudflared asset for %s", key)
+	}
+	return asset, nil
+}
+
+func isAllowedRedirectHost(host string, allowLocal bool) bool {
+	host = strings.ToLower(host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if allowLocal && (host == "127.0.0.1" || host == "localhost") {
+		return true
+	}
+	allowed := []string{
+		"github.com",
+		"objects.githubusercontent.com",
+		"github-releases.githubusercontent.com",
+		"raw.githubusercontent.com",
+		"release-assets.githubusercontent.com",
+	}
+	for _, a := range allowed {
+		if host == a {
+			return true
 		}
 	}
-	return "", fmt.Errorf("no cloudflared asset for %s/%s", runtime.GOOS, runtime.GOARCH)
+	return false
+}
+
+func validateConnectorDownloadURL(target *url.URL, allowLocal bool) error {
+	if target.User != nil || target.Fragment != "" || !isAllowedRedirectHost(target.Host, allowLocal) {
+		return fmt.Errorf("download destination has credentials, a fragment, or a disallowed host")
+	}
+	local := allowLocal && (target.Hostname() == "127.0.0.1" || target.Hostname() == "localhost")
+	if target.Scheme != "https" && !(local && target.Scheme == "http") {
+		return fmt.Errorf("connector downloads require HTTPS")
+	}
+	if !local && target.Port() != "" && target.Port() != "443" {
+		return fmt.Errorf("connector downloads require the HTTPS default port")
+	}
+	return nil
 }
 
 func appBinDir() (string, error) {
-	dir, err := os.UserConfigDir()
+	storageDir, err := core.GetStorageDir()
 	if err != nil {
 		return "", err
 	}
-	bin := filepath.Join(dir, "localcloud", "bin")
-	if err := os.MkdirAll(bin, 0755); err != nil {
+	bin := filepath.Join(storageDir, "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
 		return "", err
 	}
+	_ = os.Chmod(bin, 0700)
 	return bin, nil
 }
 
-// InstallCloudflared downloads the official binary into the app bin folder,
-// which findCloudflared already checks. Returns the installed path.
+// InstallCloudflared performs verified connector installation per R06-INST:
+// reviewed exact version, digest check, staged download, byte ceiling,
+// redirect allowlist, atomic activation, live tunnel protection, and version probe.
 func InstallCloudflared(ctx context.Context, onProgress func(percent int)) (string, error) {
-	asset, err := cloudflaredAssetName()
+	asset, err := getPinnedAsset()
 	if err != nil {
 		return "", err
 	}
-	url := "https://github.com/cloudflare/cloudflared/releases/latest/download/" + asset
+	return installCloudflaredAsset(ctx, asset, nil, false, onProgress)
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func installCloudflaredAsset(ctx context.Context, asset CloudflaredAsset, httpClient *http.Client, allowLocal bool, onProgress func(percent int)) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	// Never overwrite/remove a binary used by a live tunnel (R06-INST).
+	if hasActiveTunnel() {
+		return "", fmt.Errorf("cannot install or update cloudflared while a tunnel is actively running")
+	}
+
+	// Copy injected transports while retaining production redirect policy.
+	client := &http.Client{}
+	if httpClient != nil {
+		*client = *httpClient
+	}
+	client.Timeout = 10 * time.Minute
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 3 {
+			return errors.New("stopped after 3 redirects")
+		}
+		req.Header.Del("Authorization")
+		req.Header.Del("Cookie")
+		return validateConnectorDownloadURL(req.URL, allowLocal)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
 	if err != nil {
 		return "", fmt.Errorf("create request: %w", err)
 	}
-	client := &http.Client{Timeout: 10 * time.Minute}
+	if err := validateConnectorDownloadURL(req.URL, allowLocal); err != nil {
+		return "", err
+	}
+
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("download cloudflared: %w", err)
 	}
 	defer resp.Body.Close()
+
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("download cloudflared: HTTP %d", resp.StatusCode)
 	}
 
-	tmpFile, err := os.CreateTemp("", "cloudflared-*.dl")
+	maxSize := asset.MaxSize
+	if maxSize <= 0 {
+		maxSize = 100 * 1024 * 1024
+	}
+	if resp.ContentLength > maxSize {
+		return "", fmt.Errorf("download too large: content length %d exceeds maximum %d", resp.ContentLength, maxSize)
+	}
+
+	binDir, err := appBinDir()
 	if err != nil {
 		return "", err
 	}
-	tmpPath := tmpFile.Name()
-	defer os.Remove(tmpPath)
 
+	// Staged download to temporary file in destination directory
+	tmpFile, err := os.CreateTemp(binDir, ".cloudflared-stage-*.tmp")
+	if err != nil {
+		return "", fmt.Errorf("create stage file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	defer func() {
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	hasher := sha256.New()
 	var downloaded int64
 	buf := make([]byte, 64*1024)
 	for {
-		select {
-		case <-ctx.Done():
-			tmpFile.Close()
-			return "", ctx.Err()
-		default:
+		if err := ctx.Err(); err != nil {
+			_ = tmpFile.Close()
+			return "", err
 		}
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
+			downloaded += int64(n)
+			if downloaded > maxSize {
+				_ = tmpFile.Close()
+				return "", fmt.Errorf("download exceeded maximum allowed size of %d bytes", maxSize)
+			}
 			if _, werr := tmpFile.Write(buf[:n]); werr != nil {
-				tmpFile.Close()
+				_ = tmpFile.Close()
 				return "", werr
 			}
-			downloaded += int64(n)
-			if downloaded > cloudflaredMaxSize {
-				tmpFile.Close()
-				return "", fmt.Errorf("download too large")
-			}
+			hasher.Write(buf[:n])
 			if onProgress != nil && resp.ContentLength > 0 {
 				pct := int(downloaded * 100 / resp.ContentLength)
 				if pct > 100 {
@@ -107,43 +229,176 @@ func InstallCloudflared(ctx context.Context, onProgress func(percent int)) (stri
 			break
 		}
 		if readErr != nil {
-			tmpFile.Close()
+			_ = tmpFile.Close()
 			return "", readErr
 		}
 	}
-	tmpFile.Close()
 
-	binDir, err := appBinDir()
-	if err != nil {
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
 		return "", err
 	}
-	name := "cloudflared"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
+	if err := tmpFile.Close(); err != nil {
+		return "", err
 	}
-	dest := filepath.Join(binDir, name)
-	if err := os.Rename(tmpPath, dest); err != nil {
-		// Cross-device fallback: copy.
-		src, e1 := os.Open(tmpPath)
-		if e1 != nil {
-			return "", e1
-		}
-		defer src.Close()
-		dst, e2 := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0755)
-		if e2 != nil {
-			return "", e2
-		}
-		if _, e3 := io.Copy(dst, src); e3 != nil {
-			dst.Close()
-			return "", e3
-		}
-		dst.Close()
+
+	// Digest check before execution (R06-INST)
+	actualDigest := hex.EncodeToString(hasher.Sum(nil))
+	if len(asset.SHA256) != sha256.Size*2 || !strings.EqualFold(actualDigest, asset.SHA256) {
+		return "", fmt.Errorf("sha256 digest mismatch: expected %s, got %s", asset.SHA256, actualDigest)
 	}
+
+	// Check again right before atomic activation: never overwrite a binary used by a live tunnel
+	if hasActiveTunnel() {
+		return "", fmt.Errorf("cannot install or update cloudflared while a tunnel is actively running")
+	}
+
 	if runtime.GOOS != "windows" {
-		if err := os.Chmod(dest, 0755); err != nil {
+		if err := os.Chmod(tmpPath, 0755); err != nil {
+			return "", fmt.Errorf("chmod binary: %w", err)
+		}
+	}
+
+	// Verify the staged executable before touching either installed path.
+	// Bound retained output even when an otherwise valid binary misbehaves.
+	probeCtx, probeCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer probeCancel()
+	probePath := tmpPath
+	if runtime.GOOS == "windows" {
+		probePath += ".exe"
+		if err := os.Rename(tmpPath, probePath); err != nil {
 			return "", err
 		}
+		tmpPath = probePath
 	}
-	fmt.Printf("[Tunnel] cloudflared installed at %s\n", dest)
-	return dest, nil
+	if err := probeConnectorVersion(probeCtx, probePath, asset.Version); err != nil {
+		return "", err
+	}
+	connectorActivation.Lock()
+	defer connectorActivation.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if hasActiveTunnel() {
+		return "", fmt.Errorf("cannot install or update cloudflared while a tunnel is actively running")
+	}
+
+	exeName := "cloudflared"
+	versionedName := fmt.Sprintf("cloudflared-%s", asset.Version)
+	if runtime.GOOS == "windows" {
+		exeName += ".exe"
+		versionedName += ".exe"
+	}
+	versionedDest := filepath.Join(binDir, versionedName)
+	activeDest := filepath.Join(binDir, exeName)
+
+	// Atomic versioned activation: stage -> versioned binary
+	if err := os.Rename(tmpPath, versionedDest); err != nil {
+		return "", fmt.Errorf("failed activating versioned binary: %w", err)
+	}
+	tmpPath = "" // staged file successfully moved
+
+	// Copy to active name cloudflared / cloudflared.exe
+	if err := copyExecutableFile(versionedDest, activeDest); err != nil {
+		return "", fmt.Errorf("failed activating cloudflared binary: %w", err)
+	}
+
+	return activeDest, nil
+}
+
+type connectorProbeOutput struct{ bytes.Buffer }
+
+func (b *connectorProbeOutput) Write(p []byte) (int, error) {
+	n := len(p)
+	if remaining := 64*1024 - b.Len(); remaining > 0 {
+		if len(p) > remaining {
+			p = p[:remaining]
+		}
+		_, _ = b.Buffer.Write(p)
+	}
+	return n, nil
+}
+
+func cloudflaredProbeMatchesVersion(output, expected string) bool {
+	expected = strings.TrimSpace(expected)
+	if expected == "" {
+		return false
+	}
+	fields := strings.Fields(strings.TrimSpace(output))
+	for i, field := range fields {
+		if strings.EqualFold(field, "version") && i+1 < len(fields) {
+			return strings.TrimPrefix(fields[i+1], "v") == strings.TrimPrefix(expected, "v")
+		}
+	}
+	return false
+}
+
+func connectorEnvironment() []string {
+	env := []string{}
+	for _, key := range []string{"PATH", "SystemRoot", "WINDIR", "TMP", "TEMP"} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
+}
+
+func probeConnectorVersion(ctx context.Context, path, expected string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "version")
+	cmd.Env = connectorEnvironment()
+	cmd.WaitDelay = time.Second
+	var output connectorProbeOutput
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("connector version probe failed: %w", err)
+	}
+	if !cloudflaredProbeMatchesVersion(output.String(), expected) {
+		return fmt.Errorf("unsupported connector version; select reviewed cloudflared %s in Settings", expected)
+	}
+	return nil
+}
+
+func copyExecutableFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	dir := filepath.Dir(dst)
+	tmp, err := os.CreateTemp(dir, ".active-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() {
+		if tmpName != "" {
+			_ = os.Remove(tmpName)
+		}
+	}()
+
+	if _, err := io.Copy(tmp, in); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0755); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+
+	if err := os.Rename(tmpName, dst); err != nil {
+		// Never delete a working executable to make a failed replacement work.
+		return err
+	}
+	tmpName = ""
+	return nil
 }

@@ -2,15 +2,19 @@ package main
 
 import (
 	"context"
-	"localcloud/engine/scanner"
 	"localcloud/engine/process"
+	"localcloud/engine/projects"
+	"localcloud/engine/scanner"
+	"sync"
 
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // App struct
 type App struct {
-	ctx context.Context
+	ctx    context.Context
+	syncMu sync.Mutex
+	syncs  map[string]*frontendSync
 }
 
 // NewApp creates a new App application struct
@@ -18,15 +22,35 @@ func NewApp() *App {
 	return &App{}
 }
 
+// appContext is safe for unit tests and early lifecycle calls made before
+// Wails invokes startup. Production calls always use the Wails context.
+func (a *App) appContext() context.Context {
+	if a != nil && a.ctx != nil {
+		return a.ctx
+	}
+	return context.Background()
+}
+
 // startup is called when the app starts. The context is saved
 // so we can call the runtime methods
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	projects.SetRootContext(ctx)
+	projects.SetBuildLogPublisher(func(projectID, serviceID, operationID string, lines []string) {
+		entries := process.GetServiceLogs(projectID, serviceID)
+		if len(entries) > len(lines) {
+			entries = entries[len(entries)-len(lines):]
+		}
+		wailsRuntime.EventsEmit(ctx, "process-log", map[string]interface{}{
+			"projectID": projectID, "serviceID": serviceID, "operationID": operationID,
+			"lines": lines, "entries": entries,
+		})
+	})
 }
 
 // PickDirectory opens a native folder picker and returns the chosen path.
 func (a *App) PickDirectory() (string, error) {
-	return wailsRuntime.OpenDirectoryDialog(a.ctx, wailsRuntime.OpenDialogOptions{
+	return wailsRuntime.OpenDirectoryDialog(a.appContext(), wailsRuntime.OpenDialogOptions{
 		Title: "Pilih folder proyek",
 	})
 }
@@ -37,7 +61,9 @@ func (a *App) ScanProject(projectPath string) (*scanner.ScanResult, error) {
 	return scanner.ScanProject(projectPath)
 }
 
-// LimitResources bounds CPU and memory limits for a running process.
-func (a *App) LimitResources(pid int, memoryMb int64, cpuCores float64) error {
-	return process.LimitResources(pid, memoryMb, cpuCores)
+// ScanApplication discovers a standalone web service or a bounded
+// frontend/backend pair. It returns manifest-derived data only; no process is
+// started during scanning.
+func (a *App) ScanApplication(projectPath string) (*scanner.ApplicationScanResult, error) {
+	return scanner.ScanApplication(projectPath)
 }
