@@ -424,6 +424,22 @@ func (a *App) RegisterAndStartApplication(scan *scanner.ApplicationScanResult, c
 	return id, nil
 }
 
+func (a *App) ListDockerInfrastructure() ([]projects.DockerObject, error) {
+	return projects.ListDockerInfrastructure(a.appContext())
+}
+
+func (a *App) DockerContainerAction(id, action string) error {
+	return projects.DockerContainerAction(a.appContext(), id, action)
+}
+
+func (a *App) PrepareGitDeployment(projectID, serviceID, branch, remote string, revision int64) (projects.GitUpdate, error) {
+	return projects.PrepareGitDeployment(a.appContext(), projectID, serviceID, branch, remote, revision)
+}
+
+func (a *App) ApplyGitDeployment(reviewID string) error {
+	return projects.ApplyGitDeployment(a.appContext(), reviewID, a.manualApplicationCallbacks())
+}
+
 func (a *App) RunURLActions(projectID string, revision int64) ([]projects.URLActionResult, error) {
 	return projects.RunURLActions(a.appContext(), projectID, revision)
 }

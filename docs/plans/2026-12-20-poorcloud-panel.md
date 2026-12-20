@@ -66,6 +66,10 @@ For native Windows acceptance, build and run on Windows with WebView2, verify li
 
 - P07 in progress. Saved endpoint actions support exact-key updates in authorized env files and HTTPS webhooks through vetted numeric destinations without redirects. A journal keyed by run, revision, endpoint generation and action ID prevents replay of completed or uncertain actions. Tests cover exact key, root containment, independent results and stale revision. Project settings exposes action configuration and pending action execution. Live provider and webhook acceptance, bounded transient retries and explicit uncertain-outcome reconciliation remain open.
 
+- P08 in progress. Existing authorized Git checkouts support explicit branch/remote fetch review, clean-worktree and fast-forward validation, stale review rejection, and applying the reviewed commit to a selected service. Project Detail exposes review and approval. Disposable Git test verifies dirty checkout rejection and stale approval. Coordinated service selection, clone onboarding, full failure/rollback history and native deployment acceptance remain open.
+
+- P09 in progress. Infrastructure lists local Docker containers, images, volumes and networks; explicit container start/stop uses full inspected identities. Native Docker Desktop availability confirmed without modifying existing resources. Docker workload execution, Compose, links/ownership, runtime acceptance, and mutation acceptance remain open.
+
 ## Executor prompt
 
 Use the approved decisions and implement P01 only in the first increment. Read the dashboard, application shell, project detail, log terminal, generated bridge and recovery hook before editing. Start by adding an expandable paired-service test and a pin-through-navigation test. Preserve existing recovery consent and Vercel behavior. Label unavailable readings; never port simulated data. Reuse the log viewer and platform hooks. Run the commands above; capture both themes and document next pending package before asking to advance scope.

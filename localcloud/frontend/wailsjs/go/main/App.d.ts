@@ -9,6 +9,8 @@ import {process} from '../models';
 import {runtimes} from '../models';
 import {scanner} from '../models';
 
+export function ApplyGitDeployment(arg1:string):Promise<void>;
+
 export function ApplyLiveLimits(arg1:projects.LiveLimitRequest):Promise<void>;
 
 export function BringOnline(arg1:Array<string>):Promise<Record<string, string>>;
@@ -34,6 +36,8 @@ export function DisconnectFrontend(arg1:string):Promise<void>;
 export function DisconnectProvider(arg1:string):Promise<main.DisconnectReport>;
 
 export function DismissDeploymentTombstone(arg1:string):Promise<void>;
+
+export function DockerContainerAction(arg1:string,arg2:string):Promise<void>;
 
 export function DownloadBunPortable(arg1:string):Promise<string>;
 
@@ -67,6 +71,8 @@ export function ListConnections():Promise<Array<core.ProviderConnection>>;
 
 export function ListDeploymentTombstones():Promise<Array<projects.DeploymentTombstone>>;
 
+export function ListDockerInfrastructure():Promise<Array<projects.DockerObject>>;
+
 export function ListProjects():Promise<Array<projects.ProjectState>>;
 
 export function ListRuntimeCandidates():Promise<Array<runtimes.SystemCandidate>>;
@@ -80,6 +86,8 @@ export function LoadConfig():Promise<core.AppConfig>;
 export function LoginEnabled():Promise<boolean>;
 
 export function PickDirectory():Promise<string>;
+
+export function PrepareGitDeployment(arg1:string,arg2:string,arg3:string,arg4:string,arg5:number):Promise<projects.GitUpdate>;
 
 export function PrepareLiveLimits(arg1:projects.LiveLimitRequest):Promise<projects.LiveLimitImpact>;
 

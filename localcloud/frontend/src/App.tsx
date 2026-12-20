@@ -4,6 +4,7 @@ import { canNavigate } from "./lib/useUnsavedNavigation";
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { Settings } from "./screens/Settings";
+import { Infrastructure } from "./screens/Infrastructure";
 import { AddProjectModal } from "./components/AddProjectModal";
 import { Toasts } from "./components/Toast";
 import { Dashboard } from "./screens/Dashboard";
@@ -30,7 +31,7 @@ function isCloudflaredMissing(err?: string): boolean {
   return /cloudflared (binary )?not found/i.test(err);
 }
 
-type AppView = "dashboard" | "project-detail" | "settings";
+type AppView = "dashboard" | "project-detail" | "settings" | "infrastructure";
 
 function App() {
   const t = useT();
@@ -234,6 +235,7 @@ function App() {
         onSelectProject={handleSelectProject}
         onAddProject={handleAddProject}
         onOpenSettings={() => {setDrawer(false); if(canNavigate())setCurrentView("settings")}}
+        onOpenInfrastructure={() => {setDrawer(false); if(canNavigate())setCurrentView("infrastructure")}}
         onNavigateDashboard={() => {setDrawer(false); if(canNavigate())setCurrentView("dashboard")}}
       />
 
@@ -245,6 +247,7 @@ function App() {
           <button className="rounded-lg border border-current px-3 py-2 font-medium" onClick={refreshProjects}>{t.retryLoad}</button>
         </div>
       )}
+      {currentView === "infrastructure" && <Infrastructure sidebarOpen={sidebarOpen}/>}
       {currentView === "settings" && (
         <Settings
           sidebarOpen={sidebarOpen}

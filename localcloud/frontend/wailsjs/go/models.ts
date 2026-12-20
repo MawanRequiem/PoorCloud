@@ -591,6 +591,26 @@ export namespace projects {
 		    return a;
 		}
 	}
+	export class DockerObject {
+	    id: string;
+	    name: string;
+	    kind: string;
+	    status: string;
+	    image?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new DockerObject(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.kind = source["kind"];
+	        this.status = source["status"];
+	        this.image = source["image"];
+	    }
+	}
 	export class DockerServiceConfig {
 	    authorizedComposePaths: string[];
 	    selectedService: string;
@@ -659,6 +679,34 @@ export namespace projects {
 		}
 	}
 
+	export class GitUpdate {
+	    reviewID: string;
+	    projectID: string;
+	    serviceID: string;
+	    configRevision: number;
+	    root: string;
+	    branch: string;
+	    remote: string;
+	    current: string;
+	    incoming: string;
+
+	    static createFrom(source: any = {}) {
+	        return new GitUpdate(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.reviewID = source["reviewID"];
+	        this.projectID = source["projectID"];
+	        this.serviceID = source["serviceID"];
+	        this.configRevision = source["configRevision"];
+	        this.root = source["root"];
+	        this.branch = source["branch"];
+	        this.remote = source["remote"];
+	        this.current = source["current"];
+	        this.incoming = source["incoming"];
+	    }
+	}
 	export class HealthConfig {
 	    path: string;
 	    expectedStatus: number;
