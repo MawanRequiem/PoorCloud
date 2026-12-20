@@ -5,8 +5,29 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestGitCloneRejectsCredentialsAndExistingFiles(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	for _, address := range []string{"https://user:secret@example.com/repo.git", "ext::unexpected", "file:///workspace"} {
+		if err := CloneGitWorkspace(ctx, root, address, "main"); err == nil || !strings.Contains(err.Error(), "repository URL") {
+			t.Fatalf("unsafe repository URL was not rejected: %v", err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "keep"), []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CloneGitWorkspace(ctx, root, "https://example.com/repo.git", "main"); err == nil || !strings.Contains(err.Error(), "empty folder") {
+		t.Fatalf("existing checkout was not rejected before network access: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "keep"))
+	if err != nil || string(data) != "original" {
+		t.Fatalf("existing file changed: %q, %v", data, err)
+	}
+}
 
 func TestGitDeploymentRequiresReviewedFastForward(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {

@@ -3,6 +3,7 @@ package projects
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,6 +56,30 @@ func gitOutput(ctx context.Context, root string, args ...string) (string, error)
 		return "", fmt.Errorf("git output exceeded review limit")
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// CloneGitWorkspace checks out the approved branch into an empty folder. It
+// never starts project scripts, initializes submodules or accepts URL tokens.
+func CloneGitWorkspace(ctx context.Context, root, address, branch string) error {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path == "" || strings.ContainsAny(address, "?#\\\x00\r\n\t ") {
+		return fmt.Errorf("repository URL must be HTTPS without credentials, query, or fragment")
+	}
+	if branch == "" || strings.HasPrefix(branch, "-") || strings.ContainsAny(branch, "\x00\r\n") {
+		return fmt.Errorf("select a valid branch")
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 0 {
+		return fmt.Errorf("select an empty folder for the checkout")
+	}
+	if _, err := gitOutput(ctx, root, "check-ref-format", "refs/heads/"+branch); err != nil {
+		return fmt.Errorf("invalid branch")
+	}
+	_, err = gitOutput(ctx, root, "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "http.followRedirects=false", "clone", "--single-branch", "--no-tags", "--no-recurse-submodules", "--branch", branch, "--", address, ".")
+	if err != nil {
+		return fmt.Errorf("clone failed; check repository URL, branch, and local Git credentials: %w", err)
+	}
+	return nil
 }
 
 func gitCheckout(ctx context.Context, root, branch string) (string, error) {

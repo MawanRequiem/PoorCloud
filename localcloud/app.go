@@ -74,6 +74,18 @@ func (a *App) PickDirectory() (string, error) {
 	})
 }
 
+// CloneApplication chooses a destination through the native picker before cloning.
+func (a *App) CloneApplication(address, branch string) (*scanner.ApplicationScanResult, error) {
+	folder, err := a.PickDirectory()
+	if err != nil || folder == "" {
+		return nil, err
+	}
+	if err := projects.CloneGitWorkspace(a.appContext(), folder, address, branch); err != nil {
+		return nil, err
+	}
+	return scanner.ScanApplication(folder)
+}
+
 // PickImportService grants one secondary import root for this app session.
 func (a *App) PickImportService() (*scanner.ApplicationScanResult, error) {
 	folder, err := a.PickDirectory()

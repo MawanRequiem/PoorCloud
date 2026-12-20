@@ -38,6 +38,10 @@ export function CheckUpdates() {
   return window['go']['main']['App']['CheckUpdates']();
 }
 
+export function CloneApplication(arg1, arg2) {
+  return window['go']['main']['App']['CloneApplication'](arg1, arg2);
+}
+
 export function ConnectFrontend(arg1, arg2) {
   return window['go']['main']['App']['ConnectFrontend'](arg1, arg2);
 }

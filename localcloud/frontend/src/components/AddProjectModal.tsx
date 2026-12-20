@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { ListConnections, PickDirectory, PickImportService, ScanApplication, SaveApplication, StartApplication } from '../../wailsjs/go/main/App';
+import { CloneApplication, ListConnections, PickDirectory, PickImportService, ScanApplication, SaveApplication, StartApplication } from '../../wailsjs/go/main/App';
 import { OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime';
 import { projects, type core, type scanner } from '../../wailsjs/go/models';
 import { useDialogFocus } from '../lib/useDialogFocus';
@@ -33,6 +33,8 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
   const text = (en: string, id: string) => lang === 'id' ? id : en;
   const dialog = useRef<HTMLDialogElement>(null);
   const [root, setRoot] = useState('');
+  const [repository, setRepository] = useState('');
+  const [branch, setBranch] = useState('main');
   const [scan, setScan] = useState<scanner.ApplicationScanResult>();
   const [services, setServices] = useState<projects.ServiceConfig[]>([]);
   const [busy, setBusy] = useState(false);
@@ -46,17 +48,29 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
   useDialogFocus(dialog, () => { if (!busy) onClose(); });
   useEffect(() => { dialog.current?.showModal(); }, []);
 
+  const openScan = (result: scanner.ApplicationScanResult) => {
+    setRoot(result.rootDir);
+    setScan(result);
+    setReview(false);
+    setServices(result.services.map(serviceDraft));
+  };
+  const clone = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await CloneApplication(repository.trim(), branch.trim());
+      if (result) openScan(result);
+    } catch (err) { setError(String(err)); }
+    finally { setBusy(false); }
+  };
+
   const discover = async (browse: boolean, dropped?: string) => {
     setBusy(true);
     setError('');
     try {
       const folder = dropped || (browse ? await PickDirectory() : root.trim());
       if (!folder) return;
-      const result = await ScanApplication(folder);
-      setRoot(folder);
-      setScan(result);
-      setReview(false);
-      setServices(result.services.map(serviceDraft));
+      openScan(await ScanApplication(folder));
     } catch (err) { setError(String(err)); }
     finally { setBusy(false); }
   };
@@ -120,6 +134,15 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
         <label className="grid gap-1">{text('Workspace folder','Folder ruang kerja')}<input className="panel-input" value={root} onChange={e=>setRoot(e.target.value)} disabled={busy} required /></label>
         <div className="flex gap-2"><button type="button" className="panel-button" disabled={busy} onClick={()=>void discover(true)}>{text('Browse folders','Telusuri folder')}</button><button className="panel-button panel-primary" disabled={busy}>{busy?text('Scanning…','Memindai…'):text('Scan workspace','Pindai ruang kerja')}</button></div>
       </form>}
+      {!scan && <details className="rounded-lg border border-line p-3">
+        <summary className="cursor-pointer">{text('Clone Git repository','Klon repositori Git')}</summary>
+        <form className="mt-3 space-y-3" onSubmit={e=>{e.preventDefault();void clone();}}>
+          <p className="text-muted">{text('Pick an empty destination folder. Private HTTPS repositories use your configured Git credential helper. No project commands run during import.', 'Pilih folder tujuan kosong. Repositori HTTPS privat memakai kredensial Git lokal. Impor tidak menjalankan perintah proyek.')}</p>
+          <label className="grid gap-1">{text('Repository HTTPS URL','URL HTTPS repositori')}<input className="panel-input" type="url" required value={repository} onChange={e=>setRepository(e.target.value)} disabled={busy}/></label>
+          <label className="grid gap-1">{text('Branch','Cabang')}<input className="panel-input" required value={branch} onChange={e=>setBranch(e.target.value)} disabled={busy}/></label>
+          <button className="panel-button" disabled={busy}>{text('Choose destination and clone','Pilih tujuan dan klon')}</button>
+        </form>
+      </details>}
       {scan && <form className="space-y-4" onSubmit={e=>{e.preventDefault();setReview(true);}}>
         <div><h3 className="font-semibold">{scan.name}</h3><p className="break-all text-muted">{scan.rootDir}</p></div>
         {services.map((service,index)=><fieldset key={service.serviceID} disabled={busy||!!saved} className="grid gap-3 rounded-lg border border-line p-3 sm:grid-cols-2">

@@ -3,12 +3,12 @@
 import {projects} from '../models';
 import {operations} from '../models';
 import {core} from '../models';
+import {scanner} from '../models';
 import {keyring} from '../models';
 import {vercel} from '../models';
 import {main} from '../models';
 import {process} from '../models';
 import {runtimes} from '../models';
-import {scanner} from '../models';
 
 export function ApplyGitDeployment(arg1:string):Promise<void>;
 
@@ -27,6 +27,8 @@ export function CancelOperation(arg1:string):Promise<void>;
 export function CancelRecovery():Promise<void>;
 
 export function CheckUpdates():Promise<core.UpdateState>;
+
+export function CloneApplication(arg1:string,arg2:string):Promise<scanner.ApplicationScanResult>;
 
 export function ConnectFrontend(arg1:string,arg2:projects.FrontendConfig):Promise<void>;
 
