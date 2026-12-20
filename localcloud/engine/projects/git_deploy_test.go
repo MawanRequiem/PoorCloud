@@ -205,6 +205,31 @@ func TestGitDeploymentRequiresReviewedFastForward(t *testing.T) {
 		t.Fatal("dirty checkout accepted")
 	}
 	git(clone, "restore", "file")
+	if err := os.WriteFile(filepath.Join(clone, ".git", "info", "exclude"), []byte("/settings.local\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(clone, "settings.local"), []byte("operator settings"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(remote, "settings.local"), []byte("incoming settings"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git(remote, "add", "settings.local")
+	git(remote, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-m", "Add settings")
+	reviewed, err = PrepareGitDeployment(ctx, "shared", []string{"api", "web"}, "main", "origin", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyGitUpdate(ctx, reviewed); err == nil {
+		t.Fatal("Git deployment overwrote ignored settings")
+	}
+	ignored, err := os.ReadFile(filepath.Join(clone, "settings.local"))
+	if err != nil || string(ignored) != "operator settings" {
+		t.Fatalf("ignored settings changed: %q, %v", ignored, err)
+	}
+	if err := os.Remove(filepath.Join(clone, "settings.local")); err != nil {
+		t.Fatal(err)
+	}
 	if err := applyGitUpdate(ctx, reviewed); err != nil {
 		t.Fatal(err)
 	}

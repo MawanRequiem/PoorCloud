@@ -338,6 +338,6 @@ func applyGitUpdate(ctx context.Context, reviewed GitUpdate) error {
 	if _, err := gitOutput(ctx, reviewed.Root, "merge-base", "--is-ancestor", current, reviewed.Incoming); err != nil {
 		return fmt.Errorf("incoming commit is not a fast-forward")
 	}
-	_, err = gitOutput(ctx, reviewed.Root, "merge", "--ff-only", "--no-edit", reviewed.Incoming)
+	_, err = gitOutput(ctx, reviewed.Root, "merge", "--ff-only", "--no-edit", "--no-overwrite-ignore", reviewed.Incoming)
 	return err
 }
