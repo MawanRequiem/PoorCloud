@@ -76,6 +76,26 @@ func (rc *RunningCommand) SetLiveCPUCap(cores float64) error {
 	return fmt.Errorf("live CPU limits are unavailable for this process owner")
 }
 
+// SupportsLiveMemoryCap reports whether a verified owner can attempt a RAM change.
+func (rc *RunningCommand) SupportsLiveMemoryCap() bool {
+	return rc.limits.Status == "enforced" && (rc.limits.Method == "windows_job" || rc.limits.Method == "cgroupsv2")
+}
+
+func (rc *RunningCommand) SetLiveMemoryCap(memoryMB int64) error {
+	if memoryMB <= 0 || memoryMB > 1048576 || uint64(memoryMB)<<20 > uint64(^uintptr(0)) {
+		return fmt.Errorf("invalid memory cap")
+	}
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if rc.exited || rc.Stopping.Load() || !rc.SupportsLiveMemoryCap() {
+		return fmt.Errorf("live memory limits unavailable for this process owner")
+	}
+	if rc.limits.Method == "windows_job" {
+		return setWindowsJobMemoryCap(rc.PID, memoryMB)
+	}
+	return setLinuxOwnedMemoryCap(rc.PID, memoryMB)
+}
+
 func setCgroupCPUCap(path string, cores float64) error {
 	before, err := os.ReadFile(path)
 	if err != nil {
