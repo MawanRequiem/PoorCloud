@@ -154,6 +154,10 @@ export function ListNotifications() {
   return window['go']['main']['App']['ListNotifications']();
 }
 
+export function ListProjectActivity(arg1, arg2) {
+  return window['go']['main']['App']['ListProjectActivity'](arg1, arg2);
+}
+
 export function ListProjects() {
   return window['go']['main']['App']['ListProjects']();
 }

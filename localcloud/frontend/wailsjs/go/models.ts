@@ -1,5 +1,43 @@
 export namespace core {
 
+	export class Activity {
+	    projectID: string;
+	    serviceID?: string;
+	    operationID?: string;
+	    kind: string;
+	    status: string;
+	    timestamp: number;
+
+	    static createFrom(source: any = {}) {
+	        return new Activity(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.projectID = source["projectID"];
+	        this.serviceID = source["serviceID"];
+	        this.operationID = source["operationID"];
+	        this.kind = source["kind"];
+	        this.status = source["status"];
+	        this.timestamp = source["timestamp"];
+	    }
+	}
+	export class LogRetention {
+	    days: number;
+	    projectMB: number;
+	    totalMB: number;
+
+	    static createFrom(source: any = {}) {
+	        return new LogRetention(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.days = source["days"];
+	        this.projectMB = source["projectMB"];
+	        this.totalMB = source["totalMB"];
+	    }
+	}
 	export class RecoveryProject {
 	    projectID: string;
 	    priority: string;
@@ -143,6 +181,7 @@ export namespace core {
 	    connections?: ProviderConnection[];
 	    hostProtection?: HostProtection;
 	    recovery?: RecoveryConfig;
+	    logRetention?: LogRetention;
 
 	    static createFrom(source: any = {}) {
 	        return new AppConfig(source);
@@ -160,6 +199,7 @@ export namespace core {
 	        this.connections = this.convertValues(source["connections"], ProviderConnection);
 	        this.hostProtection = this.convertValues(source["hostProtection"], HostProtection);
 	        this.recovery = this.convertValues(source["recovery"], RecoveryConfig);
+	        this.logRetention = this.convertValues(source["logRetention"], LogRetention);
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -251,6 +291,7 @@ export namespace core {
 	        this.memoryStatus = source["memoryStatus"];
 	    }
 	}
+
 
 	export class Notification {
 	    id: string;

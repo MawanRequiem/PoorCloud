@@ -33,13 +33,6 @@ const LogLine: React.FC<{ style: React.CSSProperties; entry: LogEntry }> = ({
 }) => {
   if (!entry) return null;
 
-  const getLineColor = (text: string) => {
-    if (/\b(200|201|304)\b/.test(text)) return "text-ok-fg font-medium";
-    if (/\b(404|500|503)\b/i.test(text) || /error|failed|exception/i.test(text)) return "text-bad-fg font-semibold";
-    if (/warn|warning/i.test(text)) return "text-warn-fg font-medium";
-    return "text-fg";
-  };
-
   const copyLine = () => {
     void navigator.clipboard?.writeText(entry.raw).catch(() => {});
   };
@@ -53,7 +46,7 @@ const LogLine: React.FC<{ style: React.CSSProperties; entry: LogEntry }> = ({
     >
       <span className="text-muted tabular-nums select-none min-w-[60px] shrink-0">{entry.timestamp}</span>
       {entry.source && <span className="shrink-0 text-accent">{entry.source}</span>}
-      <span className={getLineColor(entry.raw)}>{entry.raw}</span>
+      <span className="text-fg">{entry.raw}</span>
     </button>
   );
 };

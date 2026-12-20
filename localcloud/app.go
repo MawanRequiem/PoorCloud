@@ -41,6 +41,9 @@ func (a *App) appContext() context.Context {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	projects.SetRootContext(ctx)
+	if cfg, err := core.LoadConfig(); err == nil {
+		process.SetLogRetention(cfg.LogRetention)
+	}
 	if dir, err := core.GetStorageDir(); err == nil {
 		process.EnableLogArchive(filepath.Join(dir, "logs"), func(err error) {
 			wailsRuntime.LogWarning(ctx, "Log archive unavailable: "+err.Error())

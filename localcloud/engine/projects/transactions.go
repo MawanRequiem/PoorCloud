@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"localcloud/engine/core"
 )
 
 // FrontendDeployment records operation identity and recovery information, never tokens.
@@ -313,10 +314,13 @@ func FinishFrontendDeployment(id, operationID, deploymentID, url, status, messag
 		return err
 	}
 	registry.mu.Lock()
-	defer registry.mu.Unlock()
 	p := registry.projects[id]
 	if p == nil || p.Deployment == nil || p.Deployment.OperationID != operationID {
+		registry.mu.Unlock()
 		return fmt.Errorf("deployment operation superseded")
 	}
-	return syncFrontendDeploymentOriginLocked(p, previous)
+	err = syncFrontendDeploymentOriginLocked(p, previous)
+	registry.mu.Unlock()
+	_ = core.RecordActivity("deployments", core.Activity{ProjectID: id, OperationID: operationID, Kind: "vercel", Status: status})
+	return err
 }

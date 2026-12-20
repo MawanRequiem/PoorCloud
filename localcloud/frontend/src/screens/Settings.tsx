@@ -65,6 +65,19 @@ export const Settings: React.FC<SettingsProps> = ({
 
   const [activeTab, setActiveTab] = useState<TabKey>("general");
   const [configReadError, setConfigReadError] = useState<string | null>(null);
+  const [retention,setRetention] = useState<core.LogRetention>({days:7,projectMB:100,totalMB:500});
+  const [retentionStatus,setRetentionStatus] = useState("");
+  const [retentionSaving,setRetentionSaving] = useState(false);
+  const saveRetention = async () => {
+    setRetentionSaving(true);
+    try {
+      const cfg = await LoadConfig();
+      cfg.logRetention = retention;
+      await SaveConfig(cfg);
+      setRetentionStatus("Log retention saved.");
+    } catch (error) { setRetentionStatus(String(error)); }
+    finally { setRetentionSaving(false); }
+  };
   const [updateState,setUpdateState] = useState<core.UpdateState>();
   const [updateBusy,setUpdateBusy] = useState(false);
   const [updateMessage,setUpdateMessage] = useState("");
@@ -303,6 +316,7 @@ export const Settings: React.FC<SettingsProps> = ({
       try {
         const cfg = await LoadConfig();
         setConfigReadError(null);
+        if (cfg?.logRetention) setRetention(cfg.logRetention);
         const policy = { ...defaultHostProtection, ...cfg?.hostProtection, mode: cfg?.hostProtection?.mode || "warn" };
         setSavedProtection(policy);
         setProtection(policy);
@@ -1008,6 +1022,15 @@ export const Settings: React.FC<SettingsProps> = ({
               {updateState&&<div className="space-y-2"><p>Installed: {updateState.installed}</p>{updateState.manifest?<p>Verified release: {updateState.manifest.version}</p>:<p>No newer signed release available.</p>}{updateState.packageManaged?<p className="text-muted">Install updates through your Linux package manager.</p>:updateState.manifest?.assets.filter(asset=>sysInfo?.os==='windows'?asset.name.endsWith('.exe')||asset.name.endsWith('.zip'):asset.name.endsWith('.AppImage')).map(asset=><button type="button" key={asset.name} className="panel-button mr-2" disabled={updateBusy} onClick={()=>void downloadUpdate(asset.name)}>Download {asset.name}</button>)}</div>}
               {updateMessage&&<p className="text-muted break-all" role="status">{updateMessage}</p>}
             </section>
+            <form className="rounded-xl border border-line bg-surface p-5 space-y-3" onSubmit={e=>{e.preventDefault();void saveRetention();}}>
+              <h3 className="font-semibold">Local log retention</h3>
+              <p className="text-muted">Oldest segments are removed when the age or storage limit is reached.</p>
+              <fieldset disabled={retentionSaving || !!configReadError} className="grid gap-2 sm:grid-cols-3">
+                {([['days','Keep days',1,30],['projectMB','Per project (MB)',4,2048],['totalMB','Total (MB)',4,2048]] as const).map(([key,label,min,max])=><label className="grid gap-1" key={key}>{label}<input className="panel-input" type="number" required min={min} max={max} value={retention[key] || ''} onChange={e=>{setRetentionStatus('');setRetention({...retention,[key]:e.target.valueAsNumber});}}/></label>)}
+              </fieldset>
+              <button className="panel-button" disabled={retentionSaving || !!configReadError}>Save log retention</button>
+              {retentionStatus && <p role="status">{retentionStatus}</p>}
+            </form>
             {/* About & Version */}
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-2 text-sm">
               <div className="flex flex-wrap justify-between items-center gap-2">

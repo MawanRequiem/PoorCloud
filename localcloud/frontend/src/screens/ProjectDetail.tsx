@@ -41,6 +41,7 @@ import {
   PrepareGitDeployment,
   ApplyGitDeployment,
   GetServiceHistory,
+  ListProjectActivity,
 } from "../../wailsjs/go/main/App";
 import { useT } from "../i18n";
 import type { ProjectState } from "../types";
@@ -57,6 +58,23 @@ interface ProjectDetailProps {
 }
 
 type DetailTab = "overview" | "settings";
+
+function ProjectActivity({projectID}: {projectID:string}) {
+  const [journal,setJournal] = useState<'events'|'deployments'>();
+  const [items,setItems] = useState<core.Activity[]>();
+  const [error,setError] = useState('');
+  useEffect(()=>{
+    if (!journal) return;
+    let active=true;
+    ListProjectActivity(projectID,journal).then(value=>{if(active)setItems(value??[]);}).catch(reason=>{if(active)setError(String(reason));});
+    return ()=>{active=false;};
+  },[projectID,journal]);
+  return <section className="rounded-xl border border-line bg-surface p-4 space-y-2">
+    <h3 className="font-semibold">Project activity</h3>
+    <div className="flex flex-wrap gap-2">{(['events','deployments'] as const).map(kind=><button type="button" key={kind} className="panel-button" aria-pressed={journal===kind} onClick={()=>{if(journal===kind)return;setItems(undefined);setError('');setJournal(kind);}}>{kind==='events'?'Events':'Deployment history'}</button>)}</div>
+    {error ? <p role="alert" className="text-warn-fg">{error}</p> : journal && (!items ? <p role="status">Loading activity…</p> : !items.length ? <p className="text-muted">No activity recorded.</p> : <ul className="max-h-64 overflow-auto divide-y divide-line">{items.map((item,index)=><li key={`${item.timestamp}:${index}`} className="py-1"><time dateTime={new Date(item.timestamp).toISOString()} className="text-muted">{new Date(item.timestamp).toLocaleString()}</time> · {item.serviceID && `${item.serviceID} · `}{item.kind} · {item.status}</li>)}</ul>)}
+  </section>;
+}
 
 export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   project,
@@ -552,6 +570,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               </section>
             )}
 
+            <ProjectActivity key={project.projectID} projectID={project.projectID} />
             {!!project.config?.services?.length && <section className="rounded-xl border border-line bg-surface p-4 space-y-3">
               <h3 className="font-semibold">Manual Git deployment</h3>
               <form className="grid gap-2 sm:grid-cols-3" onSubmit={e=>{e.preventDefault();void reviewGit();}}>

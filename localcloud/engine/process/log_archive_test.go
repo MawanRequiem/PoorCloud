@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"localcloud/engine/core"
 )
 
 func TestLogArchiveFailureKeepsSessionLogs(t *testing.T) {
@@ -59,6 +61,22 @@ func TestLogArchiveRepairsInterruptedAppendAndRotates(t *testing.T) {
 	files, err = os.ReadDir(dir)
 	if err != nil || len(files) != 2 {
 		t.Fatalf("rotated segments: %v, %v", files, err)
+	}
+}
+
+func TestLogArchiveAppliesConfiguredAge(t *testing.T) {
+	now := time.Now()
+	archive := logArchive{dir: t.TempDir(), retention: core.LogRetention{Days: 1, ProjectMB: 10, TotalMB: 20}}
+	at := now.Add(-48 * time.Hour)
+	if err := archive.append("project", []LogLineEntry{{Seq: 1, Timestamp: at.UnixMilli(), Text: "expired"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.append("project", []LogLineEntry{{Seq: 2, Timestamp: now.UnixMilli(), Text: "retained"}}, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := archive.read("project", "", false, now)
+	if err != nil || len(got) != 1 || got[0].Text != "retained" {
+		t.Fatalf("retention: %+v, %v", got, err)
 	}
 }
 

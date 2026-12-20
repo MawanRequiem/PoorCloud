@@ -48,6 +48,19 @@ type RecoveryConfig struct {
 	Projects     []RecoveryProject `json:"projects"`
 }
 
+type LogRetention struct {
+	Days      int   `json:"days"`
+	ProjectMB int64 `json:"projectMB"`
+	TotalMB   int64 `json:"totalMB"`
+}
+
+func (r LogRetention) Validate() error {
+	if r.Days < 1 || r.Days > 30 || r.ProjectMB < 4 || r.ProjectMB > r.TotalMB || r.TotalMB > 2048 {
+		return fmt.Errorf("log retention requires 1–30 days and 4 MB ≤ project limit ≤ total limit ≤ 2048 MB")
+	}
+	return nil
+}
+
 type AppConfig struct {
 	SchemaVersion    int                  `json:"schemaVersion,omitempty"`
 	Revision         int64                `json:"revision,omitempty"`
@@ -59,6 +72,7 @@ type AppConfig struct {
 	Connections      []ProviderConnection `json:"connections,omitempty"`
 	HostProtection   *HostProtection      `json:"hostProtection,omitempty"`
 	Recovery         *RecoveryConfig      `json:"recovery,omitempty"`
+	LogRetention     *LogRetention        `json:"logRetention,omitempty"`
 }
 
 var (
@@ -160,6 +174,11 @@ func SaveConfig(cfg *AppConfig) error {
 		return fmt.Errorf("configuration changed elsewhere; reload before saving")
 	}
 	candidate := *cfg
+	if candidate.LogRetention != nil {
+		if err := candidate.LogRetention.Validate(); err != nil {
+			return err
+		}
+	}
 	if recovery := candidate.Recovery; recovery != nil {
 		if recovery.DelaySeconds < 0 || recovery.DelaySeconds > 300 {
 			return fmt.Errorf("recovery delay must be between 0 and 300 seconds")

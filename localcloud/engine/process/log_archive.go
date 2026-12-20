@@ -15,22 +15,32 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"localcloud/engine/core"
 )
 
 const logSegmentBytes = 4 << 20
-const logProjectBytes = 100 << 20
-const logArchiveBytes = 500 << 20
-const logArchiveAge = 7 * 24 * time.Hour
+
+var defaultLogRetention = core.LogRetention{Days: 7, ProjectMB: 100, TotalMB: 500}
 
 type logArchive struct {
-	dir string
+	dir       string
+	retention core.LogRetention
+}
+
+func (a logArchive) limits() core.LogRetention {
+	if a.retention.Validate() != nil {
+		return defaultLogRetention
+	}
+	return a.retention
 }
 
 var retainedLogs struct {
 	sync.Mutex
-	dir    string
-	report func(error)
-	failed bool
+	dir       string
+	report    func(error)
+	failed    bool
+	retention core.LogRetention
 }
 
 // EnableLogArchive is called before process startup. Live logs stay available
@@ -42,13 +52,22 @@ func EnableLogArchive(dir string, report func(error)) {
 	globalLogStore.nextSeq.Store(time.Now().UnixMicro())
 }
 
+func SetLogRetention(retention *core.LogRetention) {
+	retainedLogs.Lock()
+	defer retainedLogs.Unlock()
+	retainedLogs.retention = defaultLogRetention
+	if retention != nil && retention.Validate() == nil {
+		retainedLogs.retention = *retention
+	}
+}
+
 func retainLogBatch(project string, entries []LogLineEntry) {
 	retainedLogs.Lock()
 	defer retainedLogs.Unlock()
 	if retainedLogs.dir == "" {
 		return
 	}
-	err := (logArchive{dir: retainedLogs.dir}).append(project, entries, time.Now())
+	err := (logArchive{dir: retainedLogs.dir, retention: retainedLogs.retention}).append(project, entries, time.Now())
 	if err != nil && !retainedLogs.failed && retainedLogs.report != nil {
 		retainedLogs.report(err)
 	}
@@ -61,7 +80,7 @@ func loadArchivedLogs(project, service string, exact bool) ([]LogLineEntry, erro
 	if retainedLogs.dir == "" {
 		return nil, nil
 	}
-	return (logArchive{dir: retainedLogs.dir}).read(project, service, exact, time.Now())
+	return (logArchive{dir: retainedLogs.dir, retention: retainedLogs.retention}).read(project, service, exact, time.Now())
 }
 
 func logArchivePrefix(project string) string {
@@ -137,9 +156,11 @@ func (a logArchive) prune(prefix string, extra int64, now time.Time) ([]os.FileI
 	}
 	slices.SortFunc(files, func(a, b os.FileInfo) int { return a.ModTime().Compare(b.ModTime()) })
 	kept := files[:0]
+	limits := a.limits()
+	cutoff := now.Add(-time.Duration(limits.Days) * 24 * time.Hour)
 	for _, file := range files {
 		matches := strings.HasPrefix(file.Name(), prefix)
-		if file.ModTime().Before(now.Add(-logArchiveAge)) || all+extra > logArchiveBytes || matches && project+extra > logProjectBytes {
+		if file.ModTime().Before(cutoff) || all+extra > limits.TotalMB<<20 || matches && project+extra > limits.ProjectMB<<20 {
 			if err := os.Remove(filepath.Join(a.dir, file.Name())); err != nil {
 				return nil, err
 			}
@@ -161,7 +182,7 @@ func (a logArchive) read(project, service string, exact bool, now time.Time) ([]
 		return nil, err
 	}
 	var result []LogLineEntry
-	cutoff := now.Add(-logArchiveAge).UnixMilli()
+	cutoff := now.Add(-time.Duration(a.limits().Days) * 24 * time.Hour).UnixMilli()
 	for _, item := range files {
 		if !strings.HasPrefix(item.Name(), prefix) {
 			continue

@@ -86,6 +86,8 @@ export function ListDockerInfrastructure():Promise<Array<projects.DockerObject>>
 
 export function ListNotifications():Promise<Array<core.Notification>>;
 
+export function ListProjectActivity(arg1:string,arg2:string):Promise<Array<core.Activity>>;
+
 export function ListProjects():Promise<Array<projects.ProjectState>>;
 
 export function ListRuntimeCandidates():Promise<Array<runtimes.SystemCandidate>>;

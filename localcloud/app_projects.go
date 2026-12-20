@@ -395,6 +395,13 @@ func (a *App) RotateVaultSecret(id, value string, version int64, consumers []pro
 func (a *App) BindVaultSecret(id string, consumer projects.VaultConsumer) error {
 	return projects.BindVaultSecret(id, consumer)
 }
+func (a *App) ListProjectActivity(projectID, journal string) ([]core.Activity, error) {
+	if _, err := projects.SnapshotProject(projectID); err != nil {
+		return nil, err
+	}
+	return core.ListActivity(journal, projectID)
+}
+
 func (a *App) ListNotifications() ([]core.Notification, error) { return core.ListNotifications() }
 func (a *App) MarkNotificationsRead() error                    { return core.MarkNotificationsRead() }
 
@@ -516,6 +523,24 @@ func (a *App) applicationCallbacks() projects.ApplicationCallbacks {
 		},
 		OnTunnelStatus: a.tunnelStatus,
 		OnLifecycle: func(projectID, serviceID, event string, data map[string]interface{}) {
+			switch event {
+			case "command-started", "command-limits":
+				status := "started"
+				if event == "command-limits" {
+					status, _ = data["status"].(string)
+				}
+				_ = core.RecordActivity("events", core.Activity{ProjectID: projectID, ServiceID: serviceID, Kind: event, Status: status})
+			case "command-oom":
+				_ = core.RecordActivity("events", core.Activity{ProjectID: projectID, ServiceID: serviceID, Kind: event, Status: "failed"})
+			case "command-exit":
+				status := "exited"
+				if expected, _ := data["expected"].(bool); expected {
+					status = "stopped"
+				} else if code, _ := data["code"].(int); code != 0 {
+					status = "failed"
+				}
+				_ = core.RecordActivity("events", core.Activity{ProjectID: projectID, ServiceID: serviceID, Kind: event, Status: status})
+			}
 			if event == "service-retry-failed" {
 				wailsRuntime.EventsEmit(a.appContext(), "recovery-status", map[string]any{"projectID": projectID, "error": true, "message": fmt.Sprintf("%s: %v", serviceID, data["reason"])})
 				return

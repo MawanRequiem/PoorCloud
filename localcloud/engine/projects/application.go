@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"localcloud/engine/core"
 	"localcloud/engine/gateway"
 	"localcloud/engine/process"
 	"localcloud/engine/scanner"
@@ -621,7 +622,10 @@ func retryFailedService(ctx context.Context, projectID, runID string, failed *ma
 		err = startServiceAdmitted(projectID, serviceID, 0, cb, ctx, nil)
 	}
 	if err != nil {
+		_ = core.RecordActivity("events", core.Activity{ProjectID: projectID, ServiceID: serviceID, Kind: "service-retry", Status: "failed"})
 		cb.OnLifecycle(projectID, serviceID, "service-retry-failed", map[string]interface{}{"reason": err.Error()})
+	} else {
+		_ = core.RecordActivity("events", core.Activity{ProjectID: projectID, ServiceID: serviceID, Kind: "service-retry", Status: "succeeded"})
 	}
 }
 

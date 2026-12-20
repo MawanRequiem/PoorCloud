@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"localcloud/engine/core"
 	"localcloud/engine/keyring"
+	"localcloud/engine/process"
 	"localcloud/engine/projects"
 )
 
@@ -153,5 +154,9 @@ func (a *App) LoadConfig() (*core.AppConfig, error) {
 
 // SaveConfig writes the persistent configuration
 func (a *App) SaveConfig(cfg core.AppConfig) error {
-	return core.SaveConfig(&cfg)
+	if err := core.SaveConfig(&cfg); err != nil {
+		return err
+	}
+	process.SetLogRetention(cfg.LogRetention)
+	return nil
 }
