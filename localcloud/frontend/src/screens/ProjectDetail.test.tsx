@@ -9,6 +9,7 @@ vi.mock('../../wailsjs/go/main/App',()=>({
  StartService:vi.fn().mockResolvedValue(undefined),StopService:vi.fn().mockResolvedValue(undefined),
  PrepareLiveLimits:vi.fn(async () => ({currentCPUCores:1,currentMemoryMB:512,cpu:'live',memory:'restart'})),
  ApplyLiveLimits:vi.fn().mockResolvedValue(undefined), RestartWithLimits:vi.fn().mockResolvedValue(undefined),
+ GetServiceHistory:vi.fn(async () => [{dayStartMS:Date.UTC(2026,0,2),cpu:{coverageMS:60000,mean:125,peak:200},memory:{coverageMS:0,mean:0,peak:0}}]),
  UpdateProjectSettings:vi.fn().mockResolvedValue(undefined),RemoveProject:vi.fn(),
  ScanProject:vi.fn().mockResolvedValue({scripts:{dev:'vite'}}),ListConnections:vi.fn().mockResolvedValue([]),
 }));
@@ -61,6 +62,14 @@ it('applies only the live CPU change without restarting for a RAM change', async
  fireEvent.click(await screen.findByRole('button',{name:'Apply live changes'}));
  await waitFor(() => expect(ApplyLiveLimits).toHaveBeenCalledWith({projectID:'p1',serviceID:'web',serviceRunID:'service-run',applicationRunID:'app-run',configRevision:1,cpuCores:0.5,memoryMB:512}));
  expect(RestartWithLimits).not.toHaveBeenCalled();
+});
+
+it('shows per-service CPU above one core and labels missing RAM', async () => {
+ const services = [{serviceID:'api',role:'backend',status:'running',health:'healthy',port:8080}];
+ render(<View p={{...project,services} as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'History: api'}));
+ expect(await screen.findByText('125.0% / 200.0%')).toBeTruthy();
+ expect(screen.getByText('No RAM reading')).toBeTruthy();
 });
 
 it('locks settings while a paired application is partially running',()=>{

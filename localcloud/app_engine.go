@@ -18,6 +18,10 @@ func (a *App) DownloadUpdate(version, name string) (string, error) {
 	return core.DownloadUpdate(a.appContext(), version, name)
 }
 
+func (a *App) GetServiceHistory(projectID, serviceID string) ([]core.ServiceDayRollup, error) {
+	return core.LoadServiceHistory(projectID, serviceID)
+}
+
 func (a *App) GetHostHistory() ([]core.HostDayRollup, error) {
 	return core.LoadHostHistory()
 }

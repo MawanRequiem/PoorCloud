@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"localcloud/engine/core"
 )
 
 type MonitorManager struct {
@@ -41,13 +43,6 @@ func StartResourceMonitorForService(projectID, serviceID, runID string, parentCt
 		old.(*workerCancel).cancel()
 	}
 
-	// A process may legitimately use several cores; only clamp at the
-	// configured CPU ceiling (never below 100% = one full core).
-	cpuCap := float64(cpuLimitPercent)
-	if cpuCap < 100 {
-		cpuCap = 100
-	}
-
 	go func() {
 		defer func() {
 			monitorManager.monitors.CompareAndDelete(key, owner)
@@ -59,6 +54,7 @@ func StartResourceMonitorForService(projectID, serviceID, runID string, parentCt
 
 		var prevCPUTime int64
 		var prevSampleTime time.Time
+		var nextHistorySample time.Time
 
 		for {
 			select {
@@ -72,20 +68,14 @@ func StartResourceMonitorForService(projectID, serviceID, runID string, parentCt
 				}
 
 				var cpuPercent float64
-				if !prevSampleTime.IsZero() {
-					timeDelta := now.Sub(prevSampleTime).Seconds()
-					// Handle process reset or counter rollover without negative deltas
-					if cpuTime < prevCPUTime {
-						prevCPUTime = cpuTime
-					}
-					cpuDelta := float64(cpuTime-prevCPUTime) / 1000.0
-					if timeDelta > 0 && cpuDelta >= 0 {
-						cpuPercent = (cpuDelta / timeDelta) * 100.0
-						if cpuPercent < 0 {
-							cpuPercent = 0
-						}
-						// Do not clamp to cpuCap: actual CPU usage exceeding cap must remain visible
-					}
+				var measuredCPU *float64
+				if elapsed := now.Sub(prevSampleTime).Seconds(); !prevSampleTime.IsZero() && elapsed > 0 && cpuTime >= prevCPUTime {
+					cpuPercent = float64(cpuTime-prevCPUTime) / (elapsed * 10)
+					measuredCPU = &cpuPercent
+				}
+				if projectID != "" && serviceID != "" && runID != "" && !now.Before(nextHistorySample) {
+					nextHistorySample = now.Add(time.Minute)
+					_ = core.RecordServiceSample(projectID, serviceID, runID, now, measuredCPU, ramMB)
 				}
 
 				prevCPUTime = cpuTime

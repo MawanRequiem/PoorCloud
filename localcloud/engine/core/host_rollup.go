@@ -23,32 +23,20 @@ type HostDayRollup struct {
 // readings, oversized gaps, and overlapping intervals after clock changes do
 // not contribute. The last sample has no observed interval yet.
 func RollupHostSamples(samples []HostSample, nowMS int64, maxGap time.Duration) []HostDayRollup {
-	if nowMS < 7*dayMS || maxGap < time.Millisecond {
-		return nil
-	}
-	first := nowMS/dayMS*dayMS - 6*dayMS
 	var days [7]HostDayRollup
-	endSeen := first
-	for i := 1; i < len(samples); i++ {
-		sample, end := samples[i-1], samples[i].Timestamp
-		if sample.Timestamp <= 0 || end <= sample.Timestamp || end > nowMS || end-sample.Timestamp > maxGap.Milliseconds() || end <= endSeen {
-			continue
+	walkHistoryIntervals(len(samples), nowMS, maxGap, func(i int) (int64, int64) {
+		return samples[i-1].Timestamp, samples[i].Timestamp
+	}, func(i, index int, day, duration int64) {
+		sample := samples[i-1]
+		bucket := &days[index]
+		bucket.DayStartMS = day
+		if cpu := sample.CPUPercent; cpu != nil && *cpu >= 0 && *cpu <= 100 {
+			bucket.CPU.add(*cpu, duration)
 		}
-		for start := max(sample.Timestamp, endSeen); start < end; {
-			day := start / dayMS * dayMS
-			next := min(end, day+dayMS)
-			bucket := &days[(day-first)/dayMS]
-			bucket.DayStartMS = day
-			if cpu := sample.CPUPercent; cpu != nil && *cpu >= 0 && *cpu <= 100 {
-				bucket.CPU.add(*cpu, next-start)
-			}
-			if mem := sample.MemoryAvailableMB; mem != nil && *mem >= 0 {
-				bucket.MemoryAvailable.add(float64(*mem), next-start)
-			}
-			start = next
+		if mem := sample.MemoryAvailableMB; mem != nil && *mem >= 0 {
+			bucket.MemoryAvailable.add(float64(*mem), duration)
 		}
-		endSeen = end
-	}
+	})
 	result := make([]HostDayRollup, 0, len(days))
 	for _, day := range days {
 		if day.CPU.CoverageMS != 0 || day.MemoryAvailable.CoverageMS != 0 {
@@ -56,6 +44,27 @@ func RollupHostSamples(samples []HostSample, nowMS int64, maxGap time.Duration) 
 		}
 	}
 	return result
+}
+
+func walkHistoryIntervals(count int, now int64, maxGap time.Duration, interval func(int) (int64, int64), add func(int, int, int64, int64)) {
+	if now < 7*dayMS || maxGap < time.Millisecond {
+		return
+	}
+	first := now/dayMS*dayMS - 6*dayMS
+	endSeen := first
+	for i := 1; i < count; i++ {
+		start, end := interval(i)
+		if start <= 0 || end <= start || end > now || end-start > maxGap.Milliseconds() || end <= endSeen {
+			continue
+		}
+		for start = max(start, endSeen); start < end; {
+			day := start / dayMS * dayMS
+			next := min(end, day+dayMS)
+			add(i, int((day-first)/dayMS), day, next-start)
+			start = next
+		}
+		endSeen = end
+	}
 }
 
 func (m *MetricRollup) add(value float64, ms int64) {

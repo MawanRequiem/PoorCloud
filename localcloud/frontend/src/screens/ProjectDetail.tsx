@@ -40,6 +40,7 @@ import {
   RunURLActions,
   PrepareGitDeployment,
   ApplyGitDeployment,
+  GetServiceHistory,
 } from "../../wailsjs/go/main/App";
 import { useT } from "../i18n";
 import type { ProjectState } from "../types";
@@ -80,6 +81,22 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [limitDraft, setLimitDraft] = useState<projects.LiveLimitRequest>();
   const [limitImpact, setLimitImpact] = useState<projects.LiveLimitImpact>();
   const [limitBusy, setLimitBusy] = useState(false);
+  const [serviceHistory, setServiceHistory] = useState<{serviceID:string;days?:core.ServiceDayRollup[];error?:string}>();
+  const historyRequest = useRef(0);
+  const loadServiceHistory = async (serviceID: string) => {
+    const request = ++historyRequest.current;
+    setServiceHistory({serviceID});
+    try {
+      const days = await GetServiceHistory(project.projectID, serviceID);
+      if (request === historyRequest.current) setServiceHistory({serviceID, days:days ?? []});
+    } catch (err) {
+      if (request === historyRequest.current) setServiceHistory({serviceID,error:String(err)});
+    }
+  };
+  useEffect(() => {
+    setServiceHistory(undefined);
+    return () => { historyRequest.current++; };
+  }, [project.projectID]);
 
   const applyLimits = async (restart: boolean) => {
     if (!limitDraft || !limitImpact || limitBusy) return;
@@ -455,6 +472,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                         {service.error && <p className="mt-1 text-xs text-bad-fg break-words">{service.error}</p>}
                       </div>
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <button type="button" className={action} onClick={()=>void loadServiceHistory(service.serviceID)}>History: {service.serviceID}</button>
                         {active && applicationRunID && serviceRunID && service.pid && !service.runtimeMode && configuredService && <button type="button" className={action} disabled={limitBusy || !!serviceAction || !!previewAction || isStopping} onClick={() => {
                           setServiceError("");
                           setLimitImpact(undefined);
@@ -498,6 +516,14 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                     </li>;
                   })}
                 </ul>
+                {serviceHistory && <section aria-label={`History: ${serviceHistory.serviceID}`} className="my-3 space-y-2 border-t border-line pt-3">
+                  <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">{serviceHistory.serviceID} process history</h3><button type="button" className={action} onClick={()=>{historyRequest.current++;setServiceHistory(undefined);}}>Close history</button></div>
+                  {serviceHistory.error ? <p role="alert" className="text-warn-fg">History unavailable: {serviceHistory.error}</p> : !serviceHistory.days ? <p role="status">Loading history…</p> : !serviceHistory.days.length ? <p className="text-muted">No measured intervals yet.</p> : <table className="w-full text-left">
+                    <caption className="text-left text-muted">Last seven UTC days · time-weighted mean / peak · 100% CPU = one core</caption>
+                    <thead><tr><th scope="col">Day</th><th scope="col">CPU</th><th scope="col">Process RAM</th></tr></thead>
+                    <tbody>{serviceHistory.days.map(day=><tr className="border-t border-line" key={day.dayStartMS}><th scope="row" className="py-1 font-normal">{new Date(day.dayStartMS).toISOString().slice(0,10)}</th><td>{day.cpu.coverageMS ? `${day.cpu.mean.toFixed(1)}% / ${day.cpu.peak.toFixed(1)}%` : 'No CPU reading'}</td><td>{day.memory.coverageMS ? `${Math.round(day.memory.mean)} / ${Math.round(day.memory.peak)} MB` : 'No RAM reading'}</td></tr>)}</tbody>
+                  </table>}
+                </section>}
                 {limitDraft && <form className="mt-3 space-y-3 border-t border-line pt-3" onSubmit={async e => {
                   e.preventDefault();
                   if (limitBusy) return;

@@ -110,6 +110,10 @@ export function GetProjectLogs(arg1) {
   return window['go']['main']['App']['GetProjectLogs'](arg1);
 }
 
+export function GetServiceHistory(arg1, arg2) {
+  return window['go']['main']['App']['GetServiceHistory'](arg1, arg2);
+}
+
 export function GetServiceLogs(arg1, arg2) {
   return window['go']['main']['App']['GetServiceLogs'](arg1, arg2);
 }

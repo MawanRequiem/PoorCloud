@@ -64,6 +64,8 @@ export function GetProject(arg1:string):Promise<projects.ProjectState>;
 
 export function GetProjectLogs(arg1:string):Promise<Array<process.LogLineEntry>>;
 
+export function GetServiceHistory(arg1:string,arg2:string):Promise<Array<core.ServiceDayRollup>>;
+
 export function GetServiceLogs(arg1:string,arg2:string):Promise<Array<process.LogLineEntry>>;
 
 export function GetSystemInfo():Promise<core.SystemInfo>;

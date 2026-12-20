@@ -57,10 +57,14 @@ func LoadHostHistory() ([]HostDayRollup, error) {
 }
 
 func appendHostHistory(dir string, sample HostSample) error {
+	return appendDailyHistory(dir, time.UnixMilli(sample.Timestamp), maxHostDayBytes, sample)
+}
+
+func appendDailyHistory(dir string, at time.Time, maxBytes int64, sample interface{}) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	at := time.UnixMilli(sample.Timestamp).UTC()
+	at = at.UTC()
 	if err := pruneHostHistory(dir, at); err != nil {
 		return err
 	}
@@ -74,8 +78,8 @@ func appendHostHistory(dir string, sample HostSample) error {
 	}
 	info, err := file.Stat()
 	if err == nil {
-		if info.Size()+int64(len(line))+2 > maxHostDayBytes {
-			err = fmt.Errorf("daily host history reached its size limit")
+		if info.Size()+int64(len(line))+2 > maxBytes {
+			err = fmt.Errorf("daily metrics history reached its size limit")
 		} else {
 			// A leading newline isolates any interrupted previous write.
 			_, err = file.Write(append(append([]byte{'\n'}, line...), '\n'))
@@ -106,10 +110,22 @@ func pruneHostHistory(dir string, now time.Time) error {
 }
 
 func readHostHistory(dir string, now time.Time) ([]HostDayRollup, error) {
-	if err := pruneHostHistory(dir, now); err != nil {
+	var samples []HostSample
+	if err := readDailyHistory(dir, now, maxHostDayBytes, func(line []byte) {
+		var sample HostSample
+		if json.Unmarshal(line, &sample) == nil && sample.Timestamp > 0 {
+			samples = append(samples, sample)
+		}
+	}); err != nil {
 		return nil, err
 	}
-	var samples []HostSample
+	return RollupHostSamples(samples, now.UnixMilli(), 2*hostHistoryInterval), nil
+}
+
+func readDailyHistory(dir string, now time.Time, maxBytes int64, receive func([]byte)) error {
+	if err := pruneHostHistory(dir, now); err != nil {
+		return err
+	}
 	for daysAgo := 6; daysAgo >= 0; daysAgo-- {
 		path := filepath.Join(dir, now.UTC().AddDate(0, 0, -daysAgo).Format(hostDayLayout)+".jsonl")
 		file, err := os.Open(path)
@@ -117,18 +133,15 @@ func readHostHistory(dir string, now time.Time) ([]HostDayRollup, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
-		scanner := bufio.NewScanner(io.LimitReader(file, maxHostDayBytes))
+		scanner := bufio.NewScanner(io.LimitReader(file, maxBytes))
 		for scanner.Scan() {
-			var sample HostSample
-			if json.Unmarshal(scanner.Bytes(), &sample) == nil && sample.Timestamp > 0 {
-				samples = append(samples, sample)
-			}
+			receive(scanner.Bytes())
 		}
 		if err := errors.Join(scanner.Err(), file.Close()); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return RollupHostSamples(samples, now.UnixMilli(), 2*hostHistoryInterval), nil
+	return nil
 }
