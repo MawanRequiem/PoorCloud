@@ -109,15 +109,22 @@ jobs:
           go test -race -tags webkit2_41 -count=1 .
 
       - name: Build
+        env:
+          RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
         run: |
           cd localcloud
-          wails build -tags webkit2_41 -clean
+          wails build -tags webkit2_41 -clean -ldflags "-X localcloud/engine/core.InstalledVersion=${GITHUB_REF_NAME} -X localcloud/engine/core.ReleasePublicKey=${RELEASE_PUBLIC_KEY}"
 
+      - name: Package Debian release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: bash localcloud/build/package_deb.sh "$GITHUB_REF_NAME"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: localcloud-linux-amd64
-          path: localcloud/build/bin/localcloud
+          path: |
+            localcloud/build/bin/localcloud
+            localcloud/build/bin/*.deb
 
   build-windows:
     name: Build Windows Desktop
@@ -137,34 +144,52 @@ jobs:
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 
+      - name: Install NSIS
+        run: choco install nsis -y
       - name: Build
+        env:
+          RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
         run: |
           cd localcloud
-          wails build -clean
+          wails build -clean -nsis -ldflags "-X localcloud/engine/core.InstalledVersion=$env:GITHUB_REF_NAME -X localcloud/engine/core.ReleasePublicKey=$env:RELEASE_PUBLIC_KEY"
+          Compress-Archive -Path build/bin/localcloud.exe -DestinationPath build/bin/poorcloud-windows-amd64.zip
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: localcloud-windows-amd64
-          path: localcloud/build/bin/localcloud.exe
+          path: |
+            localcloud/build/bin/*.exe
+            localcloud/build/bin/*.zip
 
   release:
     needs: [build-linux, build-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: localcloud/go.mod
       - uses: actions/download-artifact@v4
         with:
           name: localcloud-linux-amd64
-
+          path: release
       - uses: actions/download-artifact@v4
         with:
           name: localcloud-windows-amd64
-
+          path: release
+      - name: Sign checksummed release manifest
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
+        run: |
+          cd localcloud
+          go run ./cmd/release-manifest "$GITHUB_REF_NAME" ../release ../release/*
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            localcloud
-            localcloud.exe
+          files: release/*
           draft: true

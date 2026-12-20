@@ -34,6 +34,10 @@ export function CancelRecovery() {
   return window['go']['main']['App']['CancelRecovery']();
 }
 
+export function CheckUpdates() {
+  return window['go']['main']['App']['CheckUpdates']();
+}
+
 export function ConnectFrontend(arg1, arg2) {
   return window['go']['main']['App']['ConnectFrontend'](arg1, arg2);
 }
@@ -72,6 +76,10 @@ export function DockerContainerAction(arg1, arg2) {
 
 export function DownloadBunPortable(arg1) {
   return window['go']['main']['App']['DownloadBunPortable'](arg1);
+}
+
+export function DownloadUpdate(arg1, arg2) {
+  return window['go']['main']['App']['DownloadUpdate'](arg1, arg2);
 }
 
 export function GetEngineStatus() {

@@ -29,6 +29,8 @@ import {
   GetOperation,
   CancelOperation,
   DownloadBunPortable,
+  CheckUpdates,
+  DownloadUpdate,
 } from "../../wailsjs/go/main/App";
 import { BrowserOpenURL } from "../../wailsjs/runtime/runtime";
 import { useLang, useT } from "../i18n";
@@ -63,6 +65,18 @@ export const Settings: React.FC<SettingsProps> = ({
 
   const [activeTab, setActiveTab] = useState<TabKey>("general");
   const [configReadError, setConfigReadError] = useState<string | null>(null);
+  const [updateState,setUpdateState] = useState<core.UpdateState>();
+  const [updateBusy,setUpdateBusy] = useState(false);
+  const [updateMessage,setUpdateMessage] = useState("");
+  const checkUpdates = async () => {
+    setUpdateBusy(true);setUpdateMessage("");
+    try{setUpdateState(await CheckUpdates());}catch(err){setUpdateMessage(String(err));}finally{setUpdateBusy(false);}
+  };
+  const downloadUpdate = async (name:string) => {
+    if(!updateState?.manifest)return;
+    setUpdateBusy(true);setUpdateMessage("");
+    try{const path=await DownloadUpdate(updateState.manifest.version,name);setUpdateMessage(`Verified download: ${path}. Quit PoorCloud before installing manually.`);}catch(err){setUpdateMessage(String(err));}finally{setUpdateBusy(false);}
+  };
   const [savedProtection, setSavedProtection] = useState<core.HostProtection>();
   const [protection, setProtection] = useState(defaultHostProtection);
   const [protectionSaving, setProtectionSaving] = useState(false);
@@ -988,6 +1002,12 @@ export const Settings: React.FC<SettingsProps> = ({
               </div>
             </div>
 
+            <section className="rounded-xl border border-line bg-surface p-5 space-y-3">
+              <h3 className="font-semibold">Signed updates</h3>
+              <button type="button" className="panel-button" disabled={updateBusy} onClick={()=>void checkUpdates()}>{updateBusy?'Checking…':'Check for updates'}</button>
+              {updateState&&<div className="space-y-2"><p>Installed: {updateState.installed}</p>{updateState.manifest?<p>Verified release: {updateState.manifest.version}</p>:<p>No newer signed release available.</p>}{updateState.packageManaged?<p className="text-muted">Install updates through your Linux package manager.</p>:updateState.manifest?.assets.filter(asset=>sysInfo?.os==='windows'?asset.name.endsWith('.exe')||asset.name.endsWith('.zip'):asset.name.endsWith('.AppImage')).map(asset=><button type="button" key={asset.name} className="panel-button mr-2" disabled={updateBusy} onClick={()=>void downloadUpdate(asset.name)}>Download {asset.name}</button>)}</div>}
+              {updateMessage&&<p className="text-muted break-all" role="status">{updateMessage}</p>}
+            </section>
             {/* About & Version */}
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-2 text-sm">
               <div className="flex flex-wrap justify-between items-center gap-2">

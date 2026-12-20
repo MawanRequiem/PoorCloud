@@ -13,6 +13,11 @@ func (a *App) GetSystemInfo() core.SystemInfo {
 	return core.GetSystemInfo()
 }
 
+func (a *App) CheckUpdates() (core.UpdateState, error) { return core.CheckUpdates(a.appContext()) }
+func (a *App) DownloadUpdate(version, name string) (string, error) {
+	return core.DownloadUpdate(a.appContext(), version, name)
+}
+
 func (a *App) GetHostHistory() ([]core.HostDayRollup, error) {
 	return core.LoadHostHistory()
 }

@@ -6,13 +6,17 @@ set -e
 # Move to the root of the localcloud project
 cd "$(dirname "$0")/.."
 
-# 1. Build the binary first
-echo "Compiling the application..."
-wails build
-
-# 2. Setup Debian build directory structure
-DEB_DIR="build/deb_package"
-rm -rf "$DEB_DIR"
+VERSION="${1:-0.1.0}"
+VERSION="${VERSION#v}"
+if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Expected a numeric release version" >&2
+  exit 1
+fi
+if [ ! -f build/bin/localcloud ]; then
+  wails build -tags webkit2_41
+fi
+DEB_DIR=$(mktemp -d)
+trap 'rm -rf "$DEB_DIR"' EXIT
 mkdir -p "$DEB_DIR"/DEBIAN
 mkdir -p "$DEB_DIR"/usr/bin
 mkdir -p "$DEB_DIR"/usr/share/applications
@@ -27,11 +31,11 @@ cp build/appicon.png "$DEB_DIR"/usr/share/pixmaps/localcloud.png
 echo "Generating DEBIAN/control file..."
 cat <<EOF > "$DEB_DIR"/DEBIAN/control
 Package: localcloud
-Version: 1.0.0
+Version: $VERSION
 Section: utils
 Priority: optional
 Architecture: amd64
-Depends: libgtk-3-0, libwebkit2gtk-4.0-37
+Depends: libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0
 Maintainer: LocalCloud Maintainers <maintainer@localcloud.local>
 Description: LocalCloud Desktop Reverse Tunnel Orchestrator.
  Orchestrate reverse tunnels and local OS resources with zero friction.
@@ -52,9 +56,4 @@ EOF
 
 # 6. Build the .deb package
 echo "Building debian package..."
-dpkg-deb --build "$DEB_DIR" build/bin/localcloud_1.0.0_amd64.deb
-
-# 7. Cleanup
-rm -rf "$DEB_DIR"
-
-echo "Success! Package created at build/bin/localcloud_1.0.0_amd64.deb"
+dpkg-deb --root-owner-group --build "$DEB_DIR" "build/bin/poorcloud_${VERSION}_amd64.deb"

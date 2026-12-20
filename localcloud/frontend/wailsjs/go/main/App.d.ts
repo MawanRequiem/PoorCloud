@@ -26,6 +26,8 @@ export function CancelOperation(arg1:string):Promise<void>;
 
 export function CancelRecovery():Promise<void>;
 
+export function CheckUpdates():Promise<core.UpdateState>;
+
 export function ConnectFrontend(arg1:string,arg2:projects.FrontendConfig):Promise<void>;
 
 export function ConnectProvider(arg1:string,arg2:string,arg3:string):Promise<core.ProviderConnection>;
@@ -45,6 +47,8 @@ export function DismissDeploymentTombstone(arg1:string):Promise<void>;
 export function DockerContainerAction(arg1:string,arg2:string):Promise<void>;
 
 export function DownloadBunPortable(arg1:string):Promise<string>;
+
+export function DownloadUpdate(arg1:string,arg2:string):Promise<string>;
 
 export function GetEngineStatus():Promise<Record<string, any>>;
 
