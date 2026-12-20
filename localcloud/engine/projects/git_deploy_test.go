@@ -135,6 +135,9 @@ func TestGitDeploymentRetriesCheckedOutRevision(t *testing.T) {
 	if got := r04Get(t, preview.URL, 200); got != "A" {
 		t.Fatalf("backend failure replaced previous frontend: %q", got)
 	}
+	if backend := r04ServiceState(t, id, "backend"); backend.Status != "failed" || backend.Error == "" {
+		t.Fatalf("backend readiness failure looked like an intentional stop: %+v", backend)
+	}
 	commit("RECOVERED")
 	coordinated, err = PrepareGitDeployment(ctx, id, []string{"static", "backend"}, "main", "origin", 1)
 	if err != nil {

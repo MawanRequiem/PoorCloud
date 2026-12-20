@@ -683,11 +683,6 @@ func retryFailedService(ctx context.Context, projectID, runID string, failed *ma
 		if err != nil {
 			registry.mu.Lock()
 			if p := registry.projects[projectID]; p != nil && p.RunID == runID && p.stopDone == nil {
-				// Startup cleanup may leave a stopped replacement. Only this
-				// admission owner can turn it back into a retry candidate.
-				if run := p.serviceRuns[serviceID]; run != failed && run != nil && run.status == "stopped" {
-					run.status, run.health, run.errText = "failed", "unhealthy", err.Error()
-				}
 				failed = p.serviceRuns[serviceID]
 				if cb.retryCount == cb.RecoveryRetryLimit {
 					p.NeedsAttention, p.AttentionReason = true, err.Error()
@@ -1348,7 +1343,7 @@ func startAndCheckService(projectID string, config ServiceConfig, purpose Servic
 	stopExitCancel()
 	cancel()
 	if err != nil {
-		stopManagedService(projectID, appRunID, run)
+		failServiceStartup(projectID, appRunID, run, startupCtx, err)
 		return err
 	}
 	registry.mu.Lock()
@@ -1363,11 +1358,22 @@ func startAndCheckService(projectID string, config ServiceConfig, purpose Servic
 	}
 	registry.mu.Unlock()
 	if !active {
-		stopManagedService(projectID, appRunID, run)
-		return fmt.Errorf("service %s stopped during startup", config.ServiceID)
+		err := fmt.Errorf("service %s stopped during startup", config.ServiceID)
+		failServiceStartup(projectID, appRunID, run, startupCtx, err)
+		return err
 	}
 	startServiceHealthMonitor(projectID, appRunID, run, cb)
 	return nil
+}
+
+func failServiceStartup(projectID, runID string, run *managedService, startup context.Context, err error) {
+	stopManagedService(projectID, runID, run)
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	if p := registry.projects[projectID]; startup.Err() == nil && ownsServiceLocked(p, runID, run) && p.ProcessStatus != "stopping" {
+		run.status, run.health, run.errText = "failed", "unhealthy", err.Error()
+		refreshApplicationStateLocked(p)
+	}
 }
 
 func finishApplicationStartup(projectID, runID string, done chan struct{}, cancel context.CancelFunc) {
