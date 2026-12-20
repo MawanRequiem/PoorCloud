@@ -33,3 +33,16 @@ build with `wails build`.
 - `info.json` - Application details used for Windows builds. The data here will be used by the Windows installer,
   as well as the application itself (right click the exe -> properties -> details)
 - `wails.exe.manifest` - The main application manifest file.
+
+## Linux packages
+
+Build the x86-64 desktop binary first with `wails build -tags webkit2_41`. Package from the checked-out release tag with native tools. AppImage uses host GTK 3 and WebKitGTK 4.1; it does not bundle those libraries.
+
+| Format | Command from `localcloud/` |
+| --- | --- |
+| Debian | `bash build/package_deb.sh v1.2.3` |
+| AppImage | `bash build/package_appimage.sh v1.2.3` with a verified `appimagetool` on `PATH` |
+| RPM | `rpmbuild -bb --define "release_version 1.2.3" --define "_sourcedir $PWD/build/bin" build/localcloud.spec` after copying `build/appicon.png` and `build/localcloud.desktop` into `build/bin/` |
+| Arch | `cd build && POORCLOUD_RELEASE_VERSION=1.2.3 POORCLOUD_BINARY_SHA256=<verified-digest> makepkg` |
+
+Use version and binary digest from the verified release manifest. For signed CI releases, provision the `RELEASE_PUBLIC_KEY` repository variable (hex-encoded Ed25519 public key) and the matching `RELEASE_SIGNING_KEY` secret (PKCS#8 PEM). The signing job refuses mismatched keys. Installing or upgrading remains a separate operator action.

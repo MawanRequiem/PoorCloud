@@ -41,18 +41,7 @@ Description: LocalCloud Desktop Reverse Tunnel Orchestrator.
  Orchestrate reverse tunnels and local OS resources with zero friction.
 EOF
 
-# 5. Generate Desktop Entry File
-echo "Generating .desktop launcher file..."
-cat <<EOF > "$DEB_DIR"/usr/share/applications/localcloud.desktop
-[Desktop Entry]
-Name=LocalCloud
-Comment=Orchestrate reverse tunnels and local OS resources
-Exec=/usr/bin/localcloud
-Icon=localcloud
-Terminal=false
-Type=Application
-Categories=Development;Utility;
-EOF
+install -m644 build/localcloud.desktop "$DEB_DIR"/usr/share/applications/localcloud.desktop
 
 # 6. Build the .deb package
 echo "Building debian package..."

@@ -1,0 +1,19 @@
+# Package the verified native Linux release binary from build/bin/localcloud.
+pkgname=localcloud-bin
+pkgver=${POORCLOUD_RELEASE_VERSION:?set POORCLOUD_RELEASE_VERSION to the verified release version}
+pkgrel=1
+pkgdesc='PoorCloud desktop hosting manager'
+arch=('x86_64')
+url='https://github.com/MawanRequiem/PoorCloud'
+license=('MIT')
+depends=('gtk3' 'webkit2gtk-4.1')
+provides=('localcloud')
+conflicts=('localcloud')
+source=('bin/localcloud' 'appicon.png' 'localcloud.desktop')
+sha256sums=("${POORCLOUD_BINARY_SHA256:?set the binary SHA-256 from the verified release manifest}" 'SKIP' 'SKIP')
+
+package() {
+  install -Dm755 "$srcdir/localcloud" "$pkgdir/usr/bin/localcloud"
+  install -Dm644 "$srcdir/appicon.png" "$pkgdir/usr/share/pixmaps/localcloud.png"
+  install -Dm644 "$srcdir/localcloud.desktop" "$pkgdir/usr/share/applications/localcloud.desktop"
+}
