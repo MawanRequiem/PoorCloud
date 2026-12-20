@@ -23,7 +23,15 @@ type PreviewState struct {
 // StartPreview starts the saved build only after validating ownership and the
 // captured configuration/endpoint identity. Static bytes are served by the
 // artifact store; command previews use the generic service owner and health gate.
-func StartPreview(ctx context.Context, projectID, serviceID string, expectedRevision int64, confirmation ...func(string) bool) (_ PreviewState, resultErr error) {
+func StartPreview(ctx context.Context, projectID, serviceID string, expectedRevision int64, confirmation ...func(string) bool) (PreviewState, error) {
+	var confirm func(string) bool
+	if len(confirmation) != 0 {
+		confirm = confirmation[0]
+	}
+	return startPreview(ctx, projectID, serviceID, expectedRevision, confirm, true)
+}
+
+func startPreview(ctx context.Context, projectID, serviceID string, expectedRevision int64, confirm func(string) bool, startBackend bool) (_ PreviewState, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return PreviewState{}, err
 	}
@@ -76,9 +84,8 @@ func StartPreview(ctx context.Context, projectID, serviceID string, expectedRevi
 		return PreviewState{}, err
 	}
 
-	var confirm func(string) bool
-	if len(confirmation) != 0 {
-		confirm = confirmation[0]
+	if !startBackend && backend != nil && backend.ServiceID != serviceID && !managedServiceAvailable(projectID, projectSnapshot.RunID, backend.ServiceID) {
+		return PreviewState{}, fmt.Errorf("start the backend and wait until it is healthy before deploying %s", serviceID)
 	}
 	if err := checkHostAllocation("", nil, confirm); err != nil {
 		return PreviewState{}, err
@@ -120,7 +127,7 @@ func StartPreview(ctx context.Context, projectID, serviceID string, expectedRevi
 	if err := ctx.Err(); err != nil {
 		return PreviewState{}, err
 	}
-	if backend != nil && backend.ServiceID != serviceID {
+	if startBackend && backend != nil && backend.ServiceID != serviceID {
 		if err := startPreviewBackend(projectID, *backend, runID, runCtx, startupCtx, endpoint); err != nil {
 			return PreviewState{}, err
 		}

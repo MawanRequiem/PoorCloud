@@ -58,7 +58,7 @@ func TestGitDeploymentRetriesCheckedOutRevision(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(checkout, ".git", "info", "exclude"), []byte("/dist/\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	id := r04Register(t, r04StaticConfig(t, checkout, false))
+	id := r04Register(t, r04StaticConfig(t, checkout, true))
 	r04Build(t, id, "static", 1)
 	ctx := t.Context()
 	preview, err := StartPreview(ctx, id, "static", 1)
@@ -94,6 +94,19 @@ func TestGitDeploymentRetriesCheckedOutRevision(t *testing.T) {
 	}
 	if got := r04Get(t, preview.URL, 200); got != "A" {
 		t.Fatalf("failed retry replaced previous build: %q", got)
+	}
+	if err := StopService(id, "backend"); err != nil {
+		t.Fatal(err)
+	}
+	commit("B")
+	if err := ApplyGitDeployment(ctx, prepare().ReviewID, ApplicationCallbacks{}); err == nil || !strings.Contains(err.Error(), "start the backend") {
+		t.Fatalf("frontend-only deployment did not defer for an offline backend: %v", err)
+	}
+	if service := r04ServiceState(t, id, "backend"); service.Status != "stopped" {
+		t.Fatalf("deployment started unselected backend: %+v", service)
+	}
+	if got := r04Get(t, preview.URL, 200); got != "A" {
+		t.Fatalf("deferred deployment replaced previous build: %q", got)
 	}
 }
 
