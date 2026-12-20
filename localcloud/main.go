@@ -44,6 +44,7 @@ func main() {
 	// Create application with options
 	err := wails.Run(&options.App{
 		SingleInstanceLock: instanceLock,
+		WindowStartState:   loginStartState(loginPending.Load()),
 		Title:              "localcloud",
 		Width:              1024,
 		Height:             768,

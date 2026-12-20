@@ -154,6 +154,7 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
       <section aria-label={t.recoveryLabel} className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
         <span>{text(`${recovery.selected.length} enrolled for recovery`, `${recovery.selected.length} terdaftar untuk pemulihan`)}</span>
         <label className="flex items-center gap-2"><input type="checkbox" checked={!!recovery.login} disabled={recovery.login === undefined} onChange={e => recovery.toggleLogin(e.target.checked)} />{t.loginRecovery}</label>
+        {recovery.settings && <label className="flex items-center gap-2"><input type="checkbox" checked={!!recovery.settings.startMinimized} disabled={!recovery.login || recovery.settingsBusy} onChange={e => void recovery.saveSettings({startMinimized:e.target.checked})} />{text('Start minimized at login', 'Mulai diminimalkan saat login')}</label>}
         {recovery.settings && <form className="flex flex-wrap items-center gap-2" onSubmit={e => {
           e.preventDefault();
           void recovery.saveSettings({

@@ -46,9 +46,10 @@ type RecoveryProject struct {
 }
 
 type RecoveryConfig struct {
-	DelaySeconds int               `json:"delaySeconds"`
-	RetryLimit   *int              `json:"retryLimit,omitempty"`
-	Projects     []RecoveryProject `json:"projects"`
+	DelaySeconds   int               `json:"delaySeconds"`
+	RetryLimit     *int              `json:"retryLimit,omitempty"`
+	StartMinimized bool              `json:"startMinimized,omitempty"`
+	Projects       []RecoveryProject `json:"projects"`
 }
 
 type LogRetention struct {
