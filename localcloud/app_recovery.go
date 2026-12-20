@@ -38,7 +38,13 @@ func (a *App) RecoverProjects() (map[string]string, error) {
 		a.recoveryCancel = nil
 		a.recoveryMu.Unlock()
 	}()
-	return runRecovery(ctx, *cfg.Recovery, a.recoverProject), nil
+	retryLimit := 3
+	if cfg.Recovery.RetryLimit != nil {
+		retryLimit = min(5, max(0, *cfg.Recovery.RetryLimit))
+	}
+	return runRecovery(ctx, *cfg.Recovery, func(ctx context.Context, id string) error {
+		return a.recoverProject(ctx, id, retryLimit)
+	}), nil
 }
 
 func (a *App) CancelRecovery() {
@@ -75,7 +81,7 @@ func runRecovery(ctx context.Context, settings core.RecoveryConfig, start func(c
 	return results
 }
 
-func (a *App) recoverProject(ctx context.Context, id string) error {
+func (a *App) recoverProject(ctx context.Context, id string, retryLimit int) error {
 	p, err := projects.SnapshotProject(id)
 	if err != nil {
 		return err
@@ -85,7 +91,7 @@ func (a *App) recoverProject(ctx context.Context, id string) error {
 	}
 	if len(p.Config.Services) > 0 && (p.ProcessStatus == "stopped" || p.ProcessStatus == "failed") {
 		cb := a.applicationCallbacks()
-		cb.RetryFailedServices = true
+		cb.RecoveryRetryLimit = retryLimit
 		cb.ReuseBuildsOnly = true
 		start := projects.StartApplicationOperation
 		if p.Config.Publishing.Mode != projects.PublishingModeOff {

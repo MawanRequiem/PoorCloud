@@ -34,6 +34,7 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
   const [protection, setProtection] = useState<core.HostProtection>();
   const [query, setQuery] = useState('');
   const [delayDraft, setDelayDraft] = useState<number>();
+  const [retryDraft, setRetryDraft] = useState<number>();
   const [expanded, setExpanded] = useState(new Set<string>());
   const [selected, setSelected] = useState(new Set<string>());
   const [busy, setBusy] = useState(false);
@@ -153,9 +154,16 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
       <section aria-label={t.recoveryLabel} className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
         <span>{text(`${recovery.selected.length} enrolled for recovery`, `${recovery.selected.length} terdaftar untuk pemulihan`)}</span>
         <label className="flex items-center gap-2"><input type="checkbox" checked={!!recovery.login} disabled={recovery.login === undefined} onChange={e => recovery.toggleLogin(e.target.checked)} />{t.loginRecovery}</label>
-        {recovery.settings && <form className="flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); if (delayDraft !== undefined) void recovery.saveSettings({delaySeconds: delayDraft}); }}>
+        {recovery.settings && <form className="flex flex-wrap items-center gap-2" onSubmit={e => {
+          e.preventDefault();
+          void recovery.saveSettings({
+            ...(delayDraft === undefined ? {} : {delaySeconds: delayDraft}),
+            ...(retryDraft === undefined ? {} : {retryLimit: retryDraft}),
+          });
+        }}>
           <label className="flex items-center gap-2">{text('Login delay (seconds)', 'Jeda login (detik)')}<input className="panel-input w-20" type="number" min="0" max="300" required value={delayDraft === undefined ? recovery.settings.delaySeconds : Number.isNaN(delayDraft) ? '' : delayDraft} onChange={e => setDelayDraft(e.target.valueAsNumber)} /></label>
-          <button type="submit" className={button} disabled={recovery.settingsBusy || delayDraft === undefined || delayDraft === recovery.settings.delaySeconds}>{text('Save delay', 'Simpan jeda')}</button>
+          <label className="flex items-center gap-2">{text('Retries per service (0 disables)', 'Percobaan ulang per layanan (0 nonaktif)')}<input className="panel-input w-20" type="number" min="0" max="5" required value={retryDraft === undefined ? recovery.settings.retryLimit ?? 3 : Number.isNaN(retryDraft) ? '' : retryDraft} onChange={e => setRetryDraft(e.target.valueAsNumber)} /></label>
+          <button type="submit" className={button} disabled={recovery.settingsBusy || (delayDraft ?? recovery.settings.delaySeconds) === recovery.settings.delaySeconds && (retryDraft ?? recovery.settings.retryLimit ?? 3) === (recovery.settings.retryLimit ?? 3)}>{text('Save recovery settings', 'Simpan pengaturan pemulihan')}</button>
         </form>}
         {recovery.unattended && <button type="button" className={button} onClick={() => void recovery.cancel()}>{text('Cancel login recovery', 'Batalkan pemulihan login')}</button>}
         {recovery.error && <p role="alert" className="basis-full text-bad-fg">{recovery.error}</p>}

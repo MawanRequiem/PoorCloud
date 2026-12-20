@@ -54,6 +54,7 @@ export namespace core {
 	}
 	export class RecoveryConfig {
 	    delaySeconds: number;
+	    retryLimit?: number;
 	    projects: RecoveryProject[];
 	
 	    static createFrom(source: any = {}) {
@@ -63,6 +64,7 @@ export namespace core {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.delaySeconds = source["delaySeconds"];
+	        this.retryLimit = source["retryLimit"];
 	        this.projects = this.convertValues(source["projects"], RecoveryProject);
 	    }
 	

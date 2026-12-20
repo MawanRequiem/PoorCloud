@@ -47,6 +47,7 @@ type RecoveryProject struct {
 
 type RecoveryConfig struct {
 	DelaySeconds int               `json:"delaySeconds"`
+	RetryLimit   *int              `json:"retryLimit,omitempty"`
 	Projects     []RecoveryProject `json:"projects"`
 }
 
@@ -206,6 +207,9 @@ func SaveConfig(cfg *AppConfig) error {
 		}
 	}
 	if recovery := candidate.Recovery; recovery != nil {
+		if recovery.RetryLimit != nil && (*recovery.RetryLimit < 0 || *recovery.RetryLimit > 5) {
+			return fmt.Errorf("recovery retry limit must be between 0 and 5")
+		}
 		if recovery.DelaySeconds < 0 || recovery.DelaySeconds > 300 {
 			return fmt.Errorf("recovery delay must be between 0 and 300 seconds")
 		}

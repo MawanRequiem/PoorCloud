@@ -51,7 +51,7 @@ type ApplicationCallbacks struct {
 	OnTunnelStatus      func(projectID, status, publicURL string, err error)
 	OnLifecycle         func(projectID, serviceID, event string, data map[string]interface{})
 	ConfirmHostWarning  func(message string) bool // nil for unattended launches
-	RetryFailedServices bool
+	RecoveryRetryLimit  int
 	ReuseBuildsOnly     bool // unattended recovery cannot authorize a build
 	BuildMissing        bool // explicitly approved setup build before startup
 	retryCount          int
@@ -548,7 +548,7 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 				run.retries = 0
 			}
 			retry.retryCount = run.retries
-			shouldRetry = retry.RetryFailedServices && run.retries < 3 && run.wasReady && parent.Err() == nil
+			shouldRetry = run.retries < retry.RecoveryRetryLimit && run.wasReady && parent.Err() == nil
 			if cfg.Role == ServiceRoleBackend {
 				invalidateBackendPublicHealthLocked(current)
 			}
@@ -565,7 +565,7 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 			}
 			cancel() // end this service's health/metrics workers on every exit
 			refreshApplicationStateLocked(current)
-			if retry.RetryFailedServices && run.wasReady && run.retries >= 3 && parent.Err() == nil {
+			if retry.RecoveryRetryLimit > 0 && run.wasReady && run.retries >= retry.RecoveryRetryLimit && parent.Err() == nil {
 				current.NeedsAttention, current.AttentionReason = true, "recovery attempts exhausted: "+cfg.ServiceID
 			}
 		}
@@ -638,7 +638,7 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 
 func retryFailedService(ctx context.Context, projectID, runID string, failed *managedService, cb ApplicationCallbacks, unhealthy bool) {
 	serviceID := failed.config.ServiceID
-	for cb.retryCount < 3 {
+	for cb.retryCount < cb.RecoveryRetryLimit {
 		timer := time.NewTimer(time.Duration(1<<cb.retryCount) * 500 * time.Millisecond)
 		select {
 		case <-ctx.Done():
@@ -689,7 +689,7 @@ func retryFailedService(ctx context.Context, projectID, runID string, failed *ma
 					run.status, run.health, run.errText = "failed", "unhealthy", err.Error()
 				}
 				failed = p.serviceRuns[serviceID]
-				if cb.retryCount == 3 {
+				if cb.retryCount == cb.RecoveryRetryLimit {
 					p.NeedsAttention, p.AttentionReason = true, err.Error()
 					p.Revision++
 				}
@@ -798,8 +798,8 @@ func startServiceHealthMonitor(projectID, appRunID string, run *managedService, 
 		}
 		var retryCtx context.Context
 		retries := run.retries
-		if cb.RetryFailedServices && run.healthFailures == 3 {
-			if retries < 3 {
+		if cb.RecoveryRetryLimit > 0 && run.healthFailures == 3 {
+			if retries < cb.RecoveryRetryLimit {
 				retryCtx = p.Ctx
 			} else {
 				p.NeedsAttention, p.AttentionReason = true, "service remained unhealthy after recovery attempts: "+cfg.ServiceID

@@ -132,7 +132,7 @@ func applicationState(t *testing.T, id string) ProjectState {
 func TestRecoveryRetryKeepsSiblingAndHonorsStop(t *testing.T) {
 	id, _ := applicationFixture(t, true, nil)
 	retryErrors := make(chan any, 3)
-	if err := StartApplication(id, ApplicationCallbacks{RetryFailedServices: true, OnLifecycle: func(_, _, event string, data map[string]interface{}) {
+	if err := StartApplication(id, ApplicationCallbacks{RecoveryRetryLimit: 3, OnLifecycle: func(_, _, event string, data map[string]interface{}) {
 		if event == "service-retry-failed" {
 			retryErrors <- data["reason"]
 		}
@@ -199,7 +199,7 @@ func TestRecoveryRestartsUnhealthyService(t *testing.T) {
 	}
 	id, _ := applicationFixture(t, true, map[string]string{"POORCLOUD_HEALTH_MARKER": marker})
 	started := make(chan struct{}, 1)
-	cb := ApplicationCallbacks{RetryFailedServices: true, healthInterval: 25 * time.Millisecond,
+	cb := ApplicationCallbacks{RecoveryRetryLimit: 3, healthInterval: 25 * time.Millisecond,
 		OnLifecycle: func(_, serviceID, event string, _ map[string]interface{}) {
 			if serviceID == "frontend" && event == "service-health-retry" {
 				select {
@@ -248,7 +248,7 @@ func TestRecoveryRetriesFailedRespawn(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "fail-respawn")
 	id, _ := applicationFixture(t, true, map[string]string{"POORCLOUD_EXIT_IF_FILE": marker})
 	failed := make(chan struct{}, 1)
-	cb := ApplicationCallbacks{RetryFailedServices: true, OnLifecycle: func(_, _, event string, _ map[string]interface{}) {
+	cb := ApplicationCallbacks{RecoveryRetryLimit: 3, OnLifecycle: func(_, _, event string, _ map[string]interface{}) {
 		if event == "service-retry-failed" {
 			select {
 			case failed <- struct{}{}:

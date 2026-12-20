@@ -81,6 +81,25 @@ func TestConfigStorageInjectionAndAtomicSave(t *testing.T) {
 	}
 }
 
+func TestRecoveryRetryLimitPersistsAndRejectsInvalidValues(t *testing.T) {
+	SetStorageDir(t.TempDir())
+	t.Cleanup(ResetStorageDir)
+	cfg := &AppConfig{Recovery: &RecoveryConfig{RetryLimit: new(0)}}
+	if err := SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadConfig()
+	if err != nil || loaded.Recovery.RetryLimit == nil || *loaded.Recovery.RetryLimit != 0 {
+		t.Fatalf("disabled retries not preserved: %+v, %v", loaded, err)
+	}
+	for _, limit := range []int{-1, 6} {
+		cfg.Recovery.RetryLimit = &limit
+		if err := SaveConfig(cfg); err == nil {
+			t.Fatalf("accepted retry limit %d", limit)
+		}
+	}
+}
+
 func TestConfigSentinelIsolation(t *testing.T) {
 	sentinelDir := t.TempDir()
 	sentinelFile := filepath.Join(sentinelDir, "sentinel.txt")

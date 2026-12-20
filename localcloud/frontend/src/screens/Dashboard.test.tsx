@@ -16,6 +16,7 @@ vi.mock('../../wailsjs/runtime/runtime', () => ({
   },
 }));
 vi.mock('../../wailsjs/go/main/App', () => ({
+  CheckUpdates: vi.fn(async () => ({installed:'dev',packageManaged:false})),
   GetHostSample: vi.fn(async () => ({ cpuPercent: 0, memoryAvailableMB: 0, timestamp: 1 })),
   GetHostHistory: vi.fn(async () => [{dayStartMS: Date.UTC(2026, 0, 2), cpu:{mean:25,peak:50,coverageMS:60000}, memoryAvailable:{mean:0,peak:0,coverageMS:0}}]),
   GetSystemInfo: vi.fn(async () => ({ cpuCores: 8, totalRamMB: 16384, os: "linux", arch: "amd64" })),
@@ -83,6 +84,17 @@ it('saves login membership without changing the manual selection', async () => {
   fireEvent.change(priority, {target:{value:'critical'}});
   await waitFor(() => expect(SaveConfig).toHaveBeenCalledWith(expect.objectContaining({recovery:{delaySeconds:0,projects:[{projectID:'a',priority:'critical'}]}})));
   expect((screen.getByRole('checkbox', {name:/Select API for batch actions/}) as HTMLInputElement).checked).toBe(false);
+});
+
+it('can disable automatic retries without changing login membership', async () => {
+  const projects = [{projectID:'a',priority:'critical'}];
+  vi.mocked(LoadConfig).mockResolvedValue(core.AppConfig.createFrom({recovery:{delaySeconds:12,projects}}));
+  render(view);
+  const limit = await screen.findByRole('spinbutton', {name:'Retries per service (0 disables)'});
+  expect((limit as HTMLInputElement).value).toBe('3');
+  fireEvent.change(limit, {target:{value:'0'}});
+  fireEvent.click(screen.getByRole('button', {name:'Save recovery settings'}));
+  await waitFor(() => expect(SaveConfig).toHaveBeenCalledWith(expect.objectContaining({recovery:expect.objectContaining({delaySeconds:12,projects,retryLimit:0})})));
 });
 
 it('waits for the registry before consuming login and starts once', async () => {
