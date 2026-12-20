@@ -27,6 +27,41 @@ func TestLogArchiveFailureKeepsSessionLogs(t *testing.T) {
 	}
 }
 
+func TestLogArchiveRepairsInterruptedAppendAndRotates(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	a := logArchive{dir: dir}
+	write := func(seq int64, at time.Time) {
+		t.Helper()
+		if err := a.append("project", []LogLineEntry{{Seq: seq, Timestamp: at.UnixMilli(), Text: "output"}}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(1, now)
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("first segment: %v, %v", files, err)
+	}
+	file, err := os.OpenFile(filepath.Join(dir, files[0].Name()), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = file.WriteString(`{"seq":`)
+	if closeErr := file.Close(); err != nil || closeErr != nil {
+		t.Fatalf("inject interrupted write: %v, %v", err, closeErr)
+	}
+	write(2, now)
+	write(3, now.AddDate(0, 0, 1))
+	got, err := a.read("project", "", false, now.AddDate(0, 0, 1))
+	if err != nil || len(got) != 3 || got[0].Seq != 1 || got[1].Seq != 2 || got[2].Seq != 3 {
+		t.Fatalf("archived records: %+v, %v", got, err)
+	}
+	files, err = os.ReadDir(dir)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("rotated segments: %v, %v", files, err)
+	}
+}
+
 func TestLogArchiveRetainsExactSourceAcrossSessions(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()
