@@ -3,10 +3,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider } from '../theme';
 import { LangProvider } from '../i18n';
 import { Settings } from './Settings';
-import { CancelOperation, GetOperation, InstallConnectorOperation, SaveConfig } from '../../wailsjs/go/main/App';
+import { core } from '../../wailsjs/go/models';
+import { CancelOperation, DownloadUpdate, GetOperation, InstallConnectorOperation, SaveConfig } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
- GetSystemInfo:vi.fn().mockResolvedValue({totalRAMMB:8192,cpuCores:8}),
+ GetSystemInfo:vi.fn().mockResolvedValue({os:'windows',totalRAMMB:8192,cpuCores:8}),
+ CheckUpdates:vi.fn(), DownloadUpdate:vi.fn().mockResolvedValue('C:/updates/poorcloud.exe'),
  LoadConfig:vi.fn(async () => ({revision:1})), SaveConfig:vi.fn().mockResolvedValue(undefined),
  ListConnections:vi.fn().mockResolvedValue([]), ConnectProvider:vi.fn(), DisconnectProvider:vi.fn(),InstallCloudflared:vi.fn(), DownloadBunPortable:vi.fn(),
  InstallConnectorOperation:vi.fn(), GetOperation:vi.fn(), CancelOperation:vi.fn().mockResolvedValue(undefined),
@@ -26,6 +28,20 @@ it('keeps installation cancellable and recovers its operation after remount', as
  fireEvent.click(screen.getByRole('button',{name:/diagnostics/i}));
  fireEvent.click(screen.getByRole('button',{name:'Cancel installation'}));
  await waitFor(()=>expect(CancelOperation).toHaveBeenCalledWith('install1'));
+});
+
+it('shows discovered signed updates without downloading until approved', async () => {
+ const state=core.UpdateState.createFrom({installed:'v1.0.0',manifest:{version:'v1.1.0',assets:[{name:'poorcloud.exe',sha256:'0'.repeat(64),size:10}]},packageManaged:false});
+ const view = render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={()=>{}} discoveredUpdate={core.UpdateState.createFrom({...state,packageManaged:true})} /></LangProvider></ThemeProvider>);
+ fireEvent.click(screen.getByRole('button',{name:/diagnostics/i}));
+ expect(await screen.findByText('Install updates through your Linux package manager.')).toBeTruthy();
+ expect(screen.queryByRole('button',{name:'Download poorcloud.exe'})).toBeNull();
+ view.rerender(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={()=>{}} discoveredUpdate={state} /></LangProvider></ThemeProvider>);
+ const download = await screen.findByRole('button',{name:'Download poorcloud.exe'});
+ expect(DownloadUpdate).not.toHaveBeenCalled();
+ fireEvent.click(download);
+ await waitFor(()=>expect(DownloadUpdate).toHaveBeenCalledWith('v1.1.0','poorcloud.exe'));
+ expect(await screen.findByText(/Verified download: C:\/updates\/poorcloud.exe/)).toBeTruthy();
 });
 
 it('saves host protection independently of per-service defaults', async () => {

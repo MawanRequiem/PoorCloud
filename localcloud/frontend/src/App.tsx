@@ -13,7 +13,9 @@ const ProjectDetail = lazy(() => import("./screens/ProjectDetail").then(m => ({d
 import { ConfirmModal } from "./components/ConfirmModal";
 import { OOMModal } from "./components/OOMModal";
 import type { ProjectState } from "./types";
+import type { core } from "../wailsjs/go/models";
 import {
+  CheckUpdates,
   ListProjects,
   StartProject,
   StopProject,
@@ -38,6 +40,8 @@ function App() {
   const t = useT();
   const [projects, setProjects] = useState<ProjectState[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [discoveredUpdate, setDiscoveredUpdate] = useState<core.UpdateState>();
+  const startupUpdate = useRef<Promise<core.UpdateState> | undefined>(undefined);
   const [loadFailed, setLoadFailed] = useState(false);
   const [selectedProjectID, setSelectedProjectID] = useState<string | null>(null);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
@@ -72,6 +76,20 @@ function App() {
 
   useEffect(() => {
     refreshProjects();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    (startupUpdate.current ??= Promise.resolve().then(CheckUpdates)).then(state => {
+      if (!active) return;
+      setDiscoveredUpdate(state);
+      if (state.manifest) {
+        pushToast("info", `PoorCloud ${state.manifest.version} is available`, {
+          detail: state.packageManaged ? "Update through your Linux package manager." : "Review the signed release in Settings > Diagnostics.",
+        });
+      }
+    }).catch(() => { /* Manual checks surface errors without disrupting startup. */ });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -256,6 +274,7 @@ function App() {
           sidebarOpen={sidebarOpen}
           onBack={() => setCurrentView("dashboard")}
           projects={projects}
+          discoveredUpdate={discoveredUpdate}
         />
       )}
 

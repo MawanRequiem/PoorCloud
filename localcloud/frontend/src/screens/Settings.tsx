@@ -43,6 +43,7 @@ interface SettingsProps {
   sidebarOpen: boolean;
   onBack: () => void;
   projects?: ProjectState[];
+  discoveredUpdate?: core.UpdateState;
 }
 
 type TabKey = "general" | "defaults" | "connections" | "diagnostics";
@@ -58,6 +59,7 @@ export const Settings: React.FC<SettingsProps> = ({
   sidebarOpen,
   onBack,
   projects = [],
+  discoveredUpdate,
 }) => {
   const t = useT();
   const { lang, setLang } = useLang();
@@ -97,12 +99,13 @@ export const Settings: React.FC<SettingsProps> = ({
     } catch (error) { setRetentionStatus(String(error)); }
     finally { setRetentionSaving(false); }
   };
-  const [updateState,setUpdateState] = useState<core.UpdateState>();
+  const [manualUpdate,setManualUpdate] = useState<core.UpdateState | null>();
+  const updateState = manualUpdate === undefined ? discoveredUpdate : manualUpdate;
   const [updateBusy,setUpdateBusy] = useState(false);
   const [updateMessage,setUpdateMessage] = useState("");
   const checkUpdates = async () => {
     setUpdateBusy(true);setUpdateMessage("");
-    try{setUpdateState(await CheckUpdates());}catch(err){setUpdateMessage(String(err));}finally{setUpdateBusy(false);}
+    try{setManualUpdate(await CheckUpdates());}catch(err){setManualUpdate(null);setUpdateMessage(String(err));}finally{setUpdateBusy(false);}
   };
   const downloadUpdate = async (name:string) => {
     if(!updateState?.manifest)return;
