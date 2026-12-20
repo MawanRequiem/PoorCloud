@@ -199,6 +199,7 @@ func (a *App) tunnelStatus(id, status, url string, err error) {
 	message := ""
 	if err != nil {
 		message = err.Error()
+		_ = core.RecordNotification(id, "", "tunnel", "Public tunnel connection failed")
 	}
 	wailsRuntime.EventsEmit(a.appContext(), "tunnel-status", map[string]any{"projectID": id, "status": status, "url": url, "error": message})
 	if status == "CONNECTED" && err == nil {

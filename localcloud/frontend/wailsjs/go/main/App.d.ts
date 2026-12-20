@@ -3,6 +3,7 @@
 import {projects} from '../models';
 import {operations} from '../models';
 import {core} from '../models';
+import {keyring} from '../models';
 import {vercel} from '../models';
 import {main} from '../models';
 import {process} from '../models';
@@ -12,6 +13,8 @@ import {scanner} from '../models';
 export function ApplyGitDeployment(arg1:string):Promise<void>;
 
 export function ApplyLiveLimits(arg1:projects.LiveLimitRequest):Promise<void>;
+
+export function BindVaultSecret(arg1:string,arg2:projects.VaultConsumer):Promise<void>;
 
 export function BringOnline(arg1:Array<string>):Promise<Record<string, string>>;
 
@@ -28,6 +31,8 @@ export function ConnectFrontend(arg1:string,arg2:projects.FrontendConfig):Promis
 export function ConnectProvider(arg1:string,arg2:string,arg3:string):Promise<core.ProviderConnection>;
 
 export function ConsumeLoginLaunch():Promise<boolean>;
+
+export function CreateVaultSecret(arg1:string,arg2:string,arg3:keyring.StorageMode):Promise<projects.VaultItem>;
 
 export function DeployFrontend(arg1:string,arg2:string):Promise<vercel.SyncResult>;
 
@@ -73,17 +78,23 @@ export function ListDeploymentTombstones():Promise<Array<projects.DeploymentTomb
 
 export function ListDockerInfrastructure():Promise<Array<projects.DockerObject>>;
 
+export function ListNotifications():Promise<Array<core.Notification>>;
+
 export function ListProjects():Promise<Array<projects.ProjectState>>;
 
 export function ListRuntimeCandidates():Promise<Array<runtimes.SystemCandidate>>;
 
 export function ListRuntimeCatalog():Promise<Array<runtimes.RuntimeStatus>>;
 
+export function ListVaultSecrets():Promise<Array<projects.VaultItem>>;
+
 export function ListVercelProjects(arg1:string,arg2:string,arg3:number,arg4:number,arg5:number):Promise<vercel.VercelProjectsResponse>;
 
 export function LoadConfig():Promise<core.AppConfig>;
 
 export function LoginEnabled():Promise<boolean>;
+
+export function MarkNotificationsRead():Promise<void>;
 
 export function PickDirectory():Promise<string>;
 
@@ -116,6 +127,8 @@ export function RemoveProjectPublishingResources(arg1:string):Promise<void>;
 export function RestartWithLimits(arg1:projects.LiveLimitRequest):Promise<void>;
 
 export function RetryPublishing(arg1:string):Promise<void>;
+
+export function RotateVaultSecret(arg1:string,arg2:string,arg3:number,arg4:Array<projects.VaultConsumer>):Promise<projects.VaultItem>;
 
 export function RunURLActions(arg1:string,arg2:number):Promise<Array<projects.URLActionResult>>;
 

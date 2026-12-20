@@ -252,6 +252,32 @@ export namespace core {
 	    }
 	}
 
+	export class Notification {
+	    id: string;
+	    projectID: string;
+	    serviceID?: string;
+	    kind: string;
+	    message: string;
+	    timestamp: number;
+	    count: number;
+	    read: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new Notification(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.projectID = source["projectID"];
+	        this.serviceID = source["serviceID"];
+	        this.kind = source["kind"];
+	        this.message = source["message"];
+	        this.timestamp = source["timestamp"];
+	        this.count = source["count"];
+	        this.read = source["read"];
+	    }
+	}
 
 
 
@@ -1328,6 +1354,60 @@ export namespace projects {
 	        this.status = source["status"];
 	        this.message = source["message"];
 	    }
+	}
+	export class VaultConsumer {
+	    projectID: string;
+	    serviceID: string;
+	    envKey: string;
+
+	    static createFrom(source: any = {}) {
+	        return new VaultConsumer(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.projectID = source["projectID"];
+	        this.serviceID = source["serviceID"];
+	        this.envKey = source["envKey"];
+	    }
+	}
+	export class VaultItem {
+	    id: string;
+	    name: string;
+	    storageMode: string;
+	    version: number;
+	    consumers: VaultConsumer[];
+
+	    static createFrom(source: any = {}) {
+	        return new VaultItem(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.storageMode = source["storageMode"];
+	        this.version = source["version"];
+	        this.consumers = this.convertValues(source["consumers"], VaultConsumer);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }

@@ -571,7 +571,7 @@ func (s *ServiceConfig) NormalizeAndValidate() error {
 		if err := validateServiceEnvironmentKey(envKey); err != nil {
 			return fmt.Errorf("service %s secret %s: %w", s.ServiceID, envKey, err)
 		}
-		if _, err := uuid.Parse(reference); err != nil {
+		if _, err := uuid.Parse(strings.TrimPrefix(reference, "vault:")); err != nil {
 			return fmt.Errorf("service %s secret %s has an invalid opaque reference", s.ServiceID, envKey)
 		}
 	}

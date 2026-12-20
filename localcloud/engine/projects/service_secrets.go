@@ -98,7 +98,7 @@ func SetServiceSecret(request ServiceSecretWriteRequest) (ServiceSecretRecord, e
 		_ = keyring.DeleteSecret(namespace, referenceID)
 		return ServiceSecretRecord{}, changeErr
 	}
-	if previousReference != "" && previousReference != referenceID {
+	if previousReference != "" && previousReference != referenceID && !strings.HasPrefix(previousReference, "vault:") {
 		_ = keyring.DeleteSecret(namespace, previousReference)
 	}
 	return ServiceSecretRecord{
@@ -138,6 +138,15 @@ func ResolveServiceSecrets(projectID string, service ServiceConfig) (ResolvedSer
 			return ResolvedServiceSecrets{}, fmt.Errorf("service %s secret %s: %w", service.ServiceID, envKey, err)
 		}
 		reference := service.SecretRefs[envKey]
+		if id, ok := strings.CutPrefix(reference, "vault:"); ok {
+			value, err := resolveVaultSecret(id, projectID, service.ServiceID, envKey)
+			if err != nil {
+				return ResolvedServiceSecrets{}, err
+			}
+			result.Env[envKey] = value
+			result.RedactValues = append(result.RedactValues, value)
+			continue
+		}
 		if _, err := uuid.Parse(reference); err != nil {
 			return ResolvedServiceSecrets{}, fmt.Errorf("service %s secret %s has an invalid reference", service.ServiceID, envKey)
 		}

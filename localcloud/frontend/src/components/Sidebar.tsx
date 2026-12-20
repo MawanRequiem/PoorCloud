@@ -1,4 +1,4 @@
-import { LayoutDashboard, Plus, PanelLeftClose, PanelLeftOpen, Settings, Boxes } from "lucide-react";
+import { LayoutDashboard, Plus, PanelLeftClose, PanelLeftOpen, Settings, Boxes, Shield } from "lucide-react";
 import type { ProjectState } from "../types";
 import { StatusDot } from "./StatusDot";
 import { useT } from "../i18n";
@@ -6,17 +6,18 @@ import { useT } from "../i18n";
 interface SidebarProps {
   projects: ProjectState[];
   selectedProjectID: string | null;
-  view: "dashboard" | "project-detail" | "settings" | "infrastructure";
+  view: "dashboard" | "project-detail" | "settings" | "infrastructure" | "vault";
   open: boolean;
   onToggle: () => void;
   onSelectProject: (projectID: string) => void;
   onAddProject: () => void;
   onOpenSettings: () => void;
   onOpenInfrastructure: () => void;
+  onOpenVault: () => void;
   onNavigateDashboard: () => void;
 }
 
-export function Sidebar({ projects, selectedProjectID, view, open, onToggle, onSelectProject, onAddProject, onOpenSettings, onNavigateDashboard, onOpenInfrastructure }: SidebarProps) {
+export function Sidebar({ projects, selectedProjectID, view, open, onToggle, onSelectProject, onAddProject, onOpenSettings, onNavigateDashboard, onOpenInfrastructure, onOpenVault }: SidebarProps) {
   const t = useT();
   const toggle = open ? t.collapseMenu : t.expandMenu;
   const link = open ? 'rail-link' : 'rail-link justify-center';
@@ -41,6 +42,7 @@ export function Sidebar({ projects, selectedProjectID, view, open, onToggle, onS
         <LayoutDashboard size={17} aria-hidden />{open && t.overview}
       </button>
       <button onClick={onOpenInfrastructure} title="Infrastructure" aria-label="Infrastructure" aria-current={view === 'infrastructure' ? 'page' : undefined} className={link}><Boxes size={17} aria-hidden />{open && 'Infrastructure'}</button>
+      <button onClick={onOpenVault} title="Vault & alerts" aria-label="Vault & alerts" aria-current={view === 'vault' ? 'page' : undefined} className={link}><Shield size={17} aria-hidden />{open && 'Vault & alerts'}</button>
       <div className="mt-4 flex min-h-0 flex-1 flex-col border-t border-line pt-3">
         <div className={`flex items-center ${open ? 'justify-between pl-3' : 'justify-center'}`}>
           {open && <h2 className="text-xs font-semibold text-faint">{t.projectsLabel}</h2>}

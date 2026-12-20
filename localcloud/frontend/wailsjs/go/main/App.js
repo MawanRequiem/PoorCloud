@@ -10,6 +10,10 @@ export function ApplyLiveLimits(arg1) {
   return window['go']['main']['App']['ApplyLiveLimits'](arg1);
 }
 
+export function BindVaultSecret(arg1, arg2) {
+  return window['go']['main']['App']['BindVaultSecret'](arg1, arg2);
+}
+
 export function BringOnline(arg1) {
   return window['go']['main']['App']['BringOnline'](arg1);
 }
@@ -40,6 +44,10 @@ export function ConnectProvider(arg1, arg2, arg3) {
 
 export function ConsumeLoginLaunch() {
   return window['go']['main']['App']['ConsumeLoginLaunch']();
+}
+
+export function CreateVaultSecret(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CreateVaultSecret'](arg1, arg2, arg3);
 }
 
 export function DeployFrontend(arg1, arg2) {
@@ -130,6 +138,10 @@ export function ListDockerInfrastructure() {
   return window['go']['main']['App']['ListDockerInfrastructure']();
 }
 
+export function ListNotifications() {
+  return window['go']['main']['App']['ListNotifications']();
+}
+
 export function ListProjects() {
   return window['go']['main']['App']['ListProjects']();
 }
@@ -142,6 +154,10 @@ export function ListRuntimeCatalog() {
   return window['go']['main']['App']['ListRuntimeCatalog']();
 }
 
+export function ListVaultSecrets() {
+  return window['go']['main']['App']['ListVaultSecrets']();
+}
+
 export function ListVercelProjects(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['ListVercelProjects'](arg1, arg2, arg3, arg4, arg5);
 }
@@ -152,6 +168,10 @@ export function LoadConfig() {
 
 export function LoginEnabled() {
   return window['go']['main']['App']['LoginEnabled']();
+}
+
+export function MarkNotificationsRead() {
+  return window['go']['main']['App']['MarkNotificationsRead']();
 }
 
 export function PickDirectory() {
@@ -216,6 +236,10 @@ export function RestartWithLimits(arg1) {
 
 export function RetryPublishing(arg1) {
   return window['go']['main']['App']['RetryPublishing'](arg1);
+}
+
+export function RotateVaultSecret(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['RotateVaultSecret'](arg1, arg2, arg3, arg4);
 }
 
 export function RunURLActions(arg1, arg2) {

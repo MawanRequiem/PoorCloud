@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react"
 import { Sidebar } from "./components/Sidebar";
 import { Settings } from "./screens/Settings";
 import { Infrastructure } from "./screens/Infrastructure";
+import { VaultAlerts } from "./screens/VaultAlerts";
 import { AddProjectModal } from "./components/AddProjectModal";
 import { Toasts } from "./components/Toast";
 import { Dashboard } from "./screens/Dashboard";
@@ -31,7 +32,7 @@ function isCloudflaredMissing(err?: string): boolean {
   return /cloudflared (binary )?not found/i.test(err);
 }
 
-type AppView = "dashboard" | "project-detail" | "settings" | "infrastructure";
+type AppView = "dashboard" | "project-detail" | "settings" | "infrastructure" | "vault";
 
 function App() {
   const t = useT();
@@ -236,6 +237,7 @@ function App() {
         onAddProject={handleAddProject}
         onOpenSettings={() => {setDrawer(false); if(canNavigate())setCurrentView("settings")}}
         onOpenInfrastructure={() => {setDrawer(false); if(canNavigate())setCurrentView("infrastructure")}}
+        onOpenVault={() => {setDrawer(false); if(canNavigate())setCurrentView("vault")}}
         onNavigateDashboard={() => {setDrawer(false); if(canNavigate())setCurrentView("dashboard")}}
       />
 
@@ -248,6 +250,7 @@ function App() {
         </div>
       )}
       {currentView === "infrastructure" && <Infrastructure sidebarOpen={sidebarOpen}/>}
+      {currentView === "vault" && <VaultAlerts sidebarOpen={sidebarOpen} projects={projects} onSelect={handleSelectProject}/>}
       {currentView === "settings" && (
         <Settings
           sidebarOpen={sidebarOpen}

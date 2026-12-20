@@ -70,6 +70,8 @@ For native Windows acceptance, build and run on Windows with WebView2, verify li
 
 - P09 in progress. Infrastructure lists local Docker containers, images, volumes and networks; explicit container start/stop uses full inspected identities. Native Docker Desktop availability confirmed without modifying existing resources. Docker workload execution, Compose, links/ownership, runtime acceptance, and mutation acceptance remain open.
 
+- P10 in progress. A reusable OS-keyring vault keeps only references, consumer identities and rotation versions in metadata. Service commands resolve authorized references; static builds exclude them. Rotation requires a matching consumer review. Persistent notifications group repeated local service/tunnel failures and retain read state. Vault and alerts workspace exposes binding, rotation and project links. Hierarchical variables, revocation cleanup and native desktop alerts remain open.
+
 ## Executor prompt
 
 Use the approved decisions and implement P01 only in the first increment. Read the dashboard, application shell, project detail, log terminal, generated bridge and recovery hook before editing. Start by adding an expandable paired-service test and a pin-through-navigation test. Preserve existing recovery consent and Vercel behavior. Label unavailable readings; never port simulated data. Reuse the log viewer and platform hooks. Run the commands above; capture both themes and document next pending package before asking to advance scope.

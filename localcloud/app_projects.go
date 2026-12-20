@@ -72,6 +72,12 @@ func (a *App) startProject(projectID string, confirm func(string) bool) error {
 			case "command-started":
 				event = "process-started"
 			case "command-exit":
+				if expected, _ := data["expected"].(bool); !expected {
+					if code, ok := data["code"].(int); ok && code != 0 {
+						serviceID, _ := payload["serviceID"].(string)
+						_ = core.RecordNotification(projectID, serviceID, "exit", "Local process exited unexpectedly")
+					}
+				}
 				event = "process-exit"
 			case "command-limits":
 				event = "process-limits"
@@ -379,6 +385,19 @@ func (a *App) CancelOperation(operationID string) error {
 	return projects.CancelProjectOperation(operationID)
 }
 
+func (a *App) ListVaultSecrets() ([]projects.VaultItem, error) { return projects.ListVaultSecrets() }
+func (a *App) CreateVaultSecret(name, value string, mode keyring.StorageMode) (projects.VaultItem, error) {
+	return projects.CreateVaultSecret(name, value, mode)
+}
+func (a *App) RotateVaultSecret(id, value string, version int64, consumers []projects.VaultConsumer) (projects.VaultItem, error) {
+	return projects.RotateVaultSecret(id, value, version, consumers)
+}
+func (a *App) BindVaultSecret(id string, consumer projects.VaultConsumer) error {
+	return projects.BindVaultSecret(id, consumer)
+}
+func (a *App) ListNotifications() ([]core.Notification, error) { return core.ListNotifications() }
+func (a *App) MarkNotificationsRead() error                    { return core.MarkNotificationsRead() }
+
 func (a *App) WriteServiceSecret(request projects.ServiceSecretWriteRequest) (*projects.ServiceSecretRecord, error) {
 	record, err := projects.SetServiceSecret(request)
 	return &record, err
@@ -482,6 +501,7 @@ func (a *App) applicationCallbacks() projects.ApplicationCallbacks {
 			})
 		},
 		OnOOM: func(projectID, serviceID string, memoryLimit int64) {
+			_ = core.RecordNotification(projectID, serviceID, "oom", "Service exceeded its memory limit")
 			p, _ := projects.SnapshotProject(projectID)
 			runID := ""
 			if p != nil {
@@ -508,6 +528,12 @@ func (a *App) applicationCallbacks() projects.ApplicationCallbacks {
 			case "command-started":
 				event = "process-started"
 			case "command-exit":
+				if expected, _ := data["expected"].(bool); !expected {
+					if code, ok := data["code"].(int); ok && code != 0 {
+						serviceID, _ := payload["serviceID"].(string)
+						_ = core.RecordNotification(projectID, serviceID, "exit", "Local process exited unexpectedly")
+					}
+				}
 				event = "process-exit"
 			case "command-limits":
 				event = "process-limits"
