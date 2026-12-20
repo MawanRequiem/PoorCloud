@@ -44,6 +44,7 @@ type ApplicationCallbacks struct {
 	// Private network boundary for publication integration fixtures.
 	publicProbeIO       publicBackendProbeIO
 	cloudflareClient    *tunnel.CloudflareClient
+	healthInterval      time.Duration // overridden by readiness fixtures
 	OnLog               func(projectID, serviceID string, lines []string)
 	OnResource          func(projectID, serviceID string, ramMB int64, cpuPercent float64, timestamp int64)
 	OnOOM               func(projectID, serviceID string, memoryLimit int64)
@@ -57,22 +58,25 @@ type ApplicationCallbacks struct {
 }
 
 type managedService struct {
-	config       ServiceConfig
-	runID        string
-	ctx          context.Context
-	cancel       context.CancelFunc
-	running      *process.RunningCommand
-	status       string
-	health       string
-	runtimeMode  string
-	localURL     string
-	errText      string
-	startedAt    *time.Time
-	stopping     bool
-	ramMB        int64
-	cpuPercent   float64
-	limitsStatus string
-	wasReady     bool
+	config         ServiceConfig
+	runID          string
+	ctx            context.Context
+	cancel         context.CancelFunc
+	running        *process.RunningCommand
+	status         string
+	health         string
+	runtimeMode    string
+	localURL       string
+	errText        string
+	startedAt      *time.Time
+	stopping       bool
+	ramMB          int64
+	cpuPercent     float64
+	limitsStatus   string
+	wasReady       bool
+	healthySince   time.Time
+	healthFailures int
+	retries        int
 }
 
 // RegisterApplicationWithConfig turns the bounded scanner result into the
@@ -473,7 +477,7 @@ func refreshApplicationStateLocked(p *Project) {
 func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCommandPurpose, appRunID string, parent context.Context, endpoint ServiceEndpointResolution, cb ApplicationCallbacks) (*managedService, error) {
 	ctx, cancel := context.WithCancel(parent)
 	run := &managedService{config: cfg, runID: "svc_" + uuid.NewString(), ctx: ctx, cancel: cancel,
-		status: "starting", health: "checking", localURL: serviceURL(cfg), limitsStatus: "pending"}
+		status: "starting", health: "checking", localURL: serviceURL(cfg), limitsStatus: "pending", retries: cb.retryCount}
 	registry.mu.Lock()
 	p := registry.projects[projectID]
 	if p == nil || p.RunID != appRunID || p.ProcessStatus == "stopping" || parent.Err() != nil {
@@ -524,7 +528,8 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 			registry.mu.Unlock()
 			return
 		}
-		retry := false
+		retry := cb
+		shouldRetry := false
 		switch event {
 		case "command-started":
 			now := time.Now()
@@ -539,7 +544,11 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 			current.LastOOMAt = &now
 			refreshApplicationStateLocked(current)
 		case "command-exit":
-			retry = cb.RetryFailedServices && cb.retryCount < 3 && purpose == ServiceCommandDev && run.wasReady && parent.Err() == nil
+			if !run.healthySince.IsZero() && time.Since(run.healthySince) >= 10*time.Minute {
+				run.retries = 0
+			}
+			retry.retryCount = run.retries
+			shouldRetry = retry.RetryFailedServices && run.retries < 3 && run.wasReady && parent.Err() == nil
 			if cfg.Role == ServiceRoleBackend {
 				invalidateBackendPublicHealthLocked(current)
 			}
@@ -556,14 +565,17 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 			}
 			cancel() // end this service's health/metrics workers on every exit
 			refreshApplicationStateLocked(current)
+			if retry.RetryFailedServices && run.wasReady && run.retries >= 3 && parent.Err() == nil {
+				current.NeedsAttention, current.AttentionReason = true, "recovery attempts exhausted: "+cfg.ServiceID
+			}
 		}
 		registry.mu.Unlock()
 		if event == "command-oom" {
 			cb.OnOOM(projectID, cfg.ServiceID, cfg.MemoryMB)
 		}
 		cb.OnLifecycle(projectID, cfg.ServiceID, event, payload)
-		if retry {
-			go retryFailedService(parent, projectID, appRunID, run, cb)
+		if shouldRetry {
+			go retryFailedService(parent, projectID, appRunID, run, retry, false)
 		}
 	})
 	if err != nil {
@@ -624,7 +636,7 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 	return run, nil
 }
 
-func retryFailedService(ctx context.Context, projectID, runID string, failed *managedService, cb ApplicationCallbacks) {
+func retryFailedService(ctx context.Context, projectID, runID string, failed *managedService, cb ApplicationCallbacks, unhealthy bool) {
 	serviceID := failed.config.ServiceID
 	for cb.retryCount < 3 {
 		timer := time.NewTimer(time.Duration(1<<cb.retryCount) * 500 * time.Millisecond)
@@ -643,14 +655,29 @@ func retryFailedService(ctx context.Context, projectID, runID string, failed *ma
 		}
 		registry.mu.RLock()
 		p := registry.projects[projectID]
-		eligible := ownsServiceLocked(p, runID, failed) && failed.status == "failed" && !failed.stopping && p.stopDone == nil
+		eligible := ownsServiceLocked(p, runID, failed) && !failed.stopping && p.stopDone == nil &&
+			(!unhealthy && failed.status == "failed" || unhealthy && failed.status == "running" && failed.healthFailures >= 3)
 		registry.mu.RUnlock()
 		if !eligible || ctx.Err() != nil {
 			token.Release()
 			return
 		}
 		cb.retryCount++
-		if err = checkHostAllocation("", nil, nil); err == nil {
+		err = checkHostAllocation("", nil, nil)
+		if unhealthy {
+			if err != nil {
+				token.Release()
+				cb.OnLifecycle(projectID, serviceID, "service-retry-failed", map[string]interface{}{"reason": err.Error()})
+				return
+			}
+			if err = stopServiceAdmitted(projectID, serviceID); err != nil {
+				token.Release()
+				return
+			}
+			unhealthy = false
+			cb.OnLifecycle(projectID, serviceID, "service-health-retry", nil)
+		}
+		if err == nil {
 			err = startServiceAdmitted(projectID, serviceID, 0, cb, ctx, nil)
 		}
 		if err != nil {
@@ -736,25 +763,55 @@ func waitForServiceHealth(ctx context.Context, cfg ServiceConfig) error {
 	}
 }
 
-func startServiceHealthMonitor(projectID, appRunID string, run *managedService) {
+func startServiceHealthMonitor(projectID, appRunID string, run *managedService, cb ApplicationCallbacks) {
 	cfg := run.config
+	interval := cb.healthInterval
+	if interval == 0 {
+		interval = 5 * time.Second
+	}
 	process.StartHealthProbeForService(projectID, cfg.ServiceID, run.runID, run.ctx, cfg.Port, process.HealthProbeConfig{
 		Address: serviceAddress(cfg), Path: cfg.Health.Path, ExpectedStatus: cfg.Health.ExpectedStatus,
-		StartupSeconds: cfg.Health.StartupSeconds, Interval: 5 * time.Second,
+		StartupSeconds: cfg.Health.StartupSeconds, Interval: interval,
 	}, func(alive bool) {
 		registry.mu.Lock()
-		defer registry.mu.Unlock()
 		p := registry.projects[projectID]
 		if !ownsServiceLocked(p, appRunID, run) || run.stopping || run.ctx.Err() != nil || run.status != "running" {
+			registry.mu.Unlock()
 			return
 		}
 		if alive {
 			run.health = "healthy"
+			if run.healthySince.IsZero() {
+				run.healthySince = time.Now()
+			}
+			run.healthFailures = 0
 		} else {
 			run.health = "unhealthy"
+			if !run.healthySince.IsZero() && time.Since(run.healthySince) >= 10*time.Minute {
+				run.retries = 0
+			}
+			run.healthySince = time.Time{}
+			run.healthFailures++
 		}
 		if p.startupDone == nil {
 			refreshApplicationStateLocked(p)
+		}
+		var retryCtx context.Context
+		retries := run.retries
+		if cb.RetryFailedServices && run.healthFailures == 3 {
+			if retries < 3 {
+				retryCtx = p.Ctx
+			} else {
+				p.NeedsAttention, p.AttentionReason = true, "service remained unhealthy after recovery attempts: "+cfg.ServiceID
+				p.Revision++
+			}
+		}
+		registry.mu.Unlock()
+		if retryCtx != nil {
+			retry := cb
+			retry.retryCount = retries
+			// Pending retries recheck health and run ownership before stopping.
+			go retryFailedService(retryCtx, projectID, appRunID, run, retry, true)
 		}
 	})
 }
@@ -1299,6 +1356,7 @@ func startAndCheckService(projectID string, config ServiceConfig, purpose Servic
 	active := ownsServiceLocked(p, appRunID, run) && run.ctx.Err() == nil && startupCtx.Err() == nil && p.ProcessStatus != "stopping" && run.status == "running"
 	if active {
 		run.health, run.wasReady = "healthy", true
+		run.healthySince = time.Now()
 		if purpose == ServiceCommandPreview {
 			run.runtimeMode = "command"
 		}
@@ -1308,7 +1366,7 @@ func startAndCheckService(projectID string, config ServiceConfig, purpose Servic
 		stopManagedService(projectID, appRunID, run)
 		return fmt.Errorf("service %s stopped during startup", config.ServiceID)
 	}
-	startServiceHealthMonitor(projectID, appRunID, run)
+	startServiceHealthMonitor(projectID, appRunID, run, cb)
 	return nil
 }
 

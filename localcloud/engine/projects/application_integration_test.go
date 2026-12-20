@@ -192,6 +192,58 @@ func TestRecoveryRetryKeepsSiblingAndHonorsStop(t *testing.T) {
 	}
 }
 
+func TestRecoveryRestartsUnhealthyService(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "healthy")
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := applicationFixture(t, true, map[string]string{"POORCLOUD_HEALTH_MARKER": marker})
+	started := make(chan struct{}, 1)
+	cb := ApplicationCallbacks{RetryFailedServices: true, healthInterval: 25 * time.Millisecond,
+		OnLifecycle: func(_, serviceID, event string, _ map[string]interface{}) {
+			if serviceID == "frontend" && event == "service-health-retry" {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+			}
+		},
+	}
+	if err := StartApplication(id, cb); err != nil {
+		t.Fatal(err)
+	}
+	before := applicationState(t, id)
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(4 * time.Second):
+		t.Fatal("repeated unhealthy responses did not trigger recovery")
+	}
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.NewTimer(4 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		state := applicationState(t, id)
+		if state.Services[0].RunID != before.Services[0].RunID {
+			t.Fatal("health recovery replaced healthy backend")
+		}
+		if state.Services[1].RunID != before.Services[1].RunID && state.Services[1].Health == "healthy" {
+			return
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline.C:
+			t.Fatalf("unhealthy service did not recover: %+v", state.Services)
+		}
+	}
+}
+
 func TestRecoveryRetriesFailedRespawn(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "fail-respawn")
 	id, _ := applicationFixture(t, true, map[string]string{"POORCLOUD_EXIT_IF_FILE": marker})
