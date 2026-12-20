@@ -26,6 +26,7 @@ type GitUpdate struct {
 	Remote         string   `json:"remote"`
 	Current        string   `json:"current"`
 	Incoming       string   `json:"incoming"`
+	ChangeSummary  string   `json:"changeSummary,omitempty"`
 }
 
 var gitReviews = struct {
@@ -139,7 +140,14 @@ func prepareGitUpdate(ctx context.Context, root, branch, remote string) (GitUpda
 	if _, err := gitOutput(ctx, top, "merge-base", "--is-ancestor", current, incoming); err != nil {
 		return GitUpdate{}, fmt.Errorf("incoming commit is not a fast-forward")
 	}
-	return GitUpdate{Root: top, Branch: branch, Remote: remote, Current: current, Incoming: incoming}, nil
+	review := GitUpdate{Root: top, Branch: branch, Remote: remote, Current: current, Incoming: incoming}
+	if current != incoming {
+		review.ChangeSummary, err = gitOutput(ctx, top, "diff", "--no-ext-diff", "--no-textconv", "--stat=100,70,40", current, incoming, "--")
+		if err != nil {
+			return GitUpdate{}, err
+		}
+	}
+	return review, nil
 }
 
 func PrepareGitDeployment(ctx context.Context, id string, serviceIDs []string, branch, remote string, revision int64) (GitUpdate, error) {

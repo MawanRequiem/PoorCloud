@@ -189,6 +189,9 @@ func TestGitDeploymentRequiresReviewedFastForward(t *testing.T) {
 	if reviewed.Current == reviewed.Incoming {
 		t.Fatal("incoming commit missing")
 	}
+	if !strings.Contains(reviewed.ChangeSummary, "file") || !strings.Contains(reviewed.ChangeSummary, "1 file changed") {
+		t.Fatalf("review omitted incoming changes: %q", reviewed.ChangeSummary)
+	}
 	if len(reviewed.ServiceIDs) != 2 || reviewed.ServiceIDs[0] != "api" || reviewed.ServiceIDs[1] != "web" {
 		t.Fatalf("unexpected deployment order: %v", reviewed.ServiceIDs)
 	}

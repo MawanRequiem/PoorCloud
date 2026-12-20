@@ -631,7 +631,13 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 <label className="grid gap-1">Branch<input className="panel-input" required disabled={gitBusy} value={gitBranch} onChange={e=>{setGitReview(undefined);setGitBranch(e.target.value);}}/></label>
                 <button className="panel-button" disabled={gitBusy||!gitServices.length}>{gitBusy?'Working…':'Fetch and review'}</button>
               </form>
-              {gitReview && <div className="space-y-2 border-t border-line pt-3"><p className="text-muted break-all">{gitReview.root} · {gitReview.branch}</p><p className="font-mono break-all">{gitReview.current} → {gitReview.incoming}</p><p className="text-warn-fg">Only a clean fast-forward checkout will be updated. Shared files and development watchers may affect other services. Build and restart order: {gitReview.serviceIDs.join(', ')}.</p><button type="button" className="panel-button panel-primary" disabled={gitBusy} onClick={()=>void deployGit()}>{gitReview.current===gitReview.incoming?'Deploy checked-out revision':'Approve pull and deploy'}</button></div>}
+              {gitReview && <div className="space-y-2 border-t border-line pt-3">
+                <p className="text-muted break-all">{gitReview.root} · {gitReview.branch}</p>
+                <p className="font-mono break-all">{gitReview.current} → {gitReview.incoming}</p>
+                {gitReview.changeSummary && <pre tabIndex={0} aria-label="Incoming file changes" className="max-h-48 overflow-auto rounded border border-line p-2 text-xs">{gitReview.changeSummary}</pre>}
+                <p className="text-warn-fg">Only a clean fast-forward checkout will be updated. Shared files and development watchers may affect other services. Build and restart order: {gitReview.serviceIDs.join(', ')}.</p>
+                <button type="button" className="panel-button panel-primary" disabled={gitBusy} onClick={()=>void deployGit()}>{gitReview.current===gitReview.incoming?'Deploy checked-out revision':'Approve pull and deploy'}</button>
+              </div>}
               {gitMessage&&<p role="status" className="break-words">{gitMessage}</p>}
             </section>}
             {!!project.config?.urlActions?.length && <section className="rounded-xl border border-line bg-surface p-4 space-y-2">
