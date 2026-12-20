@@ -2,11 +2,115 @@ package projects
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestDockerInventoryMissingCLI(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	_, _, err := ReadDockerInfrastructure(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "Docker CLI was not found") {
+		t.Fatalf("missing CLI: %v", err)
+	}
+}
+
+func TestDockerCapabilityDiagnostics(t *testing.T) {
+	for _, tt := range []struct {
+		name, stderr, want string
+		composeProbe       bool
+	}{
+		{"offline pipe", "failed to connect to the docker API at npipe:////./pipe/private-token: The system cannot find the file specified", "Docker daemon is unreachable", false},
+		{"offline socket", "Cannot connect to the Docker daemon at unix:///private-token. Is the docker daemon running?", "Docker daemon is unreachable", false},
+		{"denied pipe", "error during connect: open //./pipe/private-token: Access is denied.", "Docker access denied", false},
+		{"denied socket", "permission denied while trying to connect to the Docker daemon socket at unix:///private-token", "Docker access denied", false},
+		{"denied request", "Error response from daemon: authorization denied by plugin private-token", "Docker access denied", false},
+		{"missing Compose", "docker: unknown command: docker compose private-token", "Docker Compose is unavailable", true},
+		{"unknown failure", "private-token", "Docker command failed", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := dockerCommandFailure(&exec.ExitError{}, tt.stderr, tt.composeProbe)
+			if err == nil || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), "private-token") {
+				t.Fatalf("diagnostic = %v, want safe %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestDockerInventoryComposeAvailability(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		probeErr error
+	}{
+		{"unavailable", dockerCommandFailure(&exec.ExitError{}, "docker: unknown command: docker compose", true)},
+		{"available with no stacks", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cli := dockerRunner(func(_ context.Context, args ...string) ([]byte, error) {
+				if args[0] == "context" {
+					return []byte("unix:///var/run/docker.sock"), nil
+				}
+				switch args[2] {
+				case "info":
+					return []byte("local-daemon"), nil
+				case "container":
+					return []byte(`{"ID":"abc","Names":"db"}`), nil
+				case "image", "volume", "network":
+					return nil, nil
+				case "compose":
+					if args[3] == "version" {
+						return []byte("2.40.0"), tt.probeErr
+					}
+					if args[3] == "ls" && tt.probeErr == nil {
+						return []byte("[]"), nil
+					}
+				}
+				return nil, errors.New("unexpected Docker command")
+			})
+			objects, composeAvailable, err := cli.inventory(t.Context())
+			if err != nil || composeAvailable != (tt.probeErr == nil) || len(objects) != 1 || objects[0].ID != "abc" || objects[0].Kind != "container" || objects[0].Daemon != "local-daemon" {
+				t.Fatalf("inventory = %+v, Compose available = %t, err = %v", objects, composeAvailable, err)
+			}
+		})
+	}
+}
+
+func TestDockerOutputBounds(t *testing.T) {
+	data := make([]byte, 4<<20)
+	var stdout dockerOutput
+	if n, err := stdout.Write(data); n != len(data) || err != nil {
+		t.Fatalf("stdout limit rejected: %d, %v", n, err)
+	}
+	if _, err := stdout.Write(data[:1]); !errors.Is(err, errDockerOutputLimit) {
+		t.Fatalf("stdout over limit: %v", err)
+	}
+	var stderr dockerDiagnostics
+	if n, err := stderr.Write(data); n != len(data) || err != nil || stderr.buffer.Len() != 16<<10 {
+		t.Fatalf("stderr: consumed %d, retained %d, err = %v", n, stderr.buffer.Len(), err)
+	}
+}
+
+func TestDockerNativeReadOnlyInventory(t *testing.T) {
+	if os.Getenv("POORCLOUD_TEST_DOCKER_READ_ONLY") != "1" {
+		t.Skip("set POORCLOUD_TEST_DOCKER_READ_ONLY=1 to query the local Docker daemon")
+	}
+	objects, composeAvailable, err := ReadDockerInfrastructure(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("POORCLOUD_TEST_DOCKER_COMPOSE") == "1" && !composeAvailable {
+		t.Fatal("installed Compose plugin was not detected by the inventory")
+	}
+	for _, object := range objects {
+		if object.ID == "" || object.Daemon == "" {
+			t.Fatal("local Docker returned an object without identity")
+		}
+	}
+	t.Logf("read-only inventory: %d objects, Compose available: %t", len(objects), composeAvailable)
+}
 
 // Run explicitly with POORCLOUD_TEST_DOCKER set to an already-local test image
 // that provides /bin/sleep. The test never pulls or mounts anything.
@@ -16,11 +120,12 @@ func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
 		t.Skip("set POORCLOUD_TEST_DOCKER to a local disposable test image")
 	}
 	ctx := t.Context()
-	endpoint, err := dockerEndpoint(ctx)
+	run := dockerRunner(dockerCommand)
+	endpoint, err := run.endpoint(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	daemon, err := dockerDaemonIdentity(ctx, endpoint)
+	daemon, err := run.daemonIdentity(ctx, endpoint)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +140,7 @@ func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if current, err := dockerDaemonIdentity(ctx, endpoint); err != nil || current != daemon {
+		if current, err := run.daemonIdentity(ctx, endpoint); err != nil || current != daemon {
 			t.Errorf("Docker fixture %s left in place: daemon changed or unavailable: %v", id, err)
 			return
 		}
@@ -44,7 +149,7 @@ func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
 		}
 	})
 	var object DockerObject
-	inventory, err := ListDockerInfrastructure(ctx)
+	inventory, _, err := ReadDockerInfrastructure(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

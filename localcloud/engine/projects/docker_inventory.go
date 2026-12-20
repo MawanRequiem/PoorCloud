@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -88,14 +89,64 @@ func localDockerEndpoint(endpoint string) bool {
 	return strings.HasPrefix(strings.ToLower(endpoint), "npipe:////./pipe/") && !strings.ContainsAny(endpoint, "\x00\r\n?#")
 }
 
-type dockerOutput struct{ buffer bytes.Buffer }
+var (
+	errDockerOutputLimit  = errors.New("Docker response exceeds inventory limit")
+	errComposeUnavailable = errors.New("Docker Compose is unavailable; install or repair the Compose v2 plugin")
+)
+
+type dockerOutput struct {
+	buffer   bytes.Buffer
+	overflow bool
+}
 
 func (out *dockerOutput) Write(data []byte) (int, error) {
 	if len(data) > 4<<20-out.buffer.Len() {
-		return 0, fmt.Errorf("Docker response exceeds inventory limit")
+		out.overflow = true
+		return 0, errDockerOutputLimit
 	}
 	return out.buffer.Write(data)
 }
+
+// Retain only enough stderr to classify common Docker failures. Never return it.
+type dockerDiagnostics struct{ buffer bytes.Buffer }
+
+func (out *dockerDiagnostics) Write(data []byte) (int, error) {
+	out.buffer.Write(data[:min(len(data), 16<<10-out.buffer.Len())])
+	return len(data), nil
+}
+
+func dockerCommandFailure(err error, stderr string, composeProbe bool) error {
+	if errors.Is(err, exec.ErrNotFound) {
+		return errors.New("Docker CLI was not found on PATH; install Docker or add it to PATH")
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return errors.New("Docker access denied; check access to the Docker CLI and local daemon")
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if composeProbe {
+			return errComposeUnavailable
+		}
+		// ponytail: Docker CLI has no structured error codes. Classify known
+		// messages only; unknown or localized failures get a generic diagnostic.
+		message := strings.ToLower(stderr)
+		switch {
+		case strings.Contains(message, "permission denied"),
+			strings.Contains(message, "access is denied"),
+			strings.Contains(message, "access denied"),
+			strings.Contains(message, "authorization denied"):
+			return errors.New("Docker access denied; check permissions for the local Docker daemon")
+		case strings.Contains(message, "cannot connect to the docker daemon"),
+			strings.Contains(message, "failed to connect to the docker api"),
+			strings.Contains(message, "error during connect"),
+			strings.Contains(message, "is the docker daemon running"):
+			return errors.New("Docker daemon is unreachable; start Docker or select a running local Docker context")
+		}
+	}
+	return errors.New("Docker command failed; check the local Docker configuration")
+}
+
+type dockerRunner func(context.Context, ...string) ([]byte, error)
 
 func dockerCommand(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -103,23 +154,33 @@ func dockerCommand(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	// Ignore provider credentials and DOCKER_HOST/CONTEXT overrides. Context
 	// inspection and subsequent connection use the same explicit local host.
+	// Windows Docker CLI uses ProgramFiles to discover system plugins.
 	cmd.Env = []string{}
-	for _, key := range []string{"PATH", "SystemRoot", "SYSTEMDRIVE", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"} {
+	for _, key := range []string{"PATH", "SystemRoot", "SYSTEMDRIVE", "ProgramFiles", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"} {
 		if value, ok := os.LookupEnv(key); ok {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
 	}
 	var out dockerOutput
+	var stderr dockerDiagnostics
 	cmd.Stdout = &out
+	cmd.Stderr = &stderr
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("Docker command unavailable: %w", err)
+		if out.overflow {
+			return nil, errDockerOutputLimit
+		}
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("Docker command interrupted: %w", ctx.Err())
+		}
+		composeProbe := len(args) >= 4 && args[0] == "--host" && args[2] == "compose" && args[3] == "version"
+		return nil, dockerCommandFailure(err, stderr.buffer.String(), composeProbe)
 	}
 	return out.buffer.Bytes(), nil
 }
 
-func dockerEndpoint(ctx context.Context) (string, error) {
-	out, err := dockerCommand(ctx, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+func (run dockerRunner) endpoint(ctx context.Context) (string, error) {
+	out, err := run(ctx, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
 	if err != nil {
 		return "", err
 	}
@@ -186,8 +247,8 @@ func decodeDockerStacks(data []byte) ([]DockerObject, error) {
 	return stacks, nil
 }
 
-func dockerDaemonIdentity(ctx context.Context, endpoint string) (string, error) {
-	data, err := dockerCommand(ctx, "--host", endpoint, "info", "--format", "{{.ID}}")
+func (run dockerRunner) daemonIdentity(ctx context.Context, endpoint string) (string, error) {
+	data, err := run(ctx, "--host", endpoint, "info", "--format", "{{.ID}}")
 	if err != nil {
 		return "", err
 	}
@@ -198,14 +259,20 @@ func dockerDaemonIdentity(ctx context.Context, endpoint string) (string, error) 
 	return id, nil
 }
 
-func ListDockerInfrastructure(ctx context.Context) ([]DockerObject, error) {
-	endpoint, err := dockerEndpoint(ctx)
+// ReadDockerInfrastructure reports Compose availability alongside the same inventory snapshot.
+// A missing or unusable Compose plugin does not hide engine resources.
+func ReadDockerInfrastructure(ctx context.Context) (objects []DockerObject, composeAvailable bool, err error) {
+	return dockerRunner(dockerCommand).inventory(ctx)
+}
+
+func (run dockerRunner) inventory(ctx context.Context) ([]DockerObject, bool, error) {
+	endpoint, err := run.endpoint(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	daemon, err := dockerDaemonIdentity(ctx, endpoint)
+	daemon, err := run.daemonIdentity(ctx, endpoint)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var inventory []DockerObject
 	for _, kind := range []string{"container", "image", "volume", "network"} {
@@ -215,13 +282,13 @@ func ListDockerInfrastructure(ctx context.Context) ([]DockerObject, error) {
 		} else if kind == "image" || kind == "network" {
 			args = append(args, "--no-trunc")
 		}
-		output, err := dockerCommand(ctx, args...)
+		output, err := run(ctx, args...)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		objects, err := decodeDockerInventory(output)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for i := range objects {
 			objects[i].Kind = kind
@@ -232,28 +299,32 @@ func ListDockerInfrastructure(ctx context.Context) ([]DockerObject, error) {
 		}
 		inventory = append(inventory, objects...)
 	}
-	if _, err := dockerCommand(ctx, "--host", endpoint, "compose", "version", "--short"); err == nil {
-		data, err := dockerCommand(ctx, "--host", endpoint, "compose", "ls", "--all", "--format", "json")
+	_, err = run(ctx, "--host", endpoint, "compose", "version", "--short")
+	composeAvailable := err == nil
+	if composeAvailable {
+		data, err := run(ctx, "--host", endpoint, "compose", "ls", "--all", "--format", "json")
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		stacks, err := decodeDockerStacks(data)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for i := range stacks {
 			stacks[i].Daemon = daemon
 		}
 		inventory = append(inventory, stacks...)
+	} else if !errors.Is(err, errComposeUnavailable) {
+		return nil, false, err
 	}
-	current, err := dockerDaemonIdentity(ctx, endpoint)
+	current, err := run.daemonIdentity(ctx, endpoint)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if current != daemon {
-		return nil, fmt.Errorf("Docker daemon changed; refresh inventory")
+		return nil, false, fmt.Errorf("Docker daemon changed; refresh inventory")
 	}
-	return inventory, nil
+	return inventory, composeAvailable, nil
 }
 
 func checkDockerDaemon(object DockerObject, current string) error {
@@ -293,11 +364,12 @@ func inspectDockerActionContainer(ctx context.Context, object DockerObject) (str
 	if object.Kind != "container" || !dockerFullID.MatchString(object.ID) {
 		return "", fmt.Errorf("invalid container identity")
 	}
-	endpoint, err := dockerEndpoint(ctx)
+	run := dockerRunner(dockerCommand)
+	endpoint, err := run.endpoint(ctx)
 	if err != nil {
 		return "", err
 	}
-	daemon, err := dockerDaemonIdentity(ctx, endpoint)
+	daemon, err := run.daemonIdentity(ctx, endpoint)
 	if err != nil {
 		return "", err
 	}

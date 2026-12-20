@@ -474,8 +474,14 @@ func (a *App) RegisterAndStartApplication(scan *scanner.ApplicationScanResult, c
 	return id, nil
 }
 
-func (a *App) ListDockerInfrastructure() ([]projects.DockerObject, error) {
-	return projects.ListDockerInfrastructure(a.appContext())
+type DockerInfrastructure struct {
+	Objects          []projects.DockerObject `json:"objects"`
+	ComposeAvailable bool                    `json:"composeAvailable"`
+}
+
+func (a *App) ListDockerInfrastructure() (DockerInfrastructure, error) {
+	objects, compose, err := projects.ReadDockerInfrastructure(a.appContext())
+	return DockerInfrastructure{Objects: objects, ComposeAvailable: compose}, err
 }
 
 func (a *App) SetDockerLink(projectID string, object projects.DockerObject, linked bool) error {

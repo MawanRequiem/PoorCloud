@@ -84,7 +84,7 @@ export function ListConnections():Promise<Array<core.ProviderConnection>>;
 
 export function ListDeploymentTombstones():Promise<Array<projects.DeploymentTombstone>>;
 
-export function ListDockerInfrastructure():Promise<Array<projects.DockerObject>>;
+export function ListDockerInfrastructure():Promise<main.DockerInfrastructure>;
 
 export function ListNotifications():Promise<Array<core.Notification>>;
 
