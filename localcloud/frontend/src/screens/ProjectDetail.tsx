@@ -84,7 +84,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     setServiceError("");
     try {
       if (restart) await RestartWithLimits(limitDraft);
-      else await ApplyLiveLimits({ ...limitDraft, memoryMB: limitImpact.currentMemoryMB });
+      else await ApplyLiveLimits({ ...limitDraft, cpuCores: limitImpact.cpu === "live" ? limitDraft.cpuCores : limitImpact.currentCPUCores, memoryMB: limitImpact.memory === "live" ? limitDraft.memoryMB : limitImpact.currentMemoryMB });
       setLimitDraft(undefined);
       setLimitImpact(undefined);
     } catch (err) {
@@ -482,8 +482,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                   <div className="flex flex-wrap gap-2">
                     <button type="button" className={action} disabled={limitBusy} onClick={() => { setLimitDraft(undefined); setLimitImpact(undefined); setServiceError(""); }}>Cancel</button>
                     {!limitImpact && <button type="submit" className={action} disabled={limitBusy}>Review changes</button>}
-                    {limitImpact?.cpu === "live" && <button type="button" className={action} disabled={limitBusy} onClick={() => void applyLimits(false)}>Apply live changes</button>}
-                    {limitImpact && (limitImpact.cpu === "restart" || limitImpact.cpu === "blocked" || limitImpact.memory === "restart") && <button type="button" className={action} disabled={limitBusy} onClick={() => void applyLimits(true)}>Apply and restart {limitDraft.serviceID}</button>}
+                    {(limitImpact?.cpu === "live" || limitImpact?.memory === "live") && <button type="button" className={action} disabled={limitBusy} onClick={() => void applyLimits(false)}>Apply live changes</button>}
+                    {limitImpact && (limitImpact.cpu !== "unchanged" || limitImpact.memory !== "unchanged") && <button type="button" className={action} disabled={limitBusy} onClick={() => void applyLimits(true)}>Apply and restart {limitDraft.serviceID}</button>}
                   </div>
                 </form>}
               </section>

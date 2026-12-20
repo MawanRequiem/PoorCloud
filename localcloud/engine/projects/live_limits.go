@@ -62,6 +62,11 @@ func liveLimitOwnerLocked(request LiveLimitRequest) (*Project, *managedService, 
 	}
 	if request.MemoryMB != impact.CurrentMemoryMB {
 		impact.Memory = "restart"
+		if run.limitsStatus == "unknown" {
+			impact.Memory = "blocked"
+		} else if run.running != nil && run.running.SupportsLiveMemoryCap() {
+			impact.Memory = "live"
+		}
 	}
 	return p, run, impact, nil
 }
@@ -82,7 +87,7 @@ func ApplyLiveLimits(request LiveLimitRequest) error {
 		registry.mu.RUnlock()
 		return err
 	}
-	if impact.CPU != "live" || impact.Memory != "unchanged" {
+	if (impact.CPU != "live" && impact.CPU != "unchanged") || (impact.Memory != "live" && impact.Memory != "unchanged") || impact.CPU == "unchanged" && impact.Memory == "unchanged" {
 		registry.mu.RUnlock()
 		return fmt.Errorf("requested limits cannot be applied live")
 	}
@@ -102,18 +107,35 @@ func ApplyLiveLimits(request LiveLimitRequest) error {
 			p.Revision++
 		}
 	}
-	if err := run.running.SetLiveCPUCap(request.CPUCores); err != nil {
-		if errors.Is(err, process.ErrLimitStateUnknown) {
-			markUnknown()
+	cpuChanged, memoryChanged := false, false
+	rollback := func(cause error) error {
+		var restore error
+		if memoryChanged {
+			restore = run.running.SetLiveMemoryCap(impact.CurrentMemoryMB)
 		}
-		return err
+		if cpuChanged {
+			restore = errors.Join(restore, run.running.SetLiveCPUCap(impact.CurrentCPUCores))
+		}
+		if restore != nil || errors.Is(cause, process.ErrLimitStateUnknown) {
+			markUnknown()
+			return errors.Join(cause, restore)
+		}
+		return cause
+	}
+	if impact.CPU == "live" {
+		if err := run.running.SetLiveCPUCap(request.CPUCores); err != nil {
+			return rollback(err)
+		}
+		cpuChanged = true
+	}
+	if impact.Memory == "live" {
+		if err := run.running.SetLiveMemoryCap(request.MemoryMB); err != nil {
+			return rollback(err)
+		}
+		memoryChanged = true
 	}
 	if err := registry.persistCandidate(request.ProjectID, &candidate); err != nil {
-		if rollback := run.running.SetLiveCPUCap(impact.CurrentCPUCores); rollback != nil {
-			markUnknown()
-			return errors.Join(err, fmt.Errorf("restore previous CPU cap: %w", rollback))
-		}
-		return err
+		return rollback(err)
 	}
 	registry.mu.Lock()
 	defer registry.mu.Unlock()

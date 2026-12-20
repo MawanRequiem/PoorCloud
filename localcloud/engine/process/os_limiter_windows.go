@@ -162,6 +162,63 @@ func setWindowsJobCPUCap(pid int, cores float64) error {
 	return nil
 }
 
+func setWindowsJobMemoryCap(pid int, memoryMB int64) error {
+	windowsJobMu.Lock()
+	defer windowsJobMu.Unlock()
+	value, ok := activeJobs.Load(pid)
+	if !ok {
+		return fmt.Errorf("process has no owned Job Object")
+	}
+	job := windows.Handle(value.(uintptr))
+	query := func() (info jobObjectExtendedLimitInfo, err error) {
+		err = windows.QueryInformationJobObject(job, jobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil)
+		return
+	}
+	before, err := query()
+	if err != nil {
+		return err
+	}
+	cap := uintptr(memoryMB) << 20
+	// ponytail: documented peak commit is a conservative upper bound on current
+	// usage. Reductions below peak require restart until a documented live
+	// job-wide current-commit query is available.
+	if cap < before.PeakJobMemoryUsed {
+		return fmt.Errorf("requested RAM cap is below observed peak job commit; restart required")
+	}
+	if before.BasicLimitInformation.LimitFlags&jobObjectLimitJobMemory == 0 {
+		return fmt.Errorf("job memory limit was not enabled")
+	}
+	verify := func(want uintptr) error {
+		info, err := query()
+		if err != nil {
+			return err
+		}
+		if want < info.PeakJobMemoryUsed {
+			return fmt.Errorf("RAM cap is below observed peak job commit")
+		}
+		info.JobMemoryLimit = want
+		if _, err := windows.SetInformationJobObject(job, jobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+			return err
+		}
+		actual, err := query()
+		if err == nil && actual.JobMemoryLimit != want {
+			return fmt.Errorf("Job Object RAM cap readback differs")
+		}
+		return err
+	}
+	if err := verify(cap); err != nil {
+		actual, queryErr := query()
+		if queryErr == nil && actual.JobMemoryLimit == before.JobMemoryLimit {
+			return err
+		}
+		if rollback := verify(before.JobMemoryLimit); rollback != nil {
+			return errors.Join(ErrLimitStateUnknown, err, rollback)
+		}
+		return err
+	}
+	return nil
+}
+
 // cleanupWindowsJob terminates all processes in the Job Object for the given PID.
 func cleanupWindowsJob(pid int) {
 	windowsJobMu.Lock()

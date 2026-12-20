@@ -81,6 +81,7 @@ func TestLiveCPUApplyPreservesOwnerAndRollsBackOnSaveFailure(t *testing.T) {
 		}
 	}
 	request.ConfigRevision, request.CPUCores = after.ConfigRevision, 0.25
+	request.MemoryMB += 64
 	registry.mu.Lock()
 	registry.loadErr = fmt.Errorf("injected read-only storage")
 	registry.mu.Unlock()
@@ -89,7 +90,7 @@ func TestLiveCPUApplyPreservesOwnerAndRollsBackOnSaveFailure(t *testing.T) {
 		t.Fatalf("save failure was not returned: %v", err)
 	}
 	impact, err = PrepareLiveLimits(request)
-	if err != nil || impact.CurrentCPUCores != 0.5 || impact.CPU != "live" {
+	if err != nil || impact.CurrentCPUCores != 0.5 || impact.CurrentMemoryMB != request.MemoryMB-64 || impact.CPU != "live" || impact.Memory != "live" {
 		t.Fatalf("failed save changed persisted cap or left enforcement uncertain: %+v, %v", impact, err)
 	}
 }

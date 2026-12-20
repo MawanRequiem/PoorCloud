@@ -3,6 +3,7 @@
 package process
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -91,16 +92,71 @@ func ownedCgroupPath(pid int) string {
 	return fmt.Sprintf("/user.slice/user-%d.slice/localcloud-%d", os.Getuid(), pid)
 }
 
-func setLinuxOwnedCPUCap(pid int, cores float64) error {
+func verifyOwnedCgroup(pid int) (string, error) {
 	group := ownedCgroupPath(pid)
 	membership, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !strings.Contains("\n"+string(membership)+"\n", "\n0::"+group+"\n") {
-		return fmt.Errorf("process is no longer in its owned cgroup")
+		return "", fmt.Errorf("process is no longer in its owned cgroup")
 	}
-	return setCgroupCPUCap("/sys/fs/cgroup"+group+"/cpu.max", cores)
+	return "/sys/fs/cgroup" + group, nil
+}
+
+func setLinuxOwnedCPUCap(pid int, cores float64) error {
+	group, err := verifyOwnedCgroup(pid)
+	if err != nil {
+		return err
+	}
+	return setCgroupCPUCap(filepath.Join(group, "cpu.max"), cores)
+}
+
+func setLinuxOwnedMemoryCap(pid int, memoryMB int64) error {
+	group, err := verifyOwnedCgroup(pid)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(group, "memory.max")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	old, err := strconv.ParseInt(strings.TrimSpace(string(before)), 10, 64)
+	if err != nil {
+		return fmt.Errorf("existing RAM cap is not bounded: %w", err)
+	}
+	verify := func(want int64) error {
+		// Refuse reductions if peak usage is unavailable or above the cap.
+		peak, err := os.ReadFile(filepath.Join(group, "memory.peak"))
+		if err != nil {
+			return err
+		}
+		used, err := strconv.ParseInt(strings.TrimSpace(string(peak)), 10, 64)
+		if err != nil || used > want {
+			return fmt.Errorf("RAM cap is below observed peak cgroup memory, or usage is unavailable")
+		}
+		value := strconv.FormatInt(want, 10)
+		if err := os.WriteFile(path, []byte(value), 0); err != nil {
+			return err
+		}
+		got, err := os.ReadFile(path)
+		if err == nil && strings.TrimSpace(string(got)) != value {
+			return fmt.Errorf("memory.max readback differs")
+		}
+		return err
+	}
+	if err := verify(memoryMB << 20); err != nil {
+		got, readErr := os.ReadFile(path)
+		if readErr == nil && strings.TrimSpace(string(got)) == strconv.FormatInt(old, 10) {
+			return err
+		}
+		if restore := verify(old); restore != nil {
+			return errors.Join(ErrLimitStateUnknown, err, restore)
+		}
+		return err
+	}
+	return nil
 }
 
 func writeCgroupV2Limits(dir string, pid int, memMB int64, cpuCores float64) error {

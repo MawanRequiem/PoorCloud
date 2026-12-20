@@ -39,6 +39,35 @@ func TestLiveCPUCapOnOwnedWindowsJob(t *testing.T) {
 	}
 }
 
+func TestLiveWindowsMemoryCap(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows Job Object acceptance")
+	}
+	cfg := commandHelperConfig(t, "sleep")
+	cfg.MemoryMB = 128
+	run, err := StartCommand(context.Background(), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { StopCommand(run) })
+	if err := run.SetLiveMemoryCap(256); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.SetLiveMemoryCap(128); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.SetLiveMemoryCap(0); err == nil {
+		t.Fatal("invalid cap accepted")
+	}
+	if err := run.SetLiveMemoryCap(1); err == nil {
+		t.Fatal("RAM cap below observed job commit accepted")
+	}
+	StopCommand(run)
+	if err := run.SetLiveMemoryCap(256); err == nil {
+		t.Fatal("exited owner accepted")
+	}
+}
+
 func TestLiveCgroupCPUCapPreservesExistingPeriod(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cpu.max")
 	if err := os.WriteFile(path, []byte("12500 50000\n"), 0600); err != nil {
