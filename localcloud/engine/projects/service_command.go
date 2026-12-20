@@ -399,10 +399,7 @@ func resolveExplicitCommand(serviceRuntime ServiceRuntime, resolution RuntimeRes
 	switch serviceRuntime {
 	case ServiceRuntimeNode:
 		if base == "node" || base == "node.exe" {
-			if resolution.Executable == "" {
-				return "", nil, fmt.Errorf("selected Node runtime is not resolved")
-			}
-			return resolution.Executable, append(append([]string(nil), resolution.Args...), args...), nil
+			return runtimeCommand(resolution, args...)
 		}
 		if base == "npm" || base == "npm.cmd" {
 			return packageRuntimeCommand(resolution, args)
@@ -413,15 +410,15 @@ func resolveExplicitCommand(serviceRuntime ServiceRuntime, resolution RuntimeRes
 		}
 	case ServiceRuntimePython:
 		if base == "python" || base == "python3" || base == "python.exe" {
-			return runtimeCommand(resolution)
+			return runtimeCommand(resolution, args...)
 		}
 	case ServiceRuntimeGo:
-		if base == "go" {
-			return runtimeCommand(resolution)
+		if base == "go" || base == "go.exe" {
+			return runtimeCommand(resolution, args...)
 		}
 	case ServiceRuntimePHP:
-		if base == "php" {
-			return runtimeCommand(resolution)
+		if base == "php" || base == "php.exe" {
+			return runtimeCommand(resolution, args...)
 		}
 	case ServiceRuntimeCustom:
 		if (base == "npm" || base == "npm.cmd") && resolution.PackageExecutable != "" {
@@ -438,11 +435,13 @@ func packageRuntimeCommand(resolution RuntimeResolution, args []string) (string,
 	return resolution.PackageExecutable, append(append([]string(nil), resolution.PackageArgs...), args...), nil
 }
 
-func runtimeCommand(resolution RuntimeResolution) (string, []string, error) {
+func runtimeCommand(resolution RuntimeResolution, args ...string) (string, []string, error) {
 	if resolution.Executable == "" {
 		return "", nil, fmt.Errorf("selected runtime executable is not resolved")
 	}
-	return resolution.Executable, append([]string(nil), resolution.Args...), nil
+	argv := make([]string, 0, len(resolution.Args)+len(args))
+	argv = append(argv, resolution.Args...)
+	return resolution.Executable, append(argv, args...), nil
 }
 
 func applicationOwnedExecutable(path string) (string, error) {

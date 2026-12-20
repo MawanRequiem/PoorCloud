@@ -218,6 +218,30 @@ func TestCompileCustomCommandPreservesExplicitNodeArgv(t *testing.T) {
 	}
 }
 
+func TestCompileCustomCommandPreservesOtherRuntimeArgv(t *testing.T) {
+	for _, fixture := range []struct {
+		runtime    ServiceRuntime
+		executable string
+	}{
+		{ServiceRuntimePython, "python"},
+		{ServiceRuntimeGo, "go"},
+		{ServiceRuntimePHP, "php"},
+	} {
+		t.Run(string(fixture.runtime), func(t *testing.T) {
+			service := commandServiceFixture(t, t.TempDir(), fixture.runtime)
+			service.PreviewCommand = &StructuredCommand{Executable: fixture.executable, Args: []string{"file with spaces", "{port}"}}
+			resolution := RuntimeResolution{Source: RuntimeSourceSystem, Executable: "/resolved/" + fixture.executable, Args: []string{"prefix"}}
+			command, err := CompileServiceCommand("project", service, ServiceCommandPreview, ServiceEndpointResolution{}, resolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if command.Executable != resolution.Executable || !reflect.DeepEqual(command.Args, []string{"prefix", "file with spaces", "{port}"}) {
+				t.Fatalf("reviewed argv changed: %q %q", command.Executable, command.Args)
+			}
+		})
+	}
+}
+
 func TestCompileCustomPackageCommandFailsWhenSavedScriptDisappears(t *testing.T) {
 	root := t.TempDir()
 	writeManifest(t, root, "package.json", `{"name":"custom","scripts":{"build":"node build.js"}}`)
