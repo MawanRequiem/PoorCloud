@@ -17,6 +17,7 @@ vi.mock('../../wailsjs/runtime/runtime', () => ({
 }));
 vi.mock('../../wailsjs/go/main/App', () => ({
   GetHostSample: vi.fn(async () => ({ cpuPercent: 0, memoryAvailableMB: 0, timestamp: 1 })),
+  GetHostHistory: vi.fn(async () => [{dayStartMS: Date.UTC(2026, 0, 2), cpu:{mean:25,peak:50,coverageMS:60000}, memoryAvailable:{mean:0,peak:0,coverageMS:0}}]),
   GetSystemInfo: vi.fn(async () => ({ cpuCores: 8, totalRamMB: 16384, os: "linux", arch: "amd64" })),
   GetProjectLogs: vi.fn(async () => []), GetServiceLogs: vi.fn(async () => []),
   ListProjects: vi.fn(), BringOnline: vi.fn(), RecoverProjects: vi.fn(async () => ({})), ConsumeLoginLaunch: vi.fn(),
@@ -43,6 +44,13 @@ beforeEach(() => {
   vi.mocked(ListProjects).mockResolvedValue(projects as any);
   vi.mocked(ConsumeLoginLaunch).mockResolvedValue(false);
   vi.mocked(BringOnline).mockResolvedValue({ a: '' });
+});
+
+it('shows daily history without presenting missing RAM as zero', async () => {
+  render(view);
+  fireEvent.click(await screen.findByText('Host history'));
+  expect(await screen.findByText('25.0% / 50.0%')).toBeTruthy();
+  expect(screen.getByText('No RAM reading')).toBeTruthy();
 });
 
 it('warns on measured RAM exhaustion without treating idle CPU as unknown', async () => {

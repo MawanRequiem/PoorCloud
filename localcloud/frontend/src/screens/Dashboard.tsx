@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Power } from 'lucide-react';
-import { GetHostSample, GetSystemInfo, LoadConfig } from '../../wailsjs/go/main/App';
+import { GetHostHistory, GetHostSample, GetSystemInfo, LoadConfig } from '../../wailsjs/go/main/App';
 import type { core } from '../../wailsjs/go/models';
 import { useLang } from '../i18n';
 import type { useRecovery } from '../lib/useRecovery';
@@ -28,6 +28,8 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
   const { t, lang } = useLang();
   const text = (en: string, id: string) => lang === 'id' ? id : en;
   const [sample, setSample] = useState<core.HostSample>();
+  const [history, setHistory] = useState<core.HostDayRollup[]>();
+  const [historyFailed, setHistoryFailed] = useState(false);
   const [host, setHost] = useState<core.SystemInfo>();
   const [protection, setProtection] = useState<core.HostProtection>();
   const [query, setQuery] = useState('');
@@ -85,6 +87,26 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
         {cpuWarning && memoryWarning && ' '}
         {memoryWarning && text(`RAM usage reached ${protection?.memoryWarningPercent}% warning threshold.`, `Penggunaan RAM mencapai ambang ${protection?.memoryWarningPercent}%.`)}
       </p>}
+      <details className="my-3 rounded-lg border border-line bg-surface p-3 text-sm" onToggle={e => {
+        if (!e.currentTarget.open) return;
+        setHistory(undefined);
+        setHistoryFailed(false);
+        GetHostHistory().then(days => setHistory(days ?? [])).catch(() => setHistoryFailed(true));
+      }}>
+        <summary className="cursor-pointer font-semibold">{text('Host history', 'Riwayat host')}</summary>
+        {historyFailed ? <p role="status" className="mt-2 text-warn-fg">{text('Host history unavailable. Live readings still work.', 'Riwayat host tidak tersedia. Pembacaan langsung tetap berjalan.')}</p>
+          : !history ? <p className="mt-2 text-muted">{text('Loading history…', 'Memuat riwayat…')}</p>
+          : !history.length ? <p className="mt-2 text-muted">{text('No completed sampling interval yet.', 'Belum ada interval pengukuran lengkap.')}</p>
+          : <table className="mt-2 w-full text-left">
+            <caption className="pb-2 text-left text-muted">{text('Last seven UTC days · time-weighted mean / peak', 'Tujuh hari UTC terakhir · rata-rata berbobot waktu / puncak')}</caption>
+            <thead><tr><th scope="col">{text('Day', 'Hari')}</th><th scope="col">CPU</th><th scope="col">{text('Available RAM', 'RAM tersedia')}</th></tr></thead>
+            <tbody>{history.map(day => <tr key={day.dayStartMS} className="border-t border-line">
+              <th scope="row" className="py-1 font-normal">{new Date(day.dayStartMS).toISOString().slice(0, 10)}</th>
+              <td>{day.cpu.coverageMS ? `${day.cpu.mean.toFixed(1)}% / ${day.cpu.peak.toFixed(1)}%` : text('No CPU reading', 'Tidak ada data CPU')}</td>
+              <td>{day.memoryAvailable.coverageMS ? `${Math.round(day.memoryAvailable.mean)} / ${Math.round(day.memoryAvailable.peak)} MB` : text('No RAM reading', 'Tidak ada data RAM')}</td>
+            </tr>)}</tbody>
+          </table>}
+      </details>
       <section aria-labelledby="project-table-heading">
         <div className="my-3 flex flex-wrap items-center justify-between gap-2"><h2 id="project-table-heading" className="text-base font-semibold">{t.projectsLabel}</h2>
           <input type="search" className="panel-input" value={query} onChange={e => setQuery(e.target.value)} placeholder={text('Filter projects…', 'Saring proyek…')} aria-label={text('Filter projects', 'Saring proyek')} />
