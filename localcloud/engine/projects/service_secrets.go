@@ -2,12 +2,13 @@ package projects
 
 import (
 	"fmt"
-	"maps"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
 	"github.com/google/uuid"
+	"localcloud/engine/core"
 	"localcloud/engine/keyring"
 )
 
@@ -161,10 +162,31 @@ func ResolveServiceSecrets(projectID string, service ServiceConfig) (ResolvedSer
 }
 
 func serviceEnvironment(projectID string, service ServiceConfig, includeSecrets bool) (map[string]string, []string, error) {
-	env := maps.Clone(service.EnvBindings)
-	if env == nil {
-		env = make(map[string]string)
+	env := make(map[string]string, len(service.EnvBindings))
+	merge := func(values map[string]string) {
+		for key, value := range values {
+			if runtime.GOOS == "windows" {
+				key = strings.ToUpper(key)
+			}
+			env[key] = value
+		}
 	}
+	if service.InheritEnvironment {
+		global, err := core.LoadConfig()
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := core.ValidateEnvironment(global.Environment); err != nil {
+			return nil, nil, err
+		}
+		project, err := SnapshotProject(projectID)
+		if err != nil {
+			return nil, nil, err
+		}
+		merge(global.Environment)
+		merge(project.Config.Environment)
+	}
+	merge(service.EnvBindings)
 	if !includeSecrets {
 		removeKeys := make([]string, 0, len(service.SecretRefs))
 		for envKey := range service.SecretRefs {
@@ -177,7 +199,7 @@ func serviceEnvironment(projectID string, service ServiceConfig, includeSecrets 
 	if err != nil {
 		return nil, nil, err
 	}
-	maps.Copy(env, secrets.Env)
+	merge(secrets.Env)
 	return env, secrets.RedactValues, nil
 }
 

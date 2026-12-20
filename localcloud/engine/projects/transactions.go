@@ -85,6 +85,7 @@ func cloneProjectConfig(cfg ProjectConfig) ProjectConfig {
 	}
 	cfg.AuthorizedRoots = slices.Clone(cfg.AuthorizedRoots)
 	cfg.URLActions = slices.Clone(cfg.URLActions)
+	cfg.Environment = maps.Clone(cfg.Environment)
 	return cfg
 }
 

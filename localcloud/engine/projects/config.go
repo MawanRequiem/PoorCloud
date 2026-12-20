@@ -422,7 +422,8 @@ type ServiceConfig struct {
 	// Memory limit in MB.
 	MemoryMB int64 `json:"memoryMB"`
 	// Non-secret environment bindings.
-	EnvBindings map[string]string `json:"envBindings,omitempty"`
+	EnvBindings        map[string]string `json:"envBindings,omitempty"`
+	InheritEnvironment bool              `json:"inheritEnvironment,omitempty"`
 	// Keyring/session secret references (key name → keyring service/key).
 	SecretRefs map[string]string `json:"secretRefs,omitempty"`
 	// Docker is authoritative only when RuntimeKind is docker.
@@ -559,13 +560,8 @@ func (s *ServiceConfig) NormalizeAndValidate() error {
 	}
 
 	// Validate env bindings: reject NUL
-	for k, v := range s.EnvBindings {
-		if err := validateServiceEnvironmentKey(k); err != nil {
-			return fmt.Errorf("service %s: %w", s.ServiceID, err)
-		}
-		if containsNUL(v) {
-			return fmt.Errorf("service %s: NUL bytes are not allowed in environment values", s.ServiceID)
-		}
+	if err := core.ValidateEnvironment(s.EnvBindings); err != nil {
+		return fmt.Errorf("service %s: %w", s.ServiceID, err)
 	}
 	for envKey, reference := range s.SecretRefs {
 		if err := validateServiceEnvironmentKey(envKey); err != nil {
@@ -913,14 +909,18 @@ type ProjectConfig struct {
 	// Vercel delivery extension.
 	VercelDelivery *VercelDeliveryConfig `json:"vercelDelivery,omitempty"`
 	// AuthorizedRoots are the folder selections explicitly authorized by the user.
-	AuthorizedRoots []string    `json:"authorizedRoots,omitempty"`
-	URLActions      []URLAction `json:"urlActions,omitempty"`
+	AuthorizedRoots []string          `json:"authorizedRoots,omitempty"`
+	URLActions      []URLAction       `json:"urlActions,omitempty"`
+	Environment     map[string]string `json:"environment,omitempty"`
 }
 
 // MaxServicesPerProject enforces the v1 limit: reject more than two services.
 const MaxServicesPerProject = 2
 
 func (c *ProjectConfig) NormalizeAndValidate() error {
+	if err := core.ValidateEnvironment(c.Environment); err != nil {
+		return err
+	}
 	if err := validateURLActions(c.URLActions); err != nil {
 		return err
 	}

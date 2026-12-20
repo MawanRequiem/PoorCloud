@@ -1,4 +1,5 @@
 import { useUnsavedNavigation } from "../lib/useUnsavedNavigation";
+import {formatEnvironment, parseEnvironment} from "../lib/environment";
 import React, { useState, useEffect } from "react";
 import {
   ArrowLeft,
@@ -65,6 +66,24 @@ export const Settings: React.FC<SettingsProps> = ({
 
   const [activeTab, setActiveTab] = useState<TabKey>("general");
   const [configReadError, setConfigReadError] = useState<string | null>(null);
+  const [globalEnvironment, setGlobalEnvironment] = useState("");
+  const [savedEnvironment, setSavedEnvironment] = useState("");
+  const [environmentStatus, setEnvironmentStatus] = useState("");
+  const [environmentSaving, setEnvironmentSaving] = useState(false);
+  const saveEnvironment = async () => {
+    setEnvironmentSaving(true);
+    try {
+      const values = parseEnvironment(globalEnvironment);
+      const config = await LoadConfig();
+      config.environment = values;
+      await SaveConfig(config);
+      const saved = formatEnvironment(values);
+      setGlobalEnvironment(saved);
+      setSavedEnvironment(saved);
+      setEnvironmentStatus("Saved. Restart or rebuild opted-in services to use the changes.");
+    } catch (err) { setEnvironmentStatus(String(err)); }
+    finally { setEnvironmentSaving(false); }
+  };
   const [retention,setRetention] = useState<core.LogRetention>({days:7,projectMB:100,totalMB:500});
   const [retentionStatus,setRetentionStatus] = useState("");
   const [retentionSaving,setRetentionSaving] = useState(false);
@@ -316,6 +335,9 @@ export const Settings: React.FC<SettingsProps> = ({
       try {
         const cfg = await LoadConfig();
         setConfigReadError(null);
+        const environment = formatEnvironment(cfg?.environment);
+        setGlobalEnvironment(environment);
+        setSavedEnvironment(environment);
         if (cfg?.logRetention) setRetention(cfg.logRetention);
         const policy = { ...defaultHostProtection, ...cfg?.hostProtection, mode: cfg?.hostProtection?.mode || "warn" };
         setSavedProtection(policy);
@@ -422,7 +444,7 @@ export const Settings: React.FC<SettingsProps> = ({
     }
   };
 
-  const isDirty = isGeneralDirty || isDefaultsDirty || protectionDirty;
+  const isDirty = isGeneralDirty || isDefaultsDirty || protectionDirty || globalEnvironment !== savedEnvironment;
 
   useUnsavedNavigation(isDirty);
   const handleBack = () => {
@@ -1022,6 +1044,13 @@ export const Settings: React.FC<SettingsProps> = ({
               {updateState&&<div className="space-y-2"><p>Installed: {updateState.installed}</p>{updateState.manifest?<p>Verified release: {updateState.manifest.version}</p>:<p>No newer signed release available.</p>}{updateState.packageManaged?<p className="text-muted">Install updates through your Linux package manager.</p>:updateState.manifest?.assets.filter(asset=>sysInfo?.os==='windows'?asset.name.endsWith('.exe')||asset.name.endsWith('.zip'):asset.name.endsWith('.AppImage')).map(asset=><button type="button" key={asset.name} className="panel-button mr-2" disabled={updateBusy} onClick={()=>void downloadUpdate(asset.name)}>Download {asset.name}</button>)}</div>}
               {updateMessage&&<p className="text-muted break-all" role="status">{updateMessage}</p>}
             </section>
+            <form className="rounded-xl border border-line bg-surface p-5 space-y-3" onSubmit={e=>{e.preventDefault();void saveEnvironment();}}>
+              <h3 className="font-semibold">Global environment</h3>
+              <p className="text-muted">Non-secret variables only. Services opt in to inheritance. Builds can expose these values in browser output.</p>
+              <label className="grid gap-1">Global variables (NAME=value)<textarea className="panel-input font-mono" rows={4} disabled={environmentSaving||!!configReadError} value={globalEnvironment} onChange={e=>{setGlobalEnvironment(e.target.value);setEnvironmentStatus('');}}/></label>
+              <button className="panel-button" disabled={environmentSaving||!!configReadError||globalEnvironment===savedEnvironment}>Save global variables</button>
+              {environmentStatus&&<p role="status">{environmentStatus}</p>}
+            </form>
             <form className="rounded-xl border border-line bg-surface p-5 space-y-3" onSubmit={e=>{e.preventDefault();void saveRetention();}}>
               <h3 className="font-semibold">Local log retention</h3>
               <p className="text-muted">Oldest segments are removed when the age or storage limit is reached.</p>

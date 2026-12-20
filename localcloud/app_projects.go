@@ -75,7 +75,7 @@ func (a *App) startProject(projectID string, confirm func(string) bool) error {
 				if expected, _ := data["expected"].(bool); !expected {
 					if code, ok := data["code"].(int); ok && code != 0 {
 						serviceID, _ := payload["serviceID"].(string)
-						_ = core.RecordNotification(projectID, serviceID, "exit", "Local process exited unexpectedly")
+						a.recordAlert(projectID, serviceID, "exit", "Local process exited unexpectedly")
 					}
 				}
 				event = "process-exit"
@@ -530,7 +530,7 @@ func (a *App) applicationCallbacks() projects.ApplicationCallbacks {
 			})
 		},
 		OnOOM: func(projectID, serviceID string, memoryLimit int64) {
-			_ = core.RecordNotification(projectID, serviceID, "oom", "Service exceeded its memory limit")
+			a.recordAlert(projectID, serviceID, "oom", "Service exceeded its memory limit")
 			p, _ := projects.SnapshotProject(projectID)
 			runID := ""
 			if p != nil {
@@ -578,7 +578,7 @@ func (a *App) applicationCallbacks() projects.ApplicationCallbacks {
 				if expected, _ := data["expected"].(bool); !expected {
 					if code, ok := data["code"].(int); ok && code != 0 {
 						serviceID, _ := payload["serviceID"].(string)
-						_ = core.RecordNotification(projectID, serviceID, "exit", "Local process exited unexpectedly")
+						a.recordAlert(projectID, serviceID, "exit", "Local process exited unexpectedly")
 					}
 				}
 				event = "process-exit"

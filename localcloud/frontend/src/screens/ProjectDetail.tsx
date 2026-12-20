@@ -1,4 +1,5 @@
 import { useUnsavedNavigation } from "../lib/useUnsavedNavigation";
+import {formatEnvironment, parseEnvironment} from "../lib/environment";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -201,6 +202,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   );
 
   const [draftActions, setDraftActions] = useState<projects.URLAction[]>(project.config?.urlActions ?? []);
+  const [environmentDraft, setEnvironmentDraft] = useState(() => formatEnvironment(project.config?.environment));
+  const [serviceEnvironments, setServiceEnvironments] = useState<Record<string,{inherit:boolean;values:string}>>({});
   const [actionResults, setActionResults] = useState<projects.URLActionResult[]>([]);
   const [actionsBusy, setActionsBusy] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -295,6 +298,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     setDraftHealthStatus(project.config?.health?.expectedStatus || 200);
     setDraftHealthStartup(project.config?.health?.startupSeconds || 45);
     setDraftActions(project.config?.urlActions ?? []);
+    setEnvironmentDraft(formatEnvironment(project.config?.environment));
+    setServiceEnvironments({});
   }, [project.projectID, project.configRevision]);
 
   const isSettingsDirty =
@@ -309,7 +314,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     draftHealthPath !== (project.config?.health?.path || "/") ||
     draftHealthStatus !== (project.config?.health?.expectedStatus || 200) ||
     draftHealthStartup !== (project.config?.health?.startupSeconds || 45) ||
-    JSON.stringify(draftActions) !== JSON.stringify(project.config?.urlActions ?? []);
+    JSON.stringify(draftActions) !== JSON.stringify(project.config?.urlActions ?? []) ||
+    environmentDraft !== formatEnvironment(project.config?.environment) || Object.keys(serviceEnvironments).length > 0;
 
   useUnsavedNavigation(isSettingsDirty);
   draftDirty.current = isSettingsDirty;
@@ -328,6 +334,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     setDraftHealthStatus(project.config?.health?.expectedStatus || 200);
     setDraftHealthStartup(project.config?.health?.startupSeconds || 45);
     setDraftActions(project.config?.urlActions ?? []);
+    setEnvironmentDraft(formatEnvironment(project.config?.environment));
+    setServiceEnvironments({});
     setSettingsError(null);
   };
 
@@ -373,6 +381,11 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
         },
         frontend: project.config?.frontend,
         urlActions: draftActions,
+        environment: parseEnvironment(environmentDraft),
+        services: project.config?.services?.map(service=>{
+          const edited = serviceEnvironments[service.serviceID];
+          return edited ? {...service,envBindings:parseEnvironment(edited.values),inheritEnvironment:edited.inherit} : service;
+        }),
       };
 
       await UpdateProjectSettings(project.projectID, fullConfig as any, draftRevision.current);
@@ -951,6 +964,18 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               <button type="button" className="panel-button" disabled={settingsLocked||settingsSaving||draftActions.length>=16} onClick={()=>setDraftActions(old=>[...old,{id:crypto.randomUUID(),kind:'env'}])}>Add URL action</button>
             </section>
 
+            {!!project.config?.services?.length && <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
+              <h3 className="font-semibold">Environment variables</h3>
+              <p className="text-muted">For opted-in services: global defaults, then project values, then service overrides. Store credentials in Vault, not here. Browser builds can expose non-secret values.</p>
+              <label className="grid gap-1">Project variables (NAME=value)<textarea rows={3} className="panel-input font-mono" value={environmentDraft} disabled={settingsLocked} onChange={e=>setEnvironmentDraft(e.target.value)}/></label>
+              {project.config.services.map(service=>{
+                const draft=serviceEnvironments[service.serviceID]??{inherit:!!service.inheritEnvironment,values:formatEnvironment(service.envBindings)};
+                return <fieldset key={service.serviceID} className="space-y-2 rounded-lg border border-line p-3" disabled={settingsLocked}><legend className="px-1 font-semibold">{service.serviceID}</legend>
+                  <label className="flex items-center gap-2"><input type="checkbox" checked={draft.inherit} onChange={e=>setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,inherit:e.target.checked}})}/>Inherit global and project variables</label>
+                  <label className="grid gap-1">{service.serviceID} overrides (NAME=value)<textarea rows={3} className="panel-input font-mono" value={draft.values} onChange={e=>setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,values:e.target.value}})}/></label>
+                </fieldset>;
+              })}
+            </section>}
             {/* Save Action Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl border border-line bg-surface">
               <div>

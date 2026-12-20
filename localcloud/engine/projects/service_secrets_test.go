@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"localcloud/engine/core"
 	"localcloud/engine/keyring"
 )
 
@@ -74,6 +75,34 @@ func TestServiceSecretsUseOwnedOpaqueReferences(t *testing.T) {
 	provider.SecretRefs = map[string]string{"VERCEL_TOKEN": backend.SecretRefs["DATABASE_URL"]}
 	if _, err := ResolveServiceSecrets(projectID, provider); err == nil {
 		t.Fatal("expected provider credential key to fail")
+	}
+}
+
+func TestServiceEnvironmentOptInOverrides(t *testing.T) {
+	core.SetStorageDir(t.TempDir())
+	t.Cleanup(core.ResetStorageDir)
+	if err := core.SaveConfig(&core.AppConfig{Environment: map[string]string{"APP_MODE": "global", "REGION": "local"}}); err != nil {
+		t.Fatal(err)
+	}
+	id := registerSecretServiceProject(t)
+	if err := changeProject(id, func(p *Project) error {
+		p.Config.Environment = map[string]string{"APP_MODE": "project", "WORKSPACE": "demo"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := SnapshotProject(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := p.Config.Services[0]
+	service.EnvBindings = map[string]string{"APP_MODE": "service"}
+	for _, optIn := range []bool{false, true} {
+		service.InheritEnvironment = optIn
+		env, _, err := serviceEnvironment(id, service, true)
+		if err != nil || env["APP_MODE"] != "service" || (env["REGION"] == "local") != optIn || (env["WORKSPACE"] == "demo") != optIn {
+			t.Fatalf("inherit=%t: %v (%v)", optIn, env, err)
+		}
 	}
 }
 

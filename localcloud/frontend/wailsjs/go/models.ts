@@ -182,6 +182,7 @@ export namespace core {
 	    hostProtection?: HostProtection;
 	    recovery?: RecoveryConfig;
 	    logRetention?: LogRetention;
+	    environment?: Record<string, string>;
 
 	    static createFrom(source: any = {}) {
 	        return new AppConfig(source);
@@ -200,6 +201,7 @@ export namespace core {
 	        this.hostProtection = this.convertValues(source["hostProtection"], HostProtection);
 	        this.recovery = this.convertValues(source["recovery"], RecoveryConfig);
 	        this.logRetention = this.convertValues(source["logRetention"], LogRetention);
+	        this.environment = source["environment"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1143,6 +1145,7 @@ export namespace projects {
 	    cpuCores: number;
 	    memoryMB: number;
 	    envBindings?: Record<string, string>;
+	    inheritEnvironment?: boolean;
 	    secretRefs?: Record<string, string>;
 	    docker?: DockerServiceConfig;
 
@@ -1171,6 +1174,7 @@ export namespace projects {
 	        this.cpuCores = source["cpuCores"];
 	        this.memoryMB = source["memoryMB"];
 	        this.envBindings = source["envBindings"];
+	        this.inheritEnvironment = source["inheritEnvironment"];
 	        this.secretRefs = source["secretRefs"];
 	        this.docker = this.convertValues(source["docker"], DockerServiceConfig);
 	    }
@@ -1235,6 +1239,7 @@ export namespace projects {
 	    vercelDelivery?: VercelDeliveryConfig;
 	    authorizedRoots?: string[];
 	    urlActions?: URLAction[];
+	    environment?: Record<string, string>;
 
 	    static createFrom(source: any = {}) {
 	        return new ProjectConfig(source);
@@ -1251,6 +1256,7 @@ export namespace projects {
 	        this.vercelDelivery = this.convertValues(source["vercelDelivery"], VercelDeliveryConfig);
 	        this.authorizedRoots = source["authorizedRoots"];
 	        this.urlActions = this.convertValues(source["urlActions"], URLAction);
+	        this.environment = source["environment"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

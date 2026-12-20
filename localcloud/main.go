@@ -83,6 +83,9 @@ func main() {
 			app.CancelRecovery()
 			projects.ShutdownAllProjects()
 			process.CleanupZombies()
+			if app.nativeAlerts.Swap(false) {
+				wailsRuntime.CleanupNotifications(ctx)
+			}
 		},
 		Bind: []interface{}{
 			app,

@@ -9,6 +9,9 @@ import (
 	"localcloud/engine/scanner"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
+
+	"github.com/google/uuid"
 
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -23,6 +26,7 @@ type App struct {
 	syncs          map[string]*frontendSync
 	importRootMu   sync.Mutex
 	importRoot     string
+	nativeAlerts   atomic.Bool
 }
 
 // NewApp creates a new App application struct
@@ -43,6 +47,7 @@ func (a *App) appContext() context.Context {
 // so we can call the runtime methods
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.nativeAlerts.Store(wailsRuntime.InitializeNotifications(ctx) == nil && wailsRuntime.IsNotificationAvailable(ctx))
 	projects.SetRootContext(ctx)
 	if cfg, err := core.LoadConfig(); err == nil {
 		process.SetLogRetention(cfg.LogRetention)
@@ -65,6 +70,15 @@ func (a *App) startup(ctx context.Context) {
 			"lines": lines, "entries": entries,
 		})
 	})
+}
+
+func (a *App) recordAlert(project, service, kind, message string) {
+	_ = core.RecordNotification(project, service, kind, message)
+	if a.nativeAlerts.Load() {
+		if err := wailsRuntime.SendNotification(a.appContext(), wailsRuntime.NotificationOptions{ID: uuid.NewString(), Title: "PoorCloud", Body: message}); err != nil {
+			wailsRuntime.LogDebug(a.appContext(), "Desktop notification unavailable; alert retained in notification center")
+		}
+	}
 }
 
 // PickDirectory opens a native folder picker and returns the chosen path.

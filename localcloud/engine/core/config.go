@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 )
 
@@ -61,6 +63,26 @@ func (r LogRetention) Validate() error {
 	return nil
 }
 
+var nonSecretEnvKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func ValidateEnvironment(bindings map[string]string) error {
+	if len(bindings) > 128 {
+		return fmt.Errorf("at most 128 environment variables are supported")
+	}
+	seen := make(map[string]bool, len(bindings))
+	for key, value := range bindings {
+		upper := strings.ToUpper(key)
+		if !nonSecretEnvKey.MatchString(key) || len(key) > 128 || len(value) > 4096 || strings.ContainsRune(value, 0) || seen[upper] {
+			return fmt.Errorf("invalid or duplicate environment key %q", key)
+		}
+		seen[upper] = true
+		if upper == "HOST" || upper == "PORT" || strings.HasPrefix(upper, "CLOUDFLARE_") || strings.HasPrefix(upper, "CF_API_") || strings.HasPrefix(upper, "VERCEL_") || strings.HasPrefix(upper, "GITHUB_TOKEN") {
+			return fmt.Errorf("environment key %q is reserved", key)
+		}
+	}
+	return nil
+}
+
 type AppConfig struct {
 	SchemaVersion    int                  `json:"schemaVersion,omitempty"`
 	Revision         int64                `json:"revision,omitempty"`
@@ -73,6 +95,7 @@ type AppConfig struct {
 	HostProtection   *HostProtection      `json:"hostProtection,omitempty"`
 	Recovery         *RecoveryConfig      `json:"recovery,omitempty"`
 	LogRetention     *LogRetention        `json:"logRetention,omitempty"`
+	Environment      map[string]string    `json:"environment,omitempty"`
 }
 
 var (
@@ -174,6 +197,9 @@ func SaveConfig(cfg *AppConfig) error {
 		return fmt.Errorf("configuration changed elsewhere; reload before saving")
 	}
 	candidate := *cfg
+	if err := ValidateEnvironment(candidate.Environment); err != nil {
+		return err
+	}
 	if candidate.LogRetention != nil {
 		if err := candidate.LogRetention.Validate(); err != nil {
 			return err
