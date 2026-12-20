@@ -384,6 +384,25 @@ func (a *App) WriteServiceSecret(request projects.ServiceSecretWriteRequest) (*p
 	return &record, err
 }
 
+// SaveApplication registers reviewed local services without executing them.
+func (a *App) SaveApplication(root string, cfg projects.ProjectConfig) (string, error) {
+	scan, err := scanner.ScanApplication(root)
+	if err != nil {
+		return "", err
+	}
+	// Only the scanned workspace grants root authorization. Do not accept
+	// an expanded root list from the webview on initial import.
+	cfg.AuthorizedRoots = nil
+	cfg, err = projects.PrepareApplicationConfig(scan, cfg)
+	if err != nil {
+		return "", err
+	}
+	if err := a.preparePublishing(&cfg); err != nil {
+		return "", err
+	}
+	return projects.RegisterApplicationWithConfig(scan, cfg)
+}
+
 // RegisterAndStartApplication is the application-oriented counterpart to the
 // legacy single-project registration method.
 func (a *App) RegisterAndStartApplication(scan *scanner.ApplicationScanResult, cfg projects.ProjectConfig) (string, error) {

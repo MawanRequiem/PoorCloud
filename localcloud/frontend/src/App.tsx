@@ -10,13 +10,12 @@ import { Dashboard } from "./screens/Dashboard";
 const ProjectDetail = lazy(() => import("./screens/ProjectDetail").then(m => ({default:m.ProjectDetail})));
 import { ConfirmModal } from "./components/ConfirmModal";
 import { OOMModal } from "./components/OOMModal";
-import type { ProjectState, ScanResult } from "./types";
+import type { ProjectState } from "./types";
 import {
   ListProjects,
   StartProject,
   StopProject,
   RemoveProject,
-  RegisterAndStartProjectWithConfig,
   InstallCloudflared,
 } from "../wailsjs/go/main/App";
 import { EventsOn } from "../wailsjs/runtime/runtime";
@@ -170,65 +169,6 @@ function App() {
     setAddProjectOpen(true);
   };
 
-  const handleAddProjectComplete = async (
-    scan: ScanResult,
-    config: any,
-  ): Promise<string | null> => {
-    try {
-      const pubMode =
-        config.publishingMode ||
-        (config.tunnelMode === "permanent"
-          ? "named"
-          : config.tunnelMode === "ephemeral"
-          ? "temporary"
-          : "off");
-
-      const fullConfig = {
-        run: {
-          projectPath: scan.projectPath,
-          runtime: config.runtime || (scan.hasBun ? "bun" : "node"),
-          scriptName: config.scriptName || scan.devCommand || "dev",
-          port: config.port || scan.defaultPort || 3000,
-          memoryMB: config.memoryMB || 1024,
-          cpuCores: config.cpuCores || 2,
-        },
-        health: {
-          path: config.healthPath || "/",
-          expectedStatus: config.healthStatus || 200,
-          startupSeconds: config.healthStartup || 45,
-        },
-        publishing: {
-          mode: pubMode,
-          connectionID: pubMode === "named" ? (config.cfConnectionID || "") : "",
-          hostname: pubMode === "named" ? (config.cfDomain || config.hostname || "").trim() : "",
-          ownedTunnel: false,
-          ownedDNS: false,
-        },
-        frontend:
-          config.vercelSync && config.vercelProject
-            ? {
-                connectionID: config.vercelConnectionID || "",
-                projectID: config.vercelProject.trim(),
-                teamID: config.vercelTeam ? config.vercelTeam.trim() : "",
-                target: "preview",
-                branch: "",
-                envKey: config.vercelEnvKey || "NEXT_PUBLIC_API_URL",
-                requestMode: "browser",
-                origin: "",
-                autoSync: false,
-              }
-            : undefined,
-      };
-
-      const id = await RegisterAndStartProjectWithConfig(scan as any, fullConfig as any);
-      await refreshProjects();
-      return id;
-    } catch (err) {
-      pushToast("error", t.startFailToast, { detail: String(err) });
-      return null;
-    }
-  };
-
   const handleStart = async (projectID: string) => {
     try {
       await StartProject(projectID);
@@ -360,7 +300,7 @@ function App() {
 
       <AddProjectModal
         open={addProjectOpen}
-        onComplete={handleAddProjectComplete}
+        onComplete={refreshProjects}
         onClose={() => setAddProjectOpen(false)}
         onViewProject={(id) => handleSelectProject(id)}
       />

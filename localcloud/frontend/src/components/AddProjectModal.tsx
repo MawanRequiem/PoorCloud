@@ -1,354 +1,109 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
-import { motion, AnimatePresence, MotionConfig } from "framer-motion";
-import { Check, X } from "lucide-react";
-import { DropZone } from "../screens/DropZone";
-import { ControlPanel } from "../screens/ControlPanel";
-import { Launching, type LaunchStepStates } from "../screens/Launching";
-import type { ScanResult, RunConfig, ProjectState } from "../types";
-import { StartProject, StopProject, GetProject } from "../../wailsjs/go/main/App";
-import { EventsOn } from "../../wailsjs/runtime/runtime";
-import { useDialogFocus } from "../lib/useDialogFocus";
-import { useLang, useT } from "../i18n";
+import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { PickDirectory, ScanApplication, SaveApplication, StartApplication } from '../../wailsjs/go/main/App';
+import { OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime';
+import { projects, type scanner } from '../../wailsjs/go/models';
+import { useDialogFocus } from '../lib/useDialogFocus';
+import { useLang } from '../i18n';
 
-type Step = "dropzone" | "control" | "launching";
-
-const stepOrder: Step[] = ["dropzone", "control", "launching"];
-
-interface AddProjectModalProps {
+interface Props {
   open: boolean;
-  /** Registers + starts the project. Returns the projectID, or null on failure. */
-  onComplete: (scan: ScanResult, config: RunConfig) => Promise<string | null>;
+  onComplete: () => void;
   onClose: () => void;
-  onViewProject?: (projectID: string) => void;
+  onViewProject?: (id: string) => void;
 }
 
-export const AddProjectModal: React.FC<AddProjectModalProps> = ({
-  open,
-  onComplete,
-  onClose,
-  onViewProject,
-}) => {
-  const t = useT();
-  const { lang } = useLang();
-  const labels = lang === "id" ? ["Folder", "Pengaturan", "Jalankan"] : ["Folder", "Configure", "Launch"];
-  const [step, setStep] = useState<Step>("dropzone");
-  const [scanResult, setScanResult] = useState<ScanResult | null>(null);
-  const [runConfig, setRunConfig] = useState<RunConfig | null>(null);
-
-  // Launching state
-  const [launchedProjectID, setLaunchedProjectID] = useState<string | null>(null);
-  const [projectState, setProjectState] = useState<ProjectState | null>(null);
-  const [failedReason, setFailedReason] = useState<string>("");
-  const [isFailed, setIsFailed] = useState<boolean>(false);
-  const reconcileTimerRef = useRef<number | null>(null);
-  const launchTimeoutRef = useRef<number | null>(null);
-  const doneTimerRef = useRef<number | null>(null);
-
-  const cleanupTimers = useCallback(() => {
-    if (reconcileTimerRef.current) {
-      clearInterval(reconcileTimerRef.current);
-      reconcileTimerRef.current = null;
-    }
-    if (launchTimeoutRef.current) {
-      clearTimeout(launchTimeoutRef.current);
-      launchTimeoutRef.current = null;
-    }
-    if (doneTimerRef.current) {
-      clearTimeout(doneTimerRef.current);
-      doneTimerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!open) {
-      setStep("dropzone");
-      setScanResult(null);
-      setRunConfig(null);
-      setLaunchedProjectID(null);
-      setProjectState(null);
-      setFailedReason("");
-      setIsFailed(false);
-      cleanupTimers();
-    }
-  }, [open, cleanupTimers]);
-
-  const handleScanned = (result: ScanResult) => {
-    setScanResult(result);
-    setStep("control");
-  };
-
-  // Reconcile current state using GetProject without full-list polling
-  const reconcile = useCallback(async (projectID: string) => {
-    try {
-      const state = await GetProject(projectID);
-      if (state) {
-        setProjectState(state as unknown as ProjectState);
-      }
-    } catch {
-      // Ignored during transient states
-    }
-  }, []);
-
-  // Listen to events for the launched project ID during active launch
-  useEffect(() => {
-    if (!launchedProjectID || step !== "launching") return;
-
-    const unsubs = [
-      EventsOn("process-started", (d: { projectID?: string }) => {
-        if (d?.projectID === launchedProjectID) reconcile(launchedProjectID);
-      }),
-      EventsOn("server-health", (d: { projectID?: string }) => {
-        if (d?.projectID === launchedProjectID) reconcile(launchedProjectID);
-      }),
-      EventsOn("process-exit", (d: { projectID?: string; code: number; reason?: string }) => {
-        if (d?.projectID === launchedProjectID) {
-          reconcile(launchedProjectID);
-          if (d.code !== 0) {
-            setIsFailed(true);
-            setFailedReason(d.reason || `Server process exited with code ${d.code}`);
-          }
-        }
-      }),
-    ];
-
-    // Low frequency bounded reconciliation (every 1.5s, max 45s)
-    reconcile(launchedProjectID);
-    const interval = window.setInterval(() => {
-      reconcile(launchedProjectID);
-    }, 1500);
-    reconcileTimerRef.current = interval;
-
-    // Launch timeout guard
-    launchTimeoutRef.current = window.setTimeout(() => {
-      if (!isFailed) {
-        setIsFailed(true);
-        setFailedReason("Launch timed out waiting for server response");
-      }
-      if (reconcileTimerRef.current) clearInterval(reconcileTimerRef.current);
-    }, (runConfig?.healthStartup || 45) * 1000);
-
-    return () => {
-      unsubs.forEach((unsub) => unsub());
-      cleanupTimers();
-    };
-  }, [launchedProjectID, step, reconcile, cleanupTimers, isFailed]);
-
-  // Compute step statuses from real projectState snapshot
-  const steps: LaunchStepStates = {
-    validate: "done",
-    process: "running",
-    health: "pending",
-    publishing: "skipped",
-  };
-
-  const procStatus = projectState?.processStatus || projectState?.status || "starting";
-  const hlthStatus = projectState?.healthStatus || "unknown";
-
-  if (procStatus === "running") {
-    steps.process = "done";
-  } else if (procStatus === "failed" || projectState?.status === "error") {
-    steps.process = "failed";
-  }
-
-  if (steps.process === "done") {
-    if (hlthStatus === "healthy") {
-      steps.health = "done";
-    } else if (hlthStatus === "unhealthy") {
-      steps.health = "failed";
-    } else {
-      steps.health = "running";
-    }
-  }
-
-  const isLaunchDone = steps.process === "done" && steps.health === "done";
-
-  // Auto-close on complete
-  useEffect(() => {
-    if (isLaunchDone && !isFailed) {
-      cleanupTimers();
-      doneTimerRef.current = window.setTimeout(() => {
-        onClose();
-      }, 1200);
-    }
-  }, [isLaunchDone, isFailed, onClose, cleanupTimers]);
-
-  const launchOperation = useRef(0);
-  const handleGoLive = (config: RunConfig) => {
-    if (!scanResult) return;
-    setRunConfig(config);
-    setStep("launching");
-    setIsFailed(false);
-    setFailedReason("");
-
-    const operation = ++launchOperation.current;
-    onComplete(scanResult, config).then((id) => {
-		if (operation !== launchOperation.current) {if (id) void StopProject(id);return;}
-		if (!id) {
-			setIsFailed(true);
-			setFailedReason(t.startFailToast);
-			return;
-		}
-		setLaunchedProjectID(id);
-	}).catch((err) => {
-		if (operation !== launchOperation.current) return;
-		setIsFailed(true);
-		setFailedReason(err?.message || String(err));
-	});
-  };
-
-  // Real cancel stops the run and leaves the project registered as stopped
-  const handleCancelLaunch = async () => {
-    ++launchOperation.current;
-    cleanupTimers();
-    if (launchedProjectID) {
-      try {
-        await StopProject(launchedProjectID);
-      } catch {
-        // Ignore stop error on exit
-      }
-    }
-    onClose();
-  };
-
-  const handleRetry = async () => {
-    if (!launchedProjectID) {
-      // Registration/validation failed before a project ID existed. A retry
-      // must return to the editable form instead of silently doing nothing.
-      handleEditSettings();
-      return;
-    }
-    setIsFailed(false);
-    setFailedReason("");
-    try {
-      const current = await GetProject(launchedProjectID);
-      if (current.processStatus !== "running" && current.status !== "running") await StartProject(launchedProjectID);
-      reconcile(launchedProjectID);
-    } catch (err) {
-      setIsFailed(true);
-      setFailedReason(String(err));
-    }
-  };
-
-  const handleEditSettings = () => {
-    cleanupTimers();
-    setStep("control");
-  };
-
-  const handleViewLogs = () => {
-    cleanupTimers();
-    if (launchedProjectID && onViewProject) {
-      onViewProject(launchedProjectID);
-    }
-    onClose();
-  };
-
-  const close = step === "launching" && !isLaunchDone ? handleCancelLaunch : onClose;
-  const dialog = useRef<HTMLDivElement>(null);
-  useEffect(() => { dialog.current?.scrollTo?.(0, 0); }, [step]);
-
-  return (
-    <MotionConfig reducedMotion="user">
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-6"
-        >
-          <motion.div
-            ref={dialog}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, y: 8 }}
-            transition={{ duration: 0.2, ease: "easeOut" }}
-            className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-line bg-surface text-sm text-fg shadow-xl"
-            aria-label={t.addProject}
-            role="dialog"
-            aria-modal="true"
-          >
-            <DialogFocus dialog={dialog} close={close} />
-            <header className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-line bg-surface px-4 py-3 sm:px-6">
-              <ol className="flex items-center gap-2 sm:gap-3">
-                {stepOrder.map((item, i) => {
-                  const done = i < stepOrder.indexOf(step);
-                  return (
-                    <li key={item} aria-current={step === item ? "step" : undefined}
-                      className={`flex items-center gap-2 text-[13px] font-medium ${step === item ? "text-fg" : "text-muted"}`}>
-                      {i > 0 && <span className={`h-px w-4 sm:w-8 ${done || step === item ? "bg-accent" : "bg-line"}`} />}
-                      <span aria-hidden className={`grid size-6 place-items-center rounded-full text-xs font-semibold transition-colors ${step === item ? "bg-accent text-on-accent" : done ? "bg-accent/10 text-accent" : "bg-raised border border-line"}`}>
-                        {done ? <Check size={14} /> : i + 1}
-                      </span>
-                      <span className={step === item ? "" : "sr-only sm:not-sr-only"}>{labels[i]}</span>
-                    </li>
-                  );
-                })}
-              </ol>
-              <button onClick={close} aria-label={step === "launching" && !isLaunchDone ? t.cancel : t.close}
-                className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-lg text-muted transition-colors hover:bg-raised hover:text-fg">
-                <X size={18} aria-hidden />
-              </button>
-            </header>
-            <div className="p-4 sm:p-6">
-              <AnimatePresence mode="wait">
-                {step === "dropzone" && (
-                  <motion.div
-                    key="dropzone"
-                    initial={{ opacity: 0, x: 20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -20 }}
-                    transition={{ duration: 0.15 }}
-                  >
-                    <DropZone onScanned={handleScanned} />
-                  </motion.div>
-                )}
-
-                {step === "control" && scanResult && (
-                  <motion.div
-                    key="control"
-                    initial={{ opacity: 0, x: 20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -20 }}
-                    transition={{ duration: 0.15 }}
-                  >
-                    <ControlPanel scan={scanResult} onGoLive={handleGoLive} initialConfig={runConfig || undefined} />
-                  </motion.div>
-                )}
-
-                {step === "launching" && (
-                  <motion.div
-                    key="launching"
-                    initial={{ opacity: 0, x: 20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -20 }}
-                    transition={{ duration: 0.15 }}
-                  >
-                    <Launching
-                      steps={steps}
-                      isPublishingEnabled={false}
-                      failedReason={failedReason}
-                      isFailed={isFailed}
-                      onCancel={close}
-                      onRetry={handleRetry}
-                      onEditSettings={handleEditSettings}
-                      onViewLogs={handleViewLogs}
-                    />
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
-    </MotionConfig>
-  );
-};
-
-// The modal stays mounted between openings, so focus belongs to its visible subtree.
-function DialogFocus({ dialog, close }: { dialog: React.RefObject<HTMLDivElement | null>; close: () => void }) {
-  useDialogFocus(dialog, close);
-  return null;
+export function AddProjectModal({open, ...props}: Props) {
+  return open ? <ImportDialog {...props} /> : null;
 }
 
-export default AddProjectModal;
+function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>) {
+  const {lang, t} = useLang();
+  const text = (en: string, id: string) => lang === 'id' ? id : en;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [root, setRoot] = useState('');
+  const [scan, setScan] = useState<scanner.ApplicationScanResult>();
+  const [services, setServices] = useState<projects.ServiceConfig[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState('');
+  useDialogFocus(dialog, () => { if (!busy) onClose(); });
+  useEffect(() => { dialog.current?.showModal(); }, []);
+
+  const discover = async (browse: boolean, dropped?: string) => {
+    setBusy(true);
+    setError('');
+    try {
+      const folder = dropped || (browse ? await PickDirectory() : root.trim());
+      if (!folder) return;
+      const result = await ScanApplication(folder);
+      setRoot(folder);
+      setScan(result);
+      setReview(false);
+      setServices(result.services.map(candidate => projects.ServiceConfig.createFrom({
+        ...candidate, runtimeKind:'native', bindAddress:'127.0.0.1', memoryMB:512, cpuCores:1,
+        health:{path:'/',expectedStatus:200,startupSeconds:45},
+      })));
+    } catch (err) { setError(String(err)); }
+    finally { setBusy(false); }
+  };
+  useEffect(() => {
+    if (scan || busy) return;
+    OnFileDrop((_x, _y, paths) => { if (paths[0]) void discover(false, paths[0]); }, true);
+    return () => OnFileDropOff();
+  }, [scan, busy]);
+  const save = async (launch: boolean) => {
+    if (!scan || !services.length || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const id = saved || await SaveApplication(scan.rootDir, projects.ProjectConfig.createFrom({
+        services, publishing:{mode:'off',target:services.some(s=>s.role==='backend') && !services.some(s=>s.role==='frontend') ? 'api' : 'site'},
+      }));
+      setSaved(id);
+      onComplete();
+      if (launch) await StartApplication(id);
+      onComplete();
+      onViewProject?.(id);
+      onClose();
+    } catch (err) { setError(String(err)); }
+    finally { setBusy(false); }
+  };
+  const update = (index: number, patch: Partial<projects.ServiceConfig>) => {
+    setReview(false);
+    setServices(old => old.map((s,i) => i===index ? projects.ServiceConfig.createFrom({...s,...patch}) : s));
+  };
+  const totals = services.reduce((sum,s)=>({cpu:sum.cpu+s.cpuCores,ram:sum.ram+s.memoryMB}),{cpu:0,ram:0});
+  const canStart = services.some(s => s.previewKind !== 'static');
+  return <dialog ref={dialog} aria-label={t.addProject} className="fixed inset-0 m-auto max-h-[92vh] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto rounded-xl border border-line bg-surface p-0 text-sm text-fg backdrop:bg-black/45" onCancel={e=>{e.preventDefault();if(!busy)onClose();}}>
+    <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-surface p-4">
+      <h2 className="text-lg font-semibold">{t.addProject}</h2><button type="button" className="panel-icon" aria-label={t.close} disabled={busy} onClick={onClose}><X size={18}/></button>
+    </header>
+    <div className="space-y-4 p-4 sm:p-6">
+      {!scan && <form className="space-y-3" style={{'--wails-drop-target':'drop'} as React.CSSProperties} onSubmit={e=>{e.preventDefault();void discover(false);}}>
+        <p className="text-muted">{text('Choose a workspace containing a web application, API, or frontend/backend pair. Scanning does not run project commands.', 'Pilih ruang kerja aplikasi web, API, atau pasangan frontend/backend. Pemindaian tidak menjalankan perintah proyek.')}</p>
+        <label className="grid gap-1">{text('Workspace folder','Folder ruang kerja')}<input className="panel-input" value={root} onChange={e=>setRoot(e.target.value)} disabled={busy} required /></label>
+        <div className="flex gap-2"><button type="button" className="panel-button" disabled={busy} onClick={()=>void discover(true)}>{text('Browse folders','Telusuri folder')}</button><button className="panel-button panel-primary" disabled={busy}>{busy?text('Scanning…','Memindai…'):text('Scan workspace','Pindai ruang kerja')}</button></div>
+      </form>}
+      {scan && <form className="space-y-4" onSubmit={e=>{e.preventDefault();setReview(true);}}>
+        <div><h3 className="font-semibold">{scan.name}</h3><p className="break-all text-muted">{scan.rootDir}</p></div>
+        {services.map((service,index)=><fieldset key={service.serviceID} disabled={busy||!!saved} className="grid gap-3 rounded-lg border border-line p-3 sm:grid-cols-2">
+          <legend className="px-1 font-semibold">{service.serviceID}</legend>
+          <p className="break-all text-muted sm:col-span-2">{service.rootDir}</p>
+          <label className="grid gap-1">{text('Role','Peran')}<select className="panel-input" value={service.role} onChange={e=>update(index,{role:e.target.value})}>{['web','frontend','backend'].map(role=><option key={role}>{role}</option>)}</select></label>
+          <label className="grid gap-1">Runtime<select className="panel-input" value={service.runtime} disabled={!!service.recipe} onChange={e=>update(index,{runtime:e.target.value})}>{['node','bun','go','python','php','custom'].map(runtime=><option key={runtime}>{runtime}</option>)}</select></label>
+          <label className="grid gap-1">Port<input className="panel-input" type="number" required min={1025} max={65535} value={service.port||''} onChange={e=>update(index,{port:e.target.valueAsNumber})}/></label>
+          <label className="grid gap-1">CPU cores<input className="panel-input" type="number" required min={0.01} max={128} step="any" value={service.cpuCores||''} onChange={e=>update(index,{cpuCores:e.target.valueAsNumber})}/></label>
+          <label className="grid gap-1">RAM (MB)<input className="panel-input" type="number" required min={1} max={1048576} value={service.memoryMB||''} onChange={e=>update(index,{memoryMB:e.target.valueAsNumber})}/></label>
+          <label className="grid gap-1">{text('Deployment','Deployment')}<select className="panel-input" value={service.previewKind??''} onChange={e=>update(index,{previewKind:e.target.value})}><option value="">Development</option>{service.outputDir&&<option value="static">Static hosting</option>}{(service.previewCommand||service.recipe?.previewScript)&&<option value="command">Production server</option>}</select></label>
+          {service.recipe ? <p className="text-muted sm:col-span-2">Recipe: {service.recipe.id} · {[service.recipe.devScript,service.recipe.buildScript,service.recipe.previewScript].filter(Boolean).join(' / ')} <button type="button" className="panel-button ml-2" onClick={()=>update(index,{recipe:undefined,runtime:'custom',devCommand:projects.StructuredCommand.createFrom({executable:'',args:[]})})}>{text('Use custom command','Gunakan perintah kustom')}</button></p> : <div className="grid gap-2 sm:col-span-2"><label className="grid gap-1">{text('Start executable','Executable mulai')}<input className="panel-input" required value={service.devCommand?.executable??''} onChange={e=>update(index,{devCommand:projects.StructuredCommand.createFrom({executable:e.target.value,args:service.devCommand?.args??[]})})}/></label><label className="grid gap-1">{text('Arguments (one per line)','Argumen (satu per baris)')}<textarea className="panel-input" rows={3} value={service.devCommand?.args?.join('\n')??''} onChange={e=>update(index,{devCommand:projects.StructuredCommand.createFrom({executable:service.devCommand?.executable??'',args:e.target.value ? e.target.value.split('\n') : []})})}/></label></div>}
+          {service.previewKind==='static'&&<label className="grid gap-1 sm:col-span-2">{text('Build output folder','Folder hasil build')}<input className="panel-input" required value={service.outputDir??''} onChange={e=>update(index,{outputDir:e.target.value})}/></label>}
+        </fieldset>)}
+        {review&&<section className="rounded-lg border border-line p-3 space-y-2"><h3 className="font-semibold">{text('Review execution','Tinjau eksekusi')}</h3><p>{services.length} services · {totals.cpu} CPU · {totals.ram} MB RAM</p><p className="text-muted">{text('Private loopback only. No public tunnel or provider changes. Development commands run only if you approve launch. Build static or production artifacts from Project Detail after saving.', 'Hanya loopback privat. Tidak ada tunnel publik atau perubahan provider. Perintah pengembangan dijalankan hanya dengan persetujuan. Build artefak statis atau produksi dari Detail Proyek setelah menyimpan.')}</p></section>}
+        <div className="flex flex-wrap gap-2"><button type="button" className="panel-button" disabled={busy||!!saved} onClick={()=>{setScan(undefined);setReview(false);}}>{t.back}</button>{!review?<button className="panel-button panel-primary" disabled={busy}>{text('Review configuration','Tinjau konfigurasi')}</button>:<><button type="button" className="panel-button" disabled={busy} onClick={()=>void save(false)}>{text('Save only','Simpan saja')}</button><button type="button" className="panel-button panel-primary" disabled={busy||!canStart||services.some(s=>s.previewKind==='command')} onClick={()=>void save(true)}>{busy?text('Working…','Memproses…'):text('Approve private launch','Setujui mulai privat')}</button></>}</div>
+      </form>}
+      {error&&<p role="alert" className="break-words text-bad-fg">{error}</p>}
+    </div>
+  </dialog>;
+}

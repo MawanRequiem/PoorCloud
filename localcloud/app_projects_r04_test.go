@@ -31,6 +31,33 @@ func TestR04WailsBuildPreviewAdapterHelper(t *testing.T) {
 	}
 }
 
+func TestSaveApplicationNeverExecutesOrGrantsOutsideRoots(t *testing.T) {
+	storage := t.TempDir()
+	core.SetStorageDir(storage)
+	t.Cleanup(core.ResetStorageDir)
+	projects.ResetForTesting(storage)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"name":"fixture","scripts":{"dev":"node index.js"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp()
+	id, err := app.SaveApplication(root, projects.ProjectConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := projects.SnapshotProject(id)
+	if err != nil || state.RunID != "" || state.ProcessStatus != "stopped" || len(state.Config.Services) != 1 {
+		t.Fatalf("save started or lost service: %+v, %v", state, err)
+	}
+	outside := t.TempDir()
+	cfg := state.Config
+	cfg.Services[0].RootDir = outside
+	cfg.AuthorizedRoots = []string{outside}
+	if _, err := app.SaveApplication(root, cfg); err == nil {
+		t.Fatal("forged root authorization accepted")
+	}
+}
+
 func TestR04WailsBuildPreviewAdapterGate(t *testing.T) {
 	storage := t.TempDir()
 	core.SetStorageDir(storage)

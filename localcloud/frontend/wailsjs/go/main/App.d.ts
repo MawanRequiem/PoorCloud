@@ -109,6 +109,8 @@ export function RestartWithLimits(arg1:projects.LiveLimitRequest):Promise<void>;
 
 export function RetryPublishing(arg1:string):Promise<void>;
 
+export function SaveApplication(arg1:string,arg2:projects.ProjectConfig):Promise<string>;
+
 export function SaveConfig(arg1:core.AppConfig):Promise<void>;
 
 export function SaveDefaultSettings(arg1:core.AppConfig):Promise<void>;
