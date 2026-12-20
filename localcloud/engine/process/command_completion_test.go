@@ -38,6 +38,24 @@ func commandHelperConfig(t *testing.T, helper string) CommandConfig {
 	}
 }
 
+func TestRunCommandRedactsUncontendedLogLines(t *testing.T) {
+	cfg := commandHelperConfig(t, "output")
+	cfg.RedactValues = []string{"final-out"}
+	result, run, err := runCommandForTest(context.Background(), cfg)
+	if err != nil || result.Status != "succeeded" {
+		t.Fatalf("child failed: %+v, %v", result, err)
+	}
+	for line := range run.LogChan {
+		if strings.Contains(line, "final-out") {
+			t.Fatal("known secret entered the log buffer")
+		}
+		if strings.Contains(line, "[REDACTED]") {
+			return
+		}
+	}
+	t.Fatal("redacted output missing")
+}
+
 func TestRunCommandRetainsFinalDrainsAndSeparatesStatus(t *testing.T) {
 	result, rc, err := runCommandForTest(context.Background(), commandHelperConfig(t, "output"))
 	if err != nil {

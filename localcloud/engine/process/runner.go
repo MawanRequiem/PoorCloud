@@ -170,7 +170,7 @@ func StartLogBatcher(ctx context.Context, logChan <-chan string, emitFn func(eve
 // ponytail: io.MultiReader is sequential (stderr only read after stdout EOF),
 // which hangs live servers once the 64KB stderr pipe buffer fills.
 func mergeLogStreams(stdout, stderr io.Reader) <-chan string {
-	return mergeCommandStreams(stdout, stderr)
+	return mergeCommandStreams(stdout, stderr, nil)
 }
 
 // classifyExit maps a process exit code to the frontend event name.

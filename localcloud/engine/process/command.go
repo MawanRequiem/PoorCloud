@@ -255,7 +255,7 @@ func StartCommand(ctx context.Context, cfg CommandConfig, onEvent func(event str
 		return nil, fmt.Errorf("stderr pipe: %w", err)
 	}
 
-	merged := mergeCommandStreams(stdout, stderr)
+	merged := mergeCommandStreams(stdout, stderr, cfg.RedactValues)
 	logChan := make(chan string, logChanBuffer)
 	logsDone := make(chan struct{})
 
@@ -292,7 +292,7 @@ func StartCommand(ctx context.Context, cfg CommandConfig, onEvent func(event str
 				case <-logChan:
 				default:
 				}
-				logChan <- redactCommandLogLine(line, cfg.RedactValues)
+				logChan <- line
 			}
 		}
 		close(logChan)
@@ -697,7 +697,7 @@ func isProviderCredentialKey(key string) bool {
 }
 
 // mergeCommandStreams pumps stdout and stderr concurrently into one channel.
-func mergeCommandStreams(stdout, stderr io.Reader) <-chan string {
+func mergeCommandStreams(stdout, stderr io.Reader, redactValues []string) <-chan string {
 	lines := make(chan string, logChanBuffer)
 	var wg sync.WaitGroup
 	pump := func(r io.Reader) {
@@ -705,7 +705,7 @@ func mergeCommandStreams(stdout, stderr io.Reader) <-chan string {
 		scanner := bufio.NewScanner(r)
 		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 		for scanner.Scan() {
-			line := scanner.Text()
+			line := redactCommandLogLine(scanner.Text(), redactValues)
 			if len(line) > MaxLineLength {
 				line = line[:MaxLineLength]
 			}
