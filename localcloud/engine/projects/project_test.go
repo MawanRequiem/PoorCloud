@@ -1,13 +1,16 @@
 package projects
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"localcloud/engine/process"
 	"localcloud/engine/scanner"
@@ -496,13 +499,65 @@ func TestShutdownAllProjects(t *testing.T) {
 	p2.Status = StatusLaunching
 	p2.ProcessStatus = "starting"
 
-	ShutdownAllProjects()
+	if err := ShutdownAllProjects(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, id := range []string{id1, id2} {
 		p, _ := GetProject(id)
 		if p.Status != StatusStopped || p.ProcessStatus != "stopped" {
 			t.Fatalf("project %s not stopped after shutdown: status=%q processStatus=%q", id, p.Status, p.ProcessStatus)
 		}
+	}
+}
+
+func TestShutdownRejectsNewRuns(t *testing.T) {
+	previous := getRootContext()
+	ctx, cancel := context.WithCancel(t.Context())
+	SetRootContext(ctx)
+	t.Cleanup(func() { cancel(); SetRootContext(previous) })
+	r04Reset(t)
+	root := t.TempDir()
+	id := r04Register(t, r04StaticConfig(t, root, false))
+	cancel()
+	if _, err := RegisterProject(testScan("late-registration"), testConfig(3805, 256)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("register after shutdown: %v", err)
+	}
+	if err := StartApplication(id, ApplicationCallbacks{BuildMissing: true}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("start after shutdown: %v", err)
+	}
+	if state := r04State(t, id); state.RunID != "" || state.ProcessStatus != "stopped" {
+		t.Fatalf("canceled desktop reserved a new run: %+v", state)
+	}
+}
+
+func TestShutdownDeadlineDoesNotWaitForBlockedProject(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	blocked, err := RegisterProject(testScan("blocked"), testConfig(3803, 256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := RegisterProject(testScan("other"), testConfig(3804, 256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	startup := make(chan struct{})
+	registry.mu.Lock()
+	p := registry.projects[blocked]
+	p.startupDone, p.ProcessStatus = startup, "starting"
+	registry.projects[other].ProcessStatus = "running"
+	registry.mu.Unlock()
+	t.Cleanup(func() {
+		close(startup)
+		_ = StopProject(blocked)
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := ShutdownAllProjects(ctx); err == nil || !strings.Contains(err.Error(), blocked) {
+		t.Fatalf("shutdown did not identify the unfinished project: %v", err)
+	}
+	if p, err := SnapshotProject(other); err != nil || p.ProcessStatus != "stopped" {
+		t.Fatalf("blocked project prevented sibling cleanup: %+v, %v", p, err)
 	}
 }
 

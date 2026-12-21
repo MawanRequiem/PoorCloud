@@ -10,7 +10,6 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	wailsWindows "github.com/wailsapp/wails/v2/pkg/options/windows"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
-	"localcloud/engine/process"
 	"localcloud/engine/projects"
 )
 
@@ -32,8 +31,7 @@ func main() {
 				}
 				select {
 				case <-ready:
-					wailsRuntime.WindowUnminimise(app.appContext())
-					wailsRuntime.WindowShow(app.appContext())
+					app.openWindow()
 				default:
 					// Startup already opens the window.
 				}
@@ -65,25 +63,11 @@ func main() {
 			if err := projects.LoadPersisted(); err != nil {
 				println("[projects] load:", err.Error())
 			}
+			app.startTray(ctx)
 		},
-		OnBeforeClose: func(ctx context.Context) bool {
-			for _, project := range projects.ListProjects() {
-				switch project.ProcessStatus {
-				case "running", "partial", "starting", "stopping":
-					answer, err := wailsRuntime.MessageDialog(ctx, wailsRuntime.MessageDialogOptions{
-						Type: wailsRuntime.QuestionDialog, Title: "Quit PoorCloud?",
-						Message: "Active local services and tunnels will stop. Quit?", Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No",
-					})
-					return err != nil || answer != "Yes"
-				}
-			}
-			return false
-		},
+		OnBeforeClose: app.beforeClose,
 		OnShutdown: func(ctx context.Context) {
-			// Stop all active runs on shutdown (starting, running, stopping, reconnecting)
-			app.CancelRecovery()
-			projects.ShutdownAllProjects()
-			process.CleanupZombies()
+			app.shutdown()
 			if app.nativeAlerts.Swap(false) {
 				wailsRuntime.CleanupNotifications(ctx)
 			}

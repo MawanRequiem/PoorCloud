@@ -145,6 +145,12 @@ function App() {
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     const scheduleRefresh = () => { if (!refreshTimer) refreshTimer = setTimeout(() => {refreshTimer=undefined; void refreshProjects();}, 150); };
     const stateSubscriptions = ["application-ready", "frontend-status", "server-health", "process-limits", "resource-usage"].map(event => EventsOn(event, scheduleRefresh));
+    stateSubscriptions.push(EventsOn("tray:settings", () => {
+      if (canNavigate()) {
+        setDrawer(false);
+        setCurrentView("settings");
+      }
+    }));
 
     return () => {
       stateSubscriptions.forEach(unsub => unsub());

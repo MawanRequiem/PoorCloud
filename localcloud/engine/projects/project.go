@@ -2,6 +2,7 @@ package projects
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -70,7 +71,7 @@ type Project struct {
 	startupDone        chan struct{}
 	startupCancel      context.CancelFunc
 	publishingCancel   context.CancelFunc
-	stopDone           chan struct{}
+	stopDone           *applicationStop
 }
 
 // ServiceBuildRecord is persisted deployment identity. It intentionally omits
@@ -223,6 +224,9 @@ func RegisterProjectWithConfig(scan *scanner.ScanResult, cfg ProjectConfig) (str
 	cfg.DockerLinks = nil // New links require a live daemon identity check.
 	registry.persistMu.Lock()
 	defer registry.persistMu.Unlock()
+	if err := getRootContext().Err(); err != nil {
+		return "", err
+	}
 	if scan == nil {
 		return "", fmt.Errorf("scan result cannot be nil")
 	}
@@ -591,11 +595,16 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 		return fmt.Errorf("project %s is already %s", projectID, project.ProcessStatus)
 	}
 
+	root := getRootContext()
+	if err := root.Err(); err != nil {
+		registry.mu.Unlock()
+		return err
+	}
 	// Always renew context for clean restart lifecycle
 	if project.Cancel != nil {
 		project.Cancel()
 	}
-	runCtx, cancel := context.WithCancel(getRootContext())
+	runCtx, cancel := context.WithCancel(root)
 	runID := fmt.Sprintf("run_%s", uuid.New().String()[:8])
 	project.RunID = runID
 	project.Ctx = runCtx
@@ -985,13 +994,13 @@ func promotePublicationAfterHealth(projectID, runID string, generation int64, ct
 }
 
 func StopProject(projectID string) error {
+	cancelProjectBuilds(projectID, 10*time.Second)
 	registry.mu.Lock()
 	project, ok := registry.projects[projectID]
 	if !ok {
 		registry.mu.Unlock()
 		return fmt.Errorf("project %s not found", projectID)
 	}
-	cancelProjectBuilds(projectID, 10*time.Second)
 	if project.serviceRuns != nil || project.startupDone != nil || project.gateway != nil {
 		runID := project.RunID
 		registry.mu.Unlock()
@@ -1042,23 +1051,58 @@ func StopProject(projectID string) error {
 	return nil
 }
 
-// ShutdownAllProjects stops all registered runs including starting, failed, and
-// reconnecting states. Called during app shutdown before zombie process sweep.
-func ShutdownAllProjects() {
+// ShutdownAllProjects requests cleanup for all projects concurrently. The
+// caller's deadline bounds the wait, not the already-requested cleanup.
+func ShutdownAllProjects(ctx context.Context) error {
 	registry.mu.RLock()
-	ids := make([]string, 0, len(registry.projects))
+	pending := make(map[string]struct{}, len(registry.projects))
 	for id := range registry.projects {
-		ids = append(ids, id)
+		pending[id] = struct{}{}
 	}
 	registry.mu.RUnlock()
 
-	for _, id := range ids {
-		_ = StopProject(id)
+	type result struct {
+		id  string
+		err error
 	}
+	results := make(chan result, len(pending))
+	for id := range pending {
+		go func() { results <- result{id, StopProject(id)} }()
+	}
+	var stopErr error
+	collect := func(r result) {
+		delete(pending, r.id)
+		if r.err != nil {
+			stopErr = errors.Join(stopErr, fmt.Errorf("stop project %s: %w", r.id, r.err))
+		}
+	}
+	for len(pending) != 0 {
+		select {
+		case r := <-results:
+			collect(r)
+		case <-ctx.Done():
+			for len(pending) != 0 {
+				select {
+				case r := <-results:
+					collect(r)
+				default:
+					ids := make([]string, 0, len(pending))
+					for id := range pending {
+						ids = append(ids, id)
+					}
+					sort.Strings(ids)
+					return errors.Join(stopErr, fmt.Errorf("project cleanup unconfirmed for %v: %w", ids, ctx.Err()))
+				}
+			}
+		}
+	}
+	return stopErr
 }
 
 func RemoveProject(projectID string) error {
-	_ = StopProject(projectID)
+	if err := StopProject(projectID); err != nil {
+		return err
+	}
 	p, err := SnapshotProject(projectID)
 	if err != nil {
 		return err

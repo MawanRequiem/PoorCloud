@@ -838,6 +838,7 @@ export namespace projects {
 	    image?: string;
 	    daemon: string;
 	    linkedProjects: number;
+	    owned: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new DockerObject(source);
@@ -852,6 +853,7 @@ export namespace projects {
 	        this.image = source["image"];
 	        this.daemon = source["daemon"];
 	        this.linkedProjects = source["linkedProjects"];
+	        this.owned = source["owned"];
 	    }
 	}
 	export class DockerServiceConfig {

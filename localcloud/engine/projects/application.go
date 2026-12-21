@@ -2,6 +2,7 @@ package projects
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -42,19 +43,19 @@ type ServiceState struct {
 // another caller. Callbacks are invoked without the registry lock held.
 type ApplicationCallbacks struct {
 	// Private network boundary for publication integration fixtures.
-	publicProbeIO       publicBackendProbeIO
-	cloudflareClient    *tunnel.CloudflareClient
-	healthInterval      time.Duration // overridden by readiness fixtures
-	OnLog               func(projectID, serviceID string, lines []string)
-	OnResource          func(projectID, serviceID string, ramMB int64, cpuPercent float64, timestamp int64)
-	OnOOM               func(projectID, serviceID string, memoryLimit int64)
-	OnTunnelStatus      func(projectID, status, publicURL string, err error)
-	OnLifecycle         func(projectID, serviceID, event string, data map[string]interface{})
-	ConfirmHostWarning  func(message string) bool // nil for unattended launches
-	RecoveryRetryLimit  int
-	ReuseBuildsOnly     bool // unattended recovery cannot authorize a build
-	BuildMissing        bool // explicitly approved setup build before startup
-	retryCount          int
+	publicProbeIO      publicBackendProbeIO
+	cloudflareClient   *tunnel.CloudflareClient
+	healthInterval     time.Duration // overridden by readiness fixtures
+	OnLog              func(projectID, serviceID string, lines []string)
+	OnResource         func(projectID, serviceID string, ramMB int64, cpuPercent float64, timestamp int64)
+	OnOOM              func(projectID, serviceID string, memoryLimit int64)
+	OnTunnelStatus     func(projectID, status, publicURL string, err error)
+	OnLifecycle        func(projectID, serviceID, event string, data map[string]interface{})
+	ConfirmHostWarning func(message string) bool // nil for unattended launches
+	RecoveryRetryLimit int
+	ReuseBuildsOnly    bool // unattended recovery cannot authorize a build
+	BuildMissing       bool // explicitly approved setup build before startup
+	retryCount         int
 }
 
 type managedService struct {
@@ -63,6 +64,7 @@ type managedService struct {
 	ctx            context.Context
 	cancel         context.CancelFunc
 	running        *process.RunningCommand
+	docker         *dockerRun
 	status         string
 	health         string
 	runtimeMode    string
@@ -474,7 +476,7 @@ func refreshApplicationStateLocked(p *Project) {
 	p.Revision++
 }
 
-func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCommandPurpose, appRunID string, parent context.Context, endpoint ServiceEndpointResolution, cb ApplicationCallbacks) (*managedService, error) {
+func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCommandPurpose, appRunID string, parent, startup context.Context, endpoint ServiceEndpointResolution, cb ApplicationCallbacks) (*managedService, error) {
 	ctx, cancel := context.WithCancel(parent)
 	run := &managedService{config: cfg, runID: "svc_" + uuid.NewString(), ctx: ctx, cancel: cancel,
 		status: "starting", health: "checking", localURL: serviceURL(cfg), limitsStatus: "pending", retries: cb.retryCount}
@@ -485,13 +487,14 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 		cancel()
 		return nil, fmt.Errorf("application run was stopped or superseded")
 	}
-	if previous := p.serviceRuns[cfg.ServiceID]; previous != nil && (previous.status == "running" || previous.status == "starting" || previous.stopping) {
+	if previous := p.serviceRuns[cfg.ServiceID]; previous != nil && (previous.status == "running" || previous.status == "starting" || previous.stopping || previous.docker != nil) {
 		registry.mu.Unlock()
 		cancel()
 		return nil, fmt.Errorf("service %s is already active", cfg.ServiceID)
 	}
 	p.serviceRuns[cfg.ServiceID] = run
 	if err := authorizeServiceRoot(p.Config, cfg); err != nil {
+		run.status, run.health, run.errText = "failed", "unhealthy", err.Error()
 		registry.mu.Unlock()
 		cancel()
 		return nil, err
@@ -511,6 +514,39 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 		return fail(fmt.Errorf("service %s cannot bind port %d: %w", cfg.ServiceID, cfg.Port, listenErr))
 	}
 	_ = listener.Close()
+	logBatch := func(_ string, data interface{}) {
+		registry.mu.RLock()
+		active := ownsServiceLocked(registry.projects[projectID], appRunID, run) && !run.stopping
+		registry.mu.RUnlock()
+		if active {
+			cb.OnLog(projectID, cfg.ServiceID, data.(map[string]interface{})["lines"].([]string))
+		}
+	}
+	if cfg.RuntimeKind == RuntimeKindDocker {
+		project, err := SnapshotProject(projectID)
+		if err != nil {
+			return fail(err)
+		}
+		launchCtx, cancelLaunch := context.WithCancel(startup)
+		stopLaunch := context.AfterFunc(ctx, cancelLaunch)
+		docker, err := startDockerRun(launchCtx, projectID, run, project.Config, endpoint)
+		stopLaunch()
+		cancelLaunch()
+		registry.mu.Lock()
+		run.docker = docker
+		if err == nil {
+			now := time.Now()
+			run.status, run.runtimeMode, run.limitsStatus, run.startedAt = "running", "docker", "enforced", &now
+		}
+		registry.mu.Unlock()
+		if err != nil {
+			return fail(err)
+		}
+		cb.OnLifecycle(projectID, cfg.ServiceID, "command-started", map[string]interface{}{"runID": appRunID, "serviceRunID": run.runID, "port": cfg.Port})
+		process.StartLogPipeForService(projectID, cfg.ServiceID, run.runID, ctx, docker.logs(ctx), logBatch)
+		go watchDockerRun(projectID, appRunID, run, docker, cb)
+		return run, nil
+	}
 	command, err := commandForService(ctx, projectID, cfg, purpose, endpoint)
 	if err != nil {
 		return fail(err)
@@ -591,19 +627,7 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 	}
 	run.running = rc
 	registry.mu.Unlock()
-	process.StartLogPipeForService(projectID, cfg.ServiceID, run.runID, ctx, rc.LogChan, func(_ string, data interface{}) {
-		registry.mu.RLock()
-		active := ownsServiceLocked(registry.projects[projectID], appRunID, run) && !run.stopping
-		registry.mu.RUnlock()
-		if !active {
-			return
-		}
-		if d, ok := data.(map[string]interface{}); ok {
-			if lines, ok := d["lines"].([]string); ok {
-				cb.OnLog(projectID, cfg.ServiceID, lines)
-			}
-		}
-	})
+	process.StartLogPipeForService(projectID, cfg.ServiceID, run.runID, ctx, rc.LogChan, logBatch)
 	process.StartResourceMonitorForService(projectID, cfg.ServiceID, run.runID, ctx, rc.PID, cfg.MemoryMB, int(cfg.CPUCores*100), func(_ string, data interface{}) {
 		d, ok := data.(map[string]interface{})
 		if !ok {
@@ -664,7 +688,7 @@ func retryFailedService(ctx context.Context, projectID, runID string, failed *ma
 		}
 		cb.retryCount++
 		err = checkHostAllocation("", nil, nil)
-		if unhealthy {
+		if unhealthy || failed.docker != nil {
 			if err != nil {
 				token.Release()
 				cb.OnLifecycle(projectID, serviceID, "service-retry-failed", map[string]interface{}{"reason": err.Error()})
@@ -672,10 +696,13 @@ func retryFailedService(ctx context.Context, projectID, runID string, failed *ma
 			}
 			if err = stopServiceAdmitted(projectID, serviceID); err != nil {
 				token.Release()
+				cb.OnLifecycle(projectID, serviceID, "service-retry-failed", map[string]interface{}{"reason": err.Error()})
 				return
 			}
-			unhealthy = false
-			cb.OnLifecycle(projectID, serviceID, "service-health-retry", nil)
+			if unhealthy {
+				cb.OnLifecycle(projectID, serviceID, "service-health-retry", nil)
+				unhealthy = false
+			}
 		}
 		if err == nil {
 			err = startServiceAdmitted(projectID, serviceID, 0, cb, ctx, nil)
@@ -880,12 +907,12 @@ func setManagedGateway(projectID, runID string, g *gateway.Gateway) error {
 	return nil
 }
 
-func stopManagedRuntime(projectID, runID string) {
+func stopManagedRuntime(projectID, runID string) error {
 	registry.mu.Lock()
 	p := registry.projects[projectID]
 	if p == nil || p.RunID != runID {
 		registry.mu.Unlock()
-		return
+		return nil
 	}
 	g := p.gateway
 	services := make([]*managedService, 0, len(p.serviceRuns))
@@ -902,34 +929,53 @@ func stopManagedRuntime(projectID, runID string) {
 	sort.SliceStable(services, func(i, j int) bool {
 		return services[i].config.Role == ServiceRoleFrontend && services[j].config.Role != ServiceRoleFrontend
 	})
+	var stopErr error
 	for _, run := range services {
-		stopManagedService(projectID, runID, run)
+		stopErr = errors.Join(stopErr, stopManagedService(projectID, runID, run))
 	}
+	return stopErr
 }
 
-func stopManagedService(projectID, appRunID string, run *managedService) {
+func stopManagedService(projectID, appRunID string, run *managedService) error {
 	registry.mu.Lock()
 	if !ownsServiceLocked(registry.projects[projectID], appRunID, run) {
 		registry.mu.Unlock()
-		return
+		return nil
 	}
 	run.stopping = true
 	if run.config.Role == ServiceRoleBackend {
 		invalidateBackendPublicHealthLocked(registry.projects[projectID])
 	}
-	rc := run.running
+	rc, docker := run.running, run.docker
 	registry.mu.Unlock()
-	process.StopCommand(rc)
 	run.cancel()
+	var stopErr error
+	if docker != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		stopErr = docker.stop(ctx)
+		cancel()
+	} else {
+		process.StopCommand(rc)
+	}
 	process.StopHealthProbeForService(projectID, run.config.ServiceID)
 	process.StopMonitorForService(projectID, run.config.ServiceID)
 	process.StopLogPipeForService(projectID, run.config.ServiceID)
 	registry.mu.Lock()
 	run.status, run.health, run.running, run.stopping = "stopped", "unknown", nil, false
+	if stopErr == nil {
+		run.docker = nil
+		run.errText = ""
+	} else {
+		run.status, run.health, run.errText = "failed", "unhealthy", stopErr.Error()
+	}
 	if p := registry.projects[projectID]; ownsServiceLocked(p, appRunID, run) {
 		refreshApplicationStateLocked(p)
+		if stopErr != nil {
+			p.NeedsAttention, p.AttentionReason = true, "Docker cleanup unverified: "+stopErr.Error()
+		}
 	}
 	registry.mu.Unlock()
+	return stopErr
 }
 
 func markApplicationFailed(projectID, runID, message string) {
@@ -989,10 +1035,10 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 		return fmt.Errorf("application is active; stop it before starting again, or start an individual stopped service")
 	}
 	for _, run := range p.serviceRuns {
-		if run.status == "running" || run.status == "starting" || run.stopping {
+		if run.status == "running" || run.status == "starting" || run.stopping || run.docker != nil {
 			registry.mu.Unlock()
 			registry.persistMu.Unlock()
-			return fmt.Errorf("application still has active services; stop it before starting again")
+			return fmt.Errorf("application still has active services or Docker cleanup pending; stop it before starting again")
 		}
 	}
 	if p.Running != nil {
@@ -1049,10 +1095,16 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 		registry.persistMu.Unlock()
 		return err
 	}
+	root := getRootContext()
+	if err := root.Err(); err != nil {
+		registry.mu.Unlock()
+		registry.persistMu.Unlock()
+		return err
+	}
 	if p.Cancel != nil {
 		p.Cancel()
 	}
-	runCtx, cancel := context.WithCancel(getRootContext())
+	runCtx, cancel := context.WithCancel(root)
 	startupCtx, startupCancel := context.WithCancel(runCtx)
 	runID := "run_" + uuid.NewString()
 	done := make(chan struct{})
@@ -1333,7 +1385,7 @@ func startAndCheckService(projectID string, config ServiceConfig, purpose Servic
 	if err := startupCtx.Err(); err != nil {
 		return err
 	}
-	run, err := startManagedService(projectID, config, purpose, appRunID, runCtx, endpoint, cb)
+	run, err := startManagedService(projectID, config, purpose, appRunID, runCtx, startupCtx, endpoint, cb)
 	if err != nil {
 		return err
 	}
@@ -1484,6 +1536,11 @@ func StopApplication(projectID string) error {
 	return stopApplicationRun(projectID, runID)
 }
 
+type applicationStop struct {
+	done chan struct{}
+	err  error
+}
+
 func stopApplicationRun(projectID, runID string) error {
 	cancelProjectBuilds(projectID, 10*time.Second)
 	registry.mu.Lock()
@@ -1502,14 +1559,13 @@ func stopApplicationRun(projectID, runID string) error {
 		registry.mu.Unlock()
 		return nil
 	}
-	if p.stopDone != nil {
-		done := p.stopDone
+	if stop := p.stopDone; stop != nil {
 		registry.mu.Unlock()
-		<-done
-		return nil
+		<-stop.done
+		return stop.err
 	}
-	done := make(chan struct{})
-	p.stopDone = done
+	stop := &applicationStop{done: make(chan struct{})}
+	p.stopDone = stop
 	p.ProcessStatus, p.Status = "stopping", StatusLaunching
 	startupDone, cancel := p.startupDone, p.Cancel
 	if p.publishingCancel != nil {
@@ -1528,7 +1584,7 @@ func stopApplicationRun(projectID, runID string) error {
 	token := acquireStopAdmission(projectID)
 	defer token.Release()
 	tunnel.StopTunnelForProject(projectID)
-	stopManagedRuntime(projectID, runID)
+	stopErr := stopManagedRuntime(projectID, runID)
 	for _, service := range p.Config.Services {
 		if service.PreviewKind == PreviewKindStatic {
 			closeStaticArtifactRuntime(projectID, service.ServiceID)
@@ -1543,15 +1599,19 @@ func stopApplicationRun(projectID, runID string) error {
 	registry.mu.Lock()
 	if p = registry.projects[projectID]; p != nil && p.RunID == runID {
 		p.Status, p.ProcessStatus, p.HealthStatus = StatusStopped, "stopped", "unknown"
+		if stopErr != nil {
+			p.Status, p.ProcessStatus, p.HealthStatus = StatusError, "failed", "unhealthy"
+		}
 		p.TunnelStatus, p.TunnelURL = "DISCONNECTED", ""
 		p.PublishingStatus = string(p.Config.Publishing.Mode)
 		p.Running, p.StartedAt, p.stopDone = nil, nil, nil
 		p.RamMB, p.CpuPercent = 0, 0
 		p.Revision++
 	}
-	close(done)
+	stop.err = stopErr
+	close(stop.done)
 	registry.mu.Unlock()
-	return nil
+	return stopErr
 }
 
 // StartService starts exactly one configured service in an existing application
@@ -1746,6 +1806,5 @@ func stopServiceAdmitted(projectID, serviceID string) error {
 	if directPublished {
 		tunnel.StopTunnelForProject(projectID)
 	}
-	stopManagedService(projectID, runID, run)
-	return nil
+	return stopManagedService(projectID, runID, run)
 }

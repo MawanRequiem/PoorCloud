@@ -144,7 +144,7 @@ func validateCompileInput(config ServiceConfig, purpose ServiceCommandPurpose, r
 		return fmt.Errorf("invalid command purpose %q", purpose)
 	}
 	if config.RuntimeKind == RuntimeKindDocker {
-		return fmt.Errorf("service %s uses Docker; Docker execution is not enabled yet", config.ServiceID)
+		return fmt.Errorf("service %s uses Docker and cannot compile a native command", config.ServiceID)
 	}
 	selection := config.RuntimeSelection
 	if selection == nil {

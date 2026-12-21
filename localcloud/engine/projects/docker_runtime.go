@@ -1,0 +1,436 @@
+package projects
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"localcloud/engine/core"
+	"localcloud/engine/process"
+)
+
+// A receipt is written before create. A daemon or ownership mismatch leaves
+// the receipt intact, so an uncertain cleanup is never mistaken for a stop.
+type dockerRun struct {
+	Endpoint, Daemon, Name, ID, ProjectID, ServiceID, RunID, Fingerprint string
+	path                                                                 string
+}
+
+func (d *dockerRun) labels() map[string]string {
+	return map[string]string{"io.poorcloud.project": d.ProjectID, "io.poorcloud.service": d.ServiceID, "io.poorcloud.run": d.RunID, "io.poorcloud.fingerprint": d.Fingerprint}
+}
+
+func (d *dockerRun) save() error {
+	data, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	return atomicWriteFile(d.path, data)
+}
+
+// Cleanup is explicit. Neither inventory nor startup adopts or removes orphans.
+func cleanupAbandonedDockerRun(ctx context.Context, object DockerObject) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cli := dockerRunner(dockerCommand)
+	endpoint, err := cli.endpoint(ctx)
+	if err != nil {
+		return err
+	}
+	daemon, err := cli.daemonIdentity(ctx, endpoint)
+	if err != nil {
+		return err
+	}
+	if err := checkDockerDaemon(object, daemon); err != nil {
+		return err
+	}
+	data, err := cli(ctx, "--host", endpoint, "container", "inspect", "--format", `{{index .Config.Labels "io.poorcloud.run"}}`, object.ID)
+	if err != nil {
+		return err
+	}
+	runID := strings.TrimSpace(string(data))
+	suffix, prefixed := strings.CutPrefix(runID, "svc_")
+	id, err := uuid.Parse(suffix)
+	if !prefixed || err != nil || id.String() != suffix {
+		return fmt.Errorf("container does not have a PoorCloud run identity")
+	}
+	storage, err := core.GetStorageDir()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(storage, "docker-runs")
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("cannot open Docker receipts: %w", err)
+	}
+	defer root.Close()
+	receipt := runID + ".json"
+	info, err := root.Lstat(receipt)
+	if err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("no regular Docker receipt for this container")
+	}
+	file, err := root.Open(receipt)
+	if err != nil {
+		return err
+	}
+	data, err = io.ReadAll(io.LimitReader(file, 4097))
+	file.Close()
+	var d dockerRun
+	if err != nil || len(data) > 4096 || json.Unmarshal(data, &d) != nil || d.RunID != runID ||
+		d.Endpoint != endpoint || d.Daemon != daemon || d.Name != "poorcloud-"+suffix ||
+		d.ProjectID == "" || d.ServiceID == "" || !dockerFullID.MatchString(d.Fingerprint) || (d.ID != "" && d.ID != object.ID) {
+		return fmt.Errorf("Docker receipt does not match the selected container")
+	}
+	token, err := AcquireProjectAdmission(d.ProjectID, "Docker receipt cleanup")
+	if err != nil {
+		return err
+	}
+	defer token.Release()
+	registry.mu.RLock()
+	project := registry.projects[d.ProjectID]
+	var run *managedService
+	if project != nil {
+		run = project.serviceRuns[d.ServiceID]
+	}
+	owned := run != nil && run.runID == runID && run.docker != nil
+	registry.mu.RUnlock()
+	if owned {
+		return fmt.Errorf("Docker container still belongs to an active project run; stop it from the project")
+	}
+	d.ID, d.path = object.ID, filepath.Join(dir, receipt)
+	return d.stop(ctx)
+}
+
+type dockerRunInspection struct {
+	ID     string `json:"Id"`
+	Image  string
+	Name   string
+	Path   string
+	Args   []string
+	Config struct{ Labels map[string]string }
+	State  struct {
+		Running   bool
+		OOMKilled bool
+	}
+	HostConfig struct {
+		Memory, NanoCpus, PidsLimit int64
+		Privileged                  bool
+		NetworkMode                 string
+		RestartPolicy               struct{ Name string }
+		PortBindings                map[string][]struct{ HostIP, HostPort string }
+	}
+}
+
+func (d *dockerRun) inspect(ctx context.Context) (dockerRunInspection, error) {
+	var state dockerRunInspection
+	cli := dockerRunner(dockerCommand)
+	daemon, err := cli.daemonIdentity(ctx, d.Endpoint)
+	if err != nil {
+		return state, err
+	}
+	if daemon != d.Daemon {
+		return state, fmt.Errorf("Docker daemon changed; owned resource not modified")
+	}
+	target := d.ID
+	if target == "" {
+		target = d.Name
+	}
+	data, err := cli(ctx, "--host", d.Endpoint, "container", "inspect", target)
+	if err != nil {
+		return state, err
+	}
+	var rows []dockerRunInspection
+	if json.Unmarshal(data, &rows) != nil || len(rows) != 1 {
+		return state, fmt.Errorf("invalid Docker container inspection")
+	}
+	state = rows[0]
+	if !dockerFullID.MatchString(state.ID) || d.ID != "" && state.ID != d.ID || state.Name != "/"+d.Name {
+		return state, fmt.Errorf("Docker container identity changed; resource not modified")
+	}
+	for key, value := range d.labels() {
+		if state.Config.Labels[key] != value {
+			return state, fmt.Errorf("Docker container ownership changed; resource not modified")
+		}
+	}
+	return state, nil
+}
+
+func verifyDockerRun(state dockerRunInspection, prepared dockerPrepared, cfg ServiceConfig) error {
+	ports := state.HostConfig.PortBindings
+	bindings := ports[strconv.Itoa(cfg.Docker.DeclaredContainerPort)+"/tcp"]
+	expected := append(slices.Clone(prepared.Entrypoint), prepared.Command...)
+	if state.Image != prepared.Image || len(expected) == 0 || state.Path != expected[0] || !slices.Equal(state.Args, expected[1:]) ||
+		state.HostConfig.Privileged || (state.HostConfig.NetworkMode != "bridge" && state.HostConfig.NetworkMode != "default") ||
+		state.HostConfig.RestartPolicy.Name != "no" || state.HostConfig.Memory != cfg.MemoryMB*1024*1024 ||
+		state.HostConfig.NanoCpus != int64(cfg.CPUCores*1e9) || state.HostConfig.PidsLimit != 256 ||
+		len(ports) != 1 || len(bindings) != 1 || bindings[0].HostIP != "127.0.0.1" || bindings[0].HostPort != strconv.Itoa(cfg.Port) {
+		return fmt.Errorf("Docker inspection does not match reviewed image, command, limits or loopback port")
+	}
+	return nil
+}
+
+func (d *dockerRun) stop(ctx context.Context) error {
+	state, err := d.inspect(ctx)
+	if err == nil && state.State.Running {
+		_, _ = dockerCommand(ctx, "--host", d.Endpoint, "container", "stop", "--time=2", state.ID)
+		state, err = d.inspect(ctx)
+	}
+	if err == nil {
+		_, err = dockerCommand(ctx, "--host", d.Endpoint, "container", "rm", "--force", state.ID)
+	}
+	if err != nil {
+		// Failed inspection is not proof of absence. Query the same daemon for
+		// the exact ID (even after rename), or the reserved name before create returns.
+		cli := dockerRunner(dockerCommand)
+		if daemon, probeErr := cli.daemonIdentity(ctx, d.Endpoint); probeErr != nil || daemon != d.Daemon {
+			return err
+		}
+		filter := "name=^/" + d.Name + "$"
+		if d.ID != "" {
+			filter = "id=" + d.ID
+		}
+		data, probeErr := cli(ctx, "--host", d.Endpoint, "container", "ls", "--all", "--quiet", "--no-trunc", "--filter", filter)
+		if probeErr != nil || len(bytes.TrimSpace(data)) != 0 {
+			return err
+		}
+		if daemon, probeErr := cli.daemonIdentity(ctx, d.Endpoint); probeErr != nil || daemon != d.Daemon {
+			return err
+		}
+	}
+	if err := os.Remove(d.path); !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func dockerRunArgs(d *dockerRun, cfg ServiceConfig, prepared dockerPrepared, envFile string) []string {
+	args := []string{"--host", d.Endpoint, "container", "create", "--pull=never", "--name", d.Name, "--network=bridge", "--restart=no", "--pids-limit=256", "--memory", strconv.FormatInt(cfg.MemoryMB*1024*1024, 10), "--cpus", strconv.FormatFloat(cfg.CPUCores, 'f', 9, 64), "--cap-drop=ALL", "--security-opt=no-new-privileges", "--publish", fmt.Sprintf("127.0.0.1:%d:%d/tcp", cfg.Port, cfg.Docker.DeclaredContainerPort), "--env-file", envFile}
+	for key, value := range d.labels() {
+		args = append(args, "--label", key+"="+value)
+	}
+	argv := append(slices.Clone(prepared.Entrypoint), prepared.Command...)
+	if len(argv) > 0 {
+		args = append(args, "--entrypoint", argv[0], "--", prepared.Image)
+		args = append(args, argv[1:]...)
+	}
+	return args
+}
+
+func startDockerRun(ctx context.Context, projectID string, run *managedService, config ProjectConfig, endpoint ServiceEndpointResolution) (*dockerRun, error) {
+	cfg := run.config
+	prepared, err := prepareDockerService(ctx, cfg, config)
+	if err != nil {
+		return nil, err
+	}
+	if len(prepared.Entrypoint)+len(prepared.Command) == 0 {
+		return nil, fmt.Errorf("Docker service has no executable command")
+	}
+	// Service environment wins over public Compose values; engine-owned keys last.
+	env := maps.Clone(prepared.Environment)
+	if env == nil {
+		env = make(map[string]string)
+	}
+	// Docker CLI env files are plaintext and can survive abrupt termination.
+	// Do not resolve vault values into a filesystem-backed launch path.
+	if len(cfg.SecretRefs) != 0 {
+		return nil, fmt.Errorf("Docker hosting with vault references requires a direct Engine API launch")
+	}
+	values, _, err := serviceEnvironment(projectID, cfg, false)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(env, values)
+	owned, err := endpointEnvironment(cfg, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(env, owned)
+	env["HOST"], env["PORT"] = "0.0.0.0", strconv.Itoa(cfg.Docker.DeclaredContainerPort)
+	storage, err := core.GetStorageDir()
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(storage, "docker-runs")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	// Keep application variables out of the Docker CLI's own environment.
+	// ponytail: public bindings only in temporary env files. Use the local
+	// Engine API before enabling vault references or multiline values.
+	var body strings.Builder
+	for key, value := range env {
+		if strings.ContainsAny(key, "=\r\n\x00") || key == "" || strings.ContainsAny(value, "\r\n\x00") {
+			return nil, fmt.Errorf("Docker environment requires single-line assignments")
+		}
+		body.WriteString(key + "=" + value + "\n")
+	}
+	file, err := os.CreateTemp(dir, ".env-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.WriteString(body.String())
+	closeErr := file.Close()
+	if err != nil {
+		return nil, err
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	d := &dockerRun{Endpoint: prepared.Endpoint, Daemon: prepared.Daemon, Name: "poorcloud-" + strings.TrimPrefix(run.runID, "svc_"), ProjectID: projectID, ServiceID: cfg.ServiceID, RunID: run.runID, Fingerprint: prepared.Fingerprint, path: filepath.Join(dir, run.runID+".json")}
+	if err := d.save(); err != nil {
+		return nil, err
+	}
+	cleanup := func(cause error) (*dockerRun, error) {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := d.stop(cleanupCtx); err != nil {
+			return d, fmt.Errorf("%v; Docker cleanup unverified, see Infrastructure", cause)
+		}
+		return nil, cause
+	}
+	data, err := dockerCommand(ctx, dockerRunArgs(d, cfg, prepared, file.Name())...)
+	if err != nil {
+		return cleanup(err)
+	}
+	id := strings.TrimSpace(string(data))
+	if !dockerFullID.MatchString(id) {
+		return cleanup(fmt.Errorf("Docker create did not return a full container identity"))
+	}
+	d.ID = id
+	if err := d.save(); err != nil {
+		return cleanup(err)
+	}
+	state, err := d.inspect(ctx)
+	if err != nil {
+		return cleanup(err)
+	}
+	if err := verifyDockerRun(state, prepared, cfg); err != nil {
+		return cleanup(err)
+	}
+	if _, err := dockerCommand(ctx, "--host", d.Endpoint, "container", "start", d.ID); err != nil {
+		return cleanup(err)
+	}
+	state, err = d.inspect(ctx)
+	if err != nil {
+		return cleanup(err)
+	}
+	if !state.State.Running {
+		return cleanup(fmt.Errorf("Docker container exited during startup"))
+	}
+	if err := verifyDockerRun(state, prepared, cfg); err != nil {
+		return cleanup(err)
+	}
+	return d, nil
+}
+
+func (d *dockerRun) logs(ctx context.Context) <-chan string {
+	lines := make(chan string, 64)
+	reader, writer := io.Pipe()
+	cmd := newDockerCommand(ctx, "--host", d.Endpoint, "container", "logs", "--follow", "--tail=1000", d.ID)
+	cmd.Stdout, cmd.Stderr = writer, writer
+	go func() {
+		err := cmd.Run()
+		_ = writer.CloseWithError(err)
+	}()
+	go func() {
+		defer close(lines)
+		defer reader.Close()
+		stop := context.AfterFunc(ctx, func() { _ = reader.Close() })
+		defer stop()
+		buffer := bufio.NewReaderSize(reader, process.MaxLineLength)
+		continued := false
+		for {
+			chunk, err := buffer.ReadSlice('\n')
+			if len(chunk) > 0 && !continued {
+				select {
+				case lines <- strings.TrimRight(string(chunk), "\r\n"):
+				case <-ctx.Done():
+					return
+				}
+			}
+			continued = err == bufio.ErrBufferFull
+			if err != nil && !continued {
+				if err != io.EOF && ctx.Err() == nil {
+					select {
+					case lines <- "Docker log stream ended with an error":
+					case <-ctx.Done():
+					}
+				}
+				return
+			}
+		}
+	}()
+	return lines
+}
+
+func watchDockerRun(projectID, appRunID string, run *managedService, d *dockerRun, cb ApplicationCallbacks) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-run.ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		state, err := d.inspect(run.ctx)
+		if err == nil && state.State.Running {
+			continue
+		}
+		registry.mu.Lock()
+		p := registry.projects[projectID]
+		if !ownsServiceLocked(p, appRunID, run) || p.stopDone != nil || run.stopping || run.ctx.Err() != nil {
+			registry.mu.Unlock()
+			return
+		}
+		run.status, run.health, run.errText = "failed", "unhealthy", "Docker container exited or could not be verified"
+		if !run.healthySince.IsZero() && time.Since(run.healthySince) >= 10*time.Minute {
+			run.retries = 0
+		}
+		cb.retryCount = run.retries
+		retry := err == nil && run.wasReady && cb.retryCount < cb.RecoveryRetryLimit
+		parent := p.Ctx
+		if state.State.OOMKilled {
+			now := time.Now()
+			p.LastOOMAt = &now
+		}
+		if run.config.Role == ServiceRoleBackend {
+			invalidateBackendPublicHealthLocked(p)
+		}
+		if p.publishPort == run.config.Port && p.publishingCancel != nil {
+			p.publishingCancel()
+			p.publishingCancel = nil
+			revokePublicationEndpointLocked(p)
+			p.TunnelStatus, p.PublishingStatus = "DISCONNECTED", "disconnected"
+		}
+		refreshApplicationStateLocked(p)
+		if !retry {
+			p.NeedsAttention, p.AttentionReason = true, run.errText
+		}
+		run.cancel()
+		registry.mu.Unlock()
+		if state.State.OOMKilled {
+			cb.OnOOM(projectID, run.config.ServiceID, run.config.MemoryMB)
+		}
+		line := []string{"Docker container exited or could not be verified"}
+		process.AppendServiceLogs(projectID, run.config.ServiceID, run.runID, line)
+		cb.OnLog(projectID, run.config.ServiceID, line)
+		cb.OnLifecycle(projectID, run.config.ServiceID, "command-exit", map[string]interface{}{"runID": appRunID, "serviceRunID": run.runID, "code": 1, "reason": line[0]})
+		if retry {
+			go retryFailedService(parent, projectID, appRunID, run, cb, false)
+		}
+		return
+	}
+}

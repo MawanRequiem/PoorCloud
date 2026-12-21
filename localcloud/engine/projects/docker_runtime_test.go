@@ -1,0 +1,249 @@
+package projects
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"localcloud/engine/process"
+)
+
+func TestDockerRunRejectsUnexpectedOwnershipSettings(t *testing.T) {
+	cfg := ServiceConfig{Port: 3180, MemoryMB: 128, CPUCores: 0.5, Docker: &DockerServiceConfig{DeclaredContainerPort: 8080}}
+	image := "sha256:" + strings.Repeat("a", 64)
+	prepared := dockerPrepared{Image: image, Entrypoint: []string{"/bin/server"}, Command: []string{"arg with space"}}
+	document := fmt.Sprintf(`{"Image":%q,"Path":"/bin/server","Args":["arg with space"],"HostConfig":{"Memory":134217728,"NanoCpus":500000000,"PidsLimit":256,"NetworkMode":"bridge","RestartPolicy":{"Name":"no"},"PortBindings":{"8080/tcp":[{"HostIP":"127.0.0.1","HostPort":"3180"}]}}}`, image)
+	var state dockerRunInspection
+	if err := json.Unmarshal([]byte(document), &state); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyDockerRun(state, prepared, cfg); err != nil {
+		t.Fatal(err)
+	}
+	state.HostConfig.PortBindings["8080/tcp"][0].HostIP = "0.0.0.0"
+	if err := verifyDockerRun(state, prepared, cfg); err == nil {
+		t.Fatal("accepted public Docker port")
+	}
+}
+
+// Requires a locally available Node image without declared volumes.
+// Uses only a disposable container, no volumes, pulls or host mounts.
+func TestDockerOwnedServiceLifecycleNative(t *testing.T) {
+	image := os.Getenv("POORCLOUD_TEST_DOCKER")
+	if image == "" {
+		t.Skip("set POORCLOUD_TEST_DOCKER to a local Node image without declared volumes")
+	}
+	storage := r04Reset(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "compose.yaml")
+	port := r04FreePort(t)
+	source := fmt.Sprintf("services:\n  web:\n    image: %q\n    entrypoint: ['node']\n    command: ['-e', %q]\n    ports: ['127.0.0.1:%d:8080/tcp']\n", image, `console.log('fixture stdout');console.error('fixture stderr');require('http').createServer((req,res)=>res.end('owned fixture')).listen(8080,'0.0.0.0')`, port)
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := r03Service(root, ServiceRuntimeCustom, ServiceRoleWeb, port)
+	cfg.RuntimeKind = RuntimeKindDocker
+	cfg.Docker = &DockerServiceConfig{AuthorizedComposePaths: []string{path}, SelectedService: "web", DeclaredContainerPort: 8080}
+	cfg.Health = HealthConfig{Path: "/hostname", ExpectedStatus: 200, StartupSeconds: 5}
+	cfg.MemoryMB = 128
+	cfg.CPUCores = 0.5
+	id := r04Register(t, ProjectConfig{Run: processRunConfig(root), Services: []ServiceConfig{cfg}})
+	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	state := r04ServiceState(t, id, cfg.ServiceID)
+	if state.RuntimeMode != "docker" || state.PID != 0 || state.Health != "healthy" {
+		t.Fatalf("unexpected service state: %+v", state)
+	}
+	if body := r04Get(t, serviceURL(cfg)+"/hostname", http.StatusOK); body != "owned fixture" {
+		t.Fatalf("unexpected response: %q", body)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var stdout, stderr bool
+		for _, entry := range process.GetServiceLogs(id, cfg.ServiceID) {
+			if entry.RunID == state.RunID {
+				stdout = stdout || entry.Text == "fixture stdout"
+				stderr = stderr || entry.Text == "fixture stderr"
+			}
+		}
+		if stdout && stderr {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Docker stdout or stderr missing from current service logs")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := StopApplication(id); err != nil {
+		t.Fatal(err)
+	}
+	if state = r04ServiceState(t, id, cfg.ServiceID); state.Status != "stopped" {
+		t.Fatalf("Docker stop state: %+v", state)
+	}
+
+	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	registry.mu.RLock()
+	run := registry.projects[id].serviceRuns[cfg.ServiceID]
+	registry.mu.RUnlock()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := run.docker.stop(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	object := DockerObject{Kind: "container", ID: run.docker.ID, Daemon: run.docker.Daemon}
+	if err := DockerContainerAction(t.Context(), object, "cleanup"); err == nil || !strings.Contains(err.Error(), "active project run") {
+		t.Fatalf("expected active-owner rejection, got %v", err)
+	}
+	run.cancel()
+	ResetForTesting(storage)
+	if err := DockerContainerAction(t.Context(), object, "cleanup"); err != nil {
+		t.Fatalf("reconcile abandoned container: %v", err)
+	}
+	if _, err := os.Stat(run.docker.path); !os.IsNotExist(err) {
+		t.Fatalf("reconciled container left a receipt: %v", err)
+	}
+	data, err := dockerCommand(t.Context(), "--host", run.docker.Endpoint, "container", "ls", "--all", "--quiet", "--filter", "id="+object.ID)
+	if err != nil || len(data) != 0 {
+		t.Fatalf("reconciled container still present or not verified: %q, %v", data, err)
+	}
+}
+
+func TestDockerOwnedPairGatewayNative(t *testing.T) {
+	image := os.Getenv("POORCLOUD_TEST_DOCKER")
+	if image == "" {
+		t.Skip("set POORCLOUD_TEST_DOCKER to a local Node image without declared volumes")
+	}
+	storage := r04Reset(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "compose.yaml")
+	var source strings.Builder
+	source.WriteString("services:\n")
+	var services []ServiceConfig
+	for _, role := range []ServiceRole{ServiceRoleBackend, ServiceRoleFrontend} {
+		port := r04FreePort(t)
+		for len(services) != 0 && port == services[0].Port {
+			port = r04FreePort(t)
+		}
+		command := fmt.Sprintf(`require('http').createServer((req,res)=>res.end(%q)).listen(8080,'0.0.0.0')`, role)
+		fmt.Fprintf(&source, "  %s:\n    image: %q\n    entrypoint: ['node']\n    command: ['-e', %q]\n    ports: ['127.0.0.1:%d:8080/tcp']\n", role, image, command, port)
+		cfg := r03Service(root, ServiceRuntimeCustom, role, port)
+		cfg.ServiceID, cfg.RuntimeKind = string(role), RuntimeKindDocker
+		cfg.Docker = &DockerServiceConfig{AuthorizedComposePaths: []string{path}, SelectedService: string(role), DeclaredContainerPort: 8080}
+		cfg.Health = HealthConfig{Path: "/", ExpectedStatus: 200, StartupSeconds: 5}
+		cfg.MemoryMB, cfg.CPUCores = 128, 0.5
+		services = append(services, cfg)
+	}
+	if err := os.WriteFile(path, []byte(source.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id := r04Register(t, ProjectConfig{Run: processRunConfig(root), Services: services})
+	if err := StartApplication(id, ApplicationCallbacks{RecoveryRetryLimit: 1}); err != nil {
+		t.Fatal(err)
+	}
+	gateway := r04State(t, id).GatewayURL
+	if got := r04Get(t, gateway, http.StatusOK); got != "frontend" {
+		t.Fatalf("gateway frontend: %q", got)
+	}
+	if got := r04Get(t, gateway+"/api/health", http.StatusOK); got != "backend" {
+		t.Fatalf("gateway backend: %q", got)
+	}
+	backend := r04ServiceState(t, id, "backend")
+	frontend := r04ServiceState(t, id, "frontend")
+	registry.mu.RLock()
+	d := registry.projects[id].serviceRuns["frontend"].docker
+	registry.mu.RUnlock()
+	if _, err := dockerCommand(t.Context(), "--host", d.Endpoint, "container", "stop", "--time=0", d.ID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		state := r04ServiceState(t, id, "frontend")
+		if state.RunID != frontend.RunID && state.Health == "healthy" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Docker frontend did not recover: %+v", state)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := r04ServiceState(t, id, "backend"); got.RunID != backend.RunID || got.Health != "healthy" {
+		t.Fatalf("Docker frontend recovery replaced the backend: %+v", got)
+	}
+	if got := r04Get(t, gateway, http.StatusOK); got != "frontend" {
+		t.Fatalf("gateway did not restore the frontend: %q", got)
+	}
+	if err := StopService(id, "frontend"); err != nil {
+		t.Fatal(err)
+	}
+	if got := r04Get(t, gateway+"/api/health", http.StatusOK); got != "backend" {
+		t.Fatalf("stopping frontend interrupted backend: %q", got)
+	}
+	if err := StopApplication(id); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(filepath.Join(storage, "docker-runs"))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("Docker cleanup left receipts: %v, %v", entries, err)
+	}
+}
+
+func TestDockerPendingCleanupBlocksPreviewRunReplacement(t *testing.T) {
+	r04Reset(t)
+	root := t.TempDir()
+	id := r04Register(t, r04StaticConfig(t, root, false))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	registry.mu.Lock()
+	p := registry.projects[id]
+	p.Ctx, p.RunID, p.ProcessStatus = ctx, "failed-run", "failed"
+	p.serviceRuns = map[string]*managedService{"backend": {docker: &dockerRun{}}}
+	registry.mu.Unlock()
+	t.Cleanup(func() {
+		registry.mu.Lock()
+		p.serviceRuns = nil
+		registry.mu.Unlock()
+	})
+	if _, _, _, err := reservePreviewApplicationRun(id); err == nil || !strings.Contains(err.Error(), "Docker cleanup pending") {
+		t.Fatalf("preview replaced a run with pending Docker cleanup: %v", err)
+	}
+	if got := r04State(t, id).RunID; got != "failed-run" {
+		t.Fatalf("preview replaced the failed run: %s", got)
+	}
+}
+
+func TestDockerStopClearsReceiptForMissingContainer(t *testing.T) {
+	if os.Getenv("POORCLOUD_TEST_DOCKER_READ_ONLY") != "1" {
+		t.Skip("set POORCLOUD_TEST_DOCKER_READ_ONLY=1 to verify absence against local Docker")
+	}
+	cli := dockerRunner(dockerCommand)
+	endpoint, err := cli.endpoint(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon, err := cli.daemonIdentity(t.Context(), endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := dockerRun{Endpoint: endpoint, Daemon: daemon, Name: "poorcloud-" + uuid.NewString(), path: filepath.Join(t.TempDir(), "receipt.json")}
+	if err := d.save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(d.path); !os.IsNotExist(err) {
+		t.Fatalf("verified missing container left a receipt: %v", err)
+	}
+}

@@ -158,10 +158,19 @@ func reservePreviewApplicationRun(projectID string) (string, context.Context, bo
 	if p.Ctx != nil && p.Ctx.Err() == nil && p.serviceRuns != nil && p.ProcessStatus != "stopped" {
 		return p.RunID, p.Ctx, false, nil
 	}
+	for _, run := range p.serviceRuns {
+		if run.docker != nil {
+			return "", nil, false, fmt.Errorf("Docker cleanup pending; stop the application before starting a preview")
+		}
+	}
+	root := getRootContext()
+	if err := root.Err(); err != nil {
+		return "", nil, false, err
+	}
 	if p.Cancel != nil {
 		p.Cancel()
 	}
-	runCtx, cancel := context.WithCancel(getRootContext())
+	runCtx, cancel := context.WithCancel(root)
 	runID := "run_" + uuid.NewString()
 	p.RunID, p.Ctx, p.Cancel = runID, runCtx, cancel
 	p.serviceRuns = make(map[string]*managedService)
@@ -199,7 +208,9 @@ func startStaticPreview(projectID string, service ServiceConfig, backend *Servic
 	previousRun := p.serviceRuns[service.ServiceID]
 	registry.mu.RUnlock()
 	if previousRun != nil && previousRun.runtimeMode != "static" && (previousRun.status == "running" || previousRun.status == "starting" || previousRun.stopping) {
-		stopManagedService(projectID, runID, previousRun)
+		if err := stopManagedService(projectID, runID, previousRun); err != nil {
+			return PreviewState{}, err
+		}
 	}
 
 	key := buildKey{projectID: projectID, serviceID: service.ServiceID}
@@ -438,7 +449,9 @@ func stopStaticPreview(projectID, serviceID string) error {
 	if run == nil || run.runtimeMode != "static" {
 		return fmt.Errorf("service %s has no static preview", serviceID)
 	}
-	stopManagedService(projectID, runID, run)
+	if err := stopManagedService(projectID, runID, run); err != nil {
+		return err
+	}
 	registry.mu.Lock()
 	if current := registry.projects[projectID]; current != nil && current.RunID == runID {
 		if current.gatewayURL == gatewayURL && current.gateway != nil {

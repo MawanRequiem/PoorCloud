@@ -24,6 +24,7 @@ type DockerObject struct {
 	Image          string `json:"image,omitempty"`
 	Daemon         string `json:"daemon"`
 	LinkedProjects int    `json:"linkedProjects"`
+	Owned          bool   `json:"owned"`
 }
 
 type DockerLink struct {
@@ -148,9 +149,7 @@ func dockerCommandFailure(err error, stderr string, composeProbe bool) error {
 
 type dockerRunner func(context.Context, ...string) ([]byte, error)
 
-func dockerCommand(ctx context.Context, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
+func newDockerCommand(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	// Ignore provider credentials and DOCKER_HOST/CONTEXT overrides. Context
 	// inspection and subsequent connection use the same explicit local host.
@@ -161,11 +160,18 @@ func dockerCommand(ctx context.Context, args ...string) ([]byte, error) {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
 	}
+	cmd.WaitDelay = time.Second
+	return cmd
+}
+
+func dockerCommand(ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cmd := newDockerCommand(ctx, args...)
 	var out dockerOutput
 	var stderr dockerDiagnostics
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
-	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
 		if out.overflow {
 			return nil, errDockerOutputLimit
@@ -205,6 +211,7 @@ func decodeDockerInventory(data []byte) ([]DockerObject, error) {
 			Status     string
 			Image      string
 			State      string
+			Labels     string
 		}
 		if err := json.Unmarshal(scan.Bytes(), &raw); err != nil {
 			return nil, err
@@ -227,7 +234,8 @@ func decodeDockerInventory(data []byte) ([]DockerObject, error) {
 		if status == "" {
 			status = raw.State
 		}
-		out = append(out, DockerObject{ID: id, Name: name, Status: status, Image: raw.Image})
+		owned := slices.ContainsFunc(strings.Split(raw.Labels, ","), func(label string) bool { return strings.HasPrefix(label, "io.poorcloud.run=") })
+		out = append(out, DockerObject{ID: id, Name: name, Status: status, Image: raw.Image, Owned: owned})
 	}
 	return out, scan.Err()
 }
@@ -335,7 +343,7 @@ func checkDockerDaemon(object DockerObject, current string) error {
 }
 
 func checkDockerActionTarget(object DockerObject, action string) error {
-	if object.Kind != "container" || !dockerFullID.MatchString(object.ID) || action != "start" && action != "stop" {
+	if object.Kind != "container" || !dockerFullID.MatchString(object.ID) || action != "start" && action != "stop" && action != "cleanup" {
 		return fmt.Errorf("invalid container identity or action")
 	}
 	if dockerLinkCount(object) != 0 {
@@ -344,13 +352,16 @@ func checkDockerActionTarget(object DockerObject, action string) error {
 	return nil
 }
 
-// Explicit start/stop never deletes a resource. External and shared resources
-// are not automatically changed by project lifecycle or cleanup.
+// Start and stop never delete a resource. Cleanup is limited to abandoned
+// PoorCloud runs with matching ownership receipts.
 func DockerContainerAction(ctx context.Context, object DockerObject, action string) error {
 	dockerLinkMu.Lock()
 	defer dockerLinkMu.Unlock()
 	if err := checkDockerActionTarget(object, action); err != nil {
 		return err
+	}
+	if action == "cleanup" {
+		return cleanupAbandonedDockerRun(ctx, object)
 	}
 	endpoint, err := inspectDockerActionContainer(ctx, object)
 	if err != nil {
@@ -376,12 +387,16 @@ func inspectDockerActionContainer(ctx context.Context, object DockerObject) (str
 	if err := checkDockerDaemon(object, daemon); err != nil {
 		return "", err
 	}
-	current, err := dockerCommand(ctx, "--host", endpoint, "container", "inspect", "--format", "{{.Id}}", object.ID)
+	current, err := dockerCommand(ctx, "--host", endpoint, "container", "inspect", "--format", "{{.Id}}|{{index .Config.Labels \"io.poorcloud.run\"}}", object.ID)
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(string(current)) != object.ID {
+	id, owner, _ := strings.Cut(strings.TrimSpace(string(current)), "|")
+	if id != object.ID {
 		return "", fmt.Errorf("container identity changed; refresh inventory")
+	}
+	if owner != "" && owner != "<no value>" {
+		return "", fmt.Errorf("PoorCloud owned container; stop the owning project or reconcile its receipt")
 	}
 	return endpoint, nil
 }

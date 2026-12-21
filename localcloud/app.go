@@ -21,6 +21,7 @@ import (
 // App struct
 type App struct {
 	ctx            context.Context
+	cancelWork     context.CancelFunc
 	syncMu         sync.Mutex
 	hostDialogMu   sync.Mutex
 	recoveryMu     sync.Mutex
@@ -29,6 +30,7 @@ type App struct {
 	importRootMu   sync.Mutex
 	importRoot     string
 	nativeAlerts   atomic.Bool
+	tray           desktopTray
 }
 
 // NewApp creates a new App application struct
@@ -48,9 +50,9 @@ func (a *App) appContext() context.Context {
 // startup is called when the app starts. The context is saved
 // so we can call the runtime methods
 func (a *App) startup(ctx context.Context) {
-	a.ctx = ctx
+	a.ctx, a.cancelWork = context.WithCancel(ctx)
 	a.nativeAlerts.Store(wailsRuntime.InitializeNotifications(ctx) == nil && wailsRuntime.IsNotificationAvailable(ctx))
-	projects.SetRootContext(ctx)
+	projects.SetRootContext(a.ctx)
 	if cfg, err := core.LoadConfig(); err == nil {
 		process.SetLogRetention(cfg.LogRetention)
 	}
@@ -59,7 +61,7 @@ func (a *App) startup(ctx context.Context) {
 			wailsRuntime.LogWarning(ctx, "Log archive unavailable: "+err.Error())
 		})
 	}
-	go core.CollectHostHistory(ctx, func(err error) {
+	go core.CollectHostHistory(a.ctx, func(err error) {
 		wailsRuntime.LogWarning(ctx, "Host history unavailable: "+err.Error())
 	})
 	projects.SetBuildLogPublisher(func(projectID, serviceID, operationID string, lines []string) {

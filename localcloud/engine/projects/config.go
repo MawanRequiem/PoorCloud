@@ -667,11 +667,14 @@ func validateDockerService(service *ServiceConfig) error {
 			return fmt.Errorf("service %s: Docker, native recipe, and managed runtime commands are mutually exclusive", service.ServiceID)
 		}
 		docker := service.Docker
+		if service.PreviewKind != "" || service.BindAddress != "" && service.BindAddress != "127.0.0.1" || service.PublicBindConfirmed {
+			return fmt.Errorf("service %s: Docker requires private loopback hosting without native build/preview mode", service.ServiceID)
+		}
 		if strings.TrimSpace(docker.SelectedService) == "" {
 			return fmt.Errorf("service %s: selected Compose service is required", service.ServiceID)
 		}
-		if err := core.ValidatePort(docker.DeclaredContainerPort); err != nil {
-			return fmt.Errorf("service %s: %w", service.ServiceID, err)
+		if docker.DeclaredContainerPort < 1 || docker.DeclaredContainerPort > 65535 {
+			return fmt.Errorf("service %s: container port must be between 1 and 65535", service.ServiceID)
 		}
 		if len(docker.AuthorizedComposePaths) == 0 {
 			return fmt.Errorf("service %s: authorized Compose path is required", service.ServiceID)

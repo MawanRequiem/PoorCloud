@@ -282,7 +282,11 @@ func BuildService(projectID, serviceID string, expectedRevision int64) (operatio
 	if err != nil {
 		return operations.OperationState{}, err
 	}
-	runtimeResolution, err := ResolveServiceRuntime(context.Background(), *selected)
+	root := getRootContext()
+	if err := root.Err(); err != nil {
+		return operations.OperationState{}, err
+	}
+	runtimeResolution, err := ResolveServiceRuntime(root, *selected)
 	if err != nil {
 		return operations.OperationState{}, err
 	}
@@ -293,7 +297,7 @@ func BuildService(projectID, serviceID string, expectedRevision int64) (operatio
 		}
 	}()
 
-	parent, cancel := context.WithCancel(getRootContext())
+	parent, cancel := context.WithCancel(root)
 	handle, err := projectOperations.Start(operations.StartOperation{
 		Kind: "service-build", ProjectID: projectID, ServiceID: serviceID,
 		ConfigRevision: configRevision, Phase: "building", ParentContext: parent,
