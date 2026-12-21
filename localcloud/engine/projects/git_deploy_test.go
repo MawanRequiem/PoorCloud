@@ -31,6 +31,27 @@ func TestGitCloneRejectsCredentialsAndExistingFiles(t *testing.T) {
 	}
 }
 
+// Supply a disposable public or authorized private repository; private access
+// uses the operator's configured credential helper, never credentials in the URL.
+func TestGitCloneHTTPSAcceptance(t *testing.T) {
+	address := os.Getenv("POORCLOUD_TEST_GIT_HTTPS")
+	if address == "" {
+		t.Skip("set POORCLOUD_TEST_GIT_HTTPS to an authorized HTTPS fixture")
+	}
+	branch := os.Getenv("POORCLOUD_TEST_GIT_BRANCH")
+	if branch == "" {
+		branch = "main"
+	}
+	root := t.TempDir()
+	if err := CloneGitWorkspace(t.Context(), root, address, branch); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := gitCheckout(t.Context(), root, branch)
+	if err != nil || !gitRevision.MatchString(revision) {
+		t.Fatalf("clone did not leave a clean checkout on %q: %v", branch, err)
+	}
+}
+
 func TestGitDeploymentBackend(t *testing.T) {
 	if os.Getenv("POORCLOUD_GIT_BACKEND") != "1" {
 		return
