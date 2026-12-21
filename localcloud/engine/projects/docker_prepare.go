@@ -28,9 +28,16 @@ type dockerPrepared struct {
 	Command, Entrypoint                  []string
 	Environment                          map[string]string
 	Volumes                              []DockerVolumeMount `json:",omitempty"`
+	BindMounts                           []DockerBindMount   `json:",omitempty"`
 }
 
 type DockerVolumeMount struct {
+	Source   string `json:"source"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"readOnly"`
+}
+
+type DockerBindMount struct {
 	Source   string `json:"source"`
 	Target   string `json:"target"`
 	ReadOnly bool   `json:"readOnly"`
@@ -43,6 +50,7 @@ type DockerReview struct {
 	Argv        []string            `json:"argv"`
 	Fingerprint string              `json:"fingerprint"`
 	Volumes     []DockerVolumeMount `json:"volumes,omitempty"`
+	BindMounts  []DockerBindMount   `json:"bindMounts,omitempty"`
 }
 
 func ReviewDockerService(ctx context.Context, cfg ServiceConfig, project ProjectConfig) (DockerReview, error) {
@@ -55,7 +63,7 @@ func ReviewDockerService(ctx context.Context, cfg ServiceConfig, project Project
 	if err != nil {
 		return DockerReview{}, err
 	}
-	return DockerReview{ServiceID: cfg.ServiceID, Image: prepared.Image, Argv: append(slices.Clone(prepared.Entrypoint), prepared.Command...), Fingerprint: prepared.Fingerprint, Volumes: prepared.Volumes}, nil
+	return DockerReview{ServiceID: cfg.ServiceID, Image: prepared.Image, Argv: append(slices.Clone(prepared.Entrypoint), prepared.Command...), Fingerprint: prepared.Fingerprint, Volumes: prepared.Volumes, BindMounts: prepared.BindMounts}, nil
 }
 
 func prepareDockerService(ctx context.Context, cfg ServiceConfig, projectConfig ProjectConfig) (dockerPrepared, error) {
@@ -264,7 +272,7 @@ func composePublicEnvironment(value any, cfg ServiceConfig) (map[string]string, 
 
 // No unknown service field reaches config: even unselected services can cause
 // file reads (env_file, extends, build contexts) as part of normalization.
-func composeSource(data []byte, cfg ServiceConfig, bindings map[string]string) ([]byte, error) {
+func composeSource(ctx context.Context, data []byte, cfg ServiceConfig, project ProjectConfig, bindings map[string]string, reviewedBinds map[DockerBindMount]string) ([]byte, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var document, extra yaml.Node
 	if err := dec.Decode(&document); err != nil || len(document.Content) != 1 {
@@ -331,10 +339,31 @@ func composeSource(data []byte, cfg ServiceConfig, bindings map[string]string) (
 					return nil, errors.New("invalid Compose volumes")
 				}
 				for _, raw := range mounts {
+					if fields, ok := raw.(map[string]any); ok {
+						mount, err := composeBindMount(fields)
+						if err != nil {
+							return nil, err
+						}
+						// Preserve a relative token in Compose; only the engine
+						// resolves it against the authorized service root.
+						fields["source"], fields["read_only"] = mount.Source, mount.ReadOnly
+						if name == cfg.Docker.SelectedService && reviewedBinds[mount] == "" {
+							root, err := dockerBindServiceRoot(project, cfg)
+							if err != nil {
+								return nil, err
+							}
+							canonical, err := resolveDockerBind(ctx, root, cfg.Docker.WritableMountSubpaths, mount)
+							if err != nil {
+								return nil, err
+							}
+							reviewedBinds[mount] = canonical
+						}
+						continue
+					}
 					text, ok := raw.(string)
 					parts := strings.Split(text, ":")
 					if !ok || len(parts) < 2 || len(parts) > 3 || !validDockerVolumeMount(parts[0], parts[1]) || len(parts) == 3 && parts[2] != "ro" && parts[2] != "rw" {
-						return nil, errors.New("Compose volumes require named volume:container-path[:ro|rw]; host mounts are not supported")
+						return nil, errors.New("Compose volumes require named volume:container-path[:ro|rw] or an explicit long-form bind")
 					}
 				}
 			case "environment":
@@ -372,7 +401,7 @@ func validComposeImage(image string) bool {
 
 // Normalized output is another trust boundary. Do not silently discard fields
 // from new Compose versions or unsupported normalized service settings.
-func composeReviewModel(data []byte, cfg ServiceConfig, project ProjectConfig) (string, []string, []string, map[string]string, error) {
+func composeReviewModel(data []byte, cfg ServiceConfig, project ProjectConfig, reviewedBinds map[DockerBindMount]string, result *dockerPrepared) (string, []string, []string, map[string]string, error) {
 	var model map[string]json.RawMessage
 	if err := json.Unmarshal(data, &model); err != nil {
 		return "", nil, nil, nil, errors.New("invalid normalized Compose model")
@@ -402,6 +431,15 @@ func composeReviewModel(data []byte, cfg ServiceConfig, project ProjectConfig) (
 	var services map[string]map[string]json.RawMessage
 	if json.Unmarshal(model["services"], &services) != nil || len(services) > 64 || services[cfg.Docker.SelectedService] == nil {
 		return "", nil, nil, nil, errors.New("selected Compose service is missing from normalized model")
+	}
+	var definitions map[string]map[string]json.RawMessage
+	if value := model["volumes"]; value != nil && (json.Unmarshal(value, &definitions) != nil || len(definitions) > 32) {
+		return "", nil, nil, nil, errors.New("invalid normalized Docker volumes")
+	}
+	for name, fields := range definitions {
+		if !composeServiceName.MatchString(name) || len(fields) != 1 || string(fields["name"]) != `"poorcloud-review_`+name+`"` {
+			return "", nil, nil, nil, errors.New("external or customized Docker volumes are unsupported")
+		}
 	}
 	var image string
 	var command, entrypoint []string
@@ -450,8 +488,17 @@ func composeReviewModel(data []byte, cfg ServiceConfig, project ProjectConfig) (
 			case "ports":
 				valid = composeReviewPorts(value, declared)
 			case "volumes":
-				_, err := normalizedDockerVolumes(model["volumes"], value)
-				valid = err == nil
+				var allowed map[DockerBindMount]string
+				if selected {
+					allowed = reviewedBinds
+				}
+				volumes, binds, err := normalizedDockerMounts(definitions, value, allowed)
+				if err != nil {
+					return "", nil, nil, nil, err
+				}
+				if selected {
+					result.Volumes, result.BindMounts = volumes, binds
+				}
 			case "networks":
 				var network map[string]json.RawMessage
 				valid = json.Unmarshal(value, &network) == nil && len(network) == 1 && string(network["default"]) == "null"
@@ -477,50 +524,309 @@ func composeReviewModel(data []byte, cfg ServiceConfig, project ProjectConfig) (
 }
 
 func validDockerVolumeMount(source, target string) bool {
-	return composeServiceName.MatchString(source) && strings.HasPrefix(target, "/") && target != "/" && path.Clean(target) == target && len(target) <= 512 && !strings.ContainsAny(target, ",:\\\"\x00\r\n")
+	return composeServiceName.MatchString(source) && validDockerMountTarget(target)
 }
 
-func normalizedDockerVolumes(definitions, mounts json.RawMessage) ([]DockerVolumeMount, error) {
-	var declared map[string]map[string]json.RawMessage
-	if definitions != nil && (json.Unmarshal(definitions, &declared) != nil || len(declared) > 32) {
-		return nil, errors.New("invalid normalized Docker volumes")
+func validDockerMountTarget(target string) bool {
+	return strings.HasPrefix(target, "/") && target != "/" && path.Clean(target) == target && len(target) <= 512 && !strings.ContainsAny(target, ",:\\\"\x00\r\n")
+}
+
+func validDockerBindSource(source string) bool {
+	return len(source) <= 512 && !strings.ContainsAny(source, ",:\\\"\x00\r\n") && filepath.IsLocal(filepath.FromSlash(source)) &&
+		path.Clean(source) != "." && !slices.Contains(strings.Split(source, "/"), "..")
+}
+
+func composeBindMount(fields map[string]any) (DockerBindMount, error) {
+	m := DockerBindMount{ReadOnly: true}
+	var sourceOK, targetOK bool
+	m.Source, sourceOK = fields["source"].(string)
+	m.Target, targetOK = fields["target"].(string)
+	kind, _ := fields["type"].(string)
+	if kind != "bind" || !sourceOK || !targetOK || !validDockerBindSource(m.Source) || !validDockerMountTarget(m.Target) {
+		return m, errors.New("Docker bind requires a relative service subpath and an absolute container target")
 	}
-	for name, fields := range declared {
-		if !composeServiceName.MatchString(name) || len(fields) != 1 || string(fields["name"]) != `"poorcloud-review_`+name+`"` {
-			return nil, errors.New("external or customized Docker volumes are unsupported")
+	for key, value := range fields {
+		switch key {
+		case "type", "source", "target":
+		case "read_only":
+			mode, ok := value.(bool)
+			if !ok {
+				return m, errors.New("Docker bind read_only must be true or false")
+			}
+			m.ReadOnly = mode
+		default:
+			return m, errors.New("Docker bind options are unsupported; host paths must already exist")
 		}
 	}
-	var raw []map[string]json.RawMessage
-	if mounts != nil && (json.Unmarshal(mounts, &raw) != nil || len(raw) > 32) {
-		return nil, errors.New("invalid normalized volume mounts")
+	m.Source = "./" + path.Clean(m.Source)
+	return m, nil
+}
+
+func dockerBindServiceRoot(project ProjectConfig, cfg ServiceConfig) (string, error) {
+	root, err := filepath.EvalSymlinks(cfg.RootDir)
+	if err != nil || !filepath.IsAbs(root) {
+		return "", errors.New("cannot resolve a local Docker bind service root")
 	}
-	var result []DockerVolumeMount
+	cfg.RootDir = root
+	if err := authorizeServiceRoot(project, cfg); err != nil {
+		return "", err
+	}
+	return root, nil
+}
+
+func dockerBindWithin(root, name string) bool {
+	if !filepath.IsAbs(root) {
+		return false
+	}
+	rel, err := filepath.Rel(root, name)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+func resolveDockerBind(ctx context.Context, root string, writable []string, m DockerBindMount) (string, error) {
+	name := filepath.FromSlash(m.Source)
+	mount, dir, err := dockerBindEntry(root)
+	if err != nil || !dir || !localDockerBindRoot(root, mount) {
+		return "", errors.New("cannot verify Docker bind service root on a supported local filesystem")
+	}
+	candidate := root
+	for _, component := range strings.Split(path.Clean(m.Source), "/") {
+		candidate = filepath.Join(candidate, component)
+		entryMount, _, err := dockerBindEntry(candidate)
+		if err != nil || entryMount != mount {
+			return "", errors.New("Docker bind source must exist without links, special files or mount crossings")
+		}
+	}
+	canonical, err := filepath.EvalSymlinks(candidate)
+	if err != nil || !sameDockerBindPath(canonical, candidate) || strings.ContainsAny(canonical, ",\"\x00\r\n") {
+		return "", errors.New("cannot resolve a canonical Docker bind source")
+	}
+	if !m.ReadOnly {
+		authorized := slices.ContainsFunc(writable, func(allowed string) bool {
+			return sameDockerBindPath(name, filepath.FromSlash(allowed))
+		})
+		if !authorized {
+			return "", errors.New("writable Docker bind requires an explicitly allowed service subpath")
+		}
+	}
+	if err := rejectProtectedDockerBind(canonical); err != nil {
+		return "", err
+	}
+	remaining := 10000
+	if err := scanDockerBind(ctx, canonical, mount, &remaining, 0); err != nil {
+		return "", err
+	}
+	return canonical, nil
+}
+
+func revalidateDockerBinds(ctx context.Context, project ProjectConfig, cfg ServiceConfig, mounts []DockerBindMount) error {
+	root, err := dockerBindServiceRoot(project, cfg)
+	if err != nil {
+		return err
+	}
+	for _, mount := range mounts {
+		source := mount.Source
+		relative, err := filepath.Rel(root, source)
+		mount.Source = filepath.ToSlash(relative)
+		if err != nil || !validDockerBindSource(mount.Source) {
+			return errors.New("Docker bind source is no longer within the authorized service root")
+		}
+		canonical, err := resolveDockerBind(ctx, root, cfg.Docker.WritableMountSubpaths, mount)
+		if err != nil {
+			return err
+		}
+		if canonical != source {
+			return errors.New("Docker bind source changed before container start; review it again")
+		}
+	}
+	return nil
+}
+
+func sameDockerBindPath(a, b string) bool {
+	between, err := filepath.Rel(filepath.Clean(a), filepath.Clean(b))
+	return err == nil && between == "."
+}
+
+func rejectProtectedDockerBind(source string) error {
+	storage, err := core.GetStorageDir()
+	if err != nil {
+		return errors.New("cannot verify LocalCloud storage boundary for Docker bind")
+	}
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return errors.New("cannot verify LocalCloud configuration boundary for Docker bind")
+	}
+	keyringPaths, err := dockerHostKeyringPaths(config)
+	if err != nil {
+		return errors.New("cannot verify keyring boundary for Docker bind")
+	}
+	protected := append([]string{storage, filepath.Join(config, "localcloud")}, keyringPaths...)
+	for _, name := range protected {
+		if dockerBindWithin(name, source) || dockerBindWithin(source, name) {
+			return errors.New("Docker bind cannot expose LocalCloud storage or keyring directories")
+		}
+		canonical, err := canonicalDockerProtectedPath(name)
+		if err != nil {
+			return errors.New("cannot verify protected directory boundary for Docker bind")
+		}
+		if dockerBindWithin(canonical, source) || dockerBindWithin(source, canonical) {
+			return errors.New("Docker bind cannot expose LocalCloud storage or keyring directories")
+		}
+		inside, err := dockerBindAliasesProtected(source, canonical)
+		if err != nil {
+			return errors.New("cannot verify protected directory identity for Docker bind")
+		}
+		if inside {
+			return errors.New("Docker bind cannot expose LocalCloud storage or keyring directories")
+		}
+	}
+	return nil
+}
+
+// Volume aliases can spell the same filesystem objects with different roots.
+func dockerBindAliasesProtected(source, protected string) (bool, error) {
+	protectedInfo, err := os.Stat(protected)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	sourceInfo, err := os.Stat(source)
+	if err != nil {
+		return false, err
+	}
+	contains := func(name string, info os.FileInfo, ancestor os.FileInfo) (bool, error) {
+		for {
+			if os.SameFile(info, ancestor) {
+				return true, nil
+			}
+			parent := filepath.Dir(name)
+			if parent == name {
+				return false, nil
+			}
+			name = parent
+			var statErr error
+			info, statErr = os.Stat(name)
+			if statErr != nil {
+				return false, statErr
+			}
+		}
+	}
+	if match, err := contains(source, sourceInfo, protectedInfo); match || err != nil {
+		return match, err
+	}
+	return contains(protected, protectedInfo, sourceInfo)
+}
+
+// Resolve existing ancestors even if the protected directory does not exist yet.
+func canonicalDockerProtectedPath(name string) (string, error) {
+	for ancestor := name; ; ancestor = filepath.Dir(ancestor) {
+		canonical, err := filepath.EvalSymlinks(ancestor)
+		if err == nil {
+			suffix, err := filepath.Rel(ancestor, name)
+			return filepath.Join(canonical, suffix), err
+		}
+		if !os.IsNotExist(err) || ancestor == filepath.Dir(ancestor) {
+			return "", err
+		}
+	}
+}
+
+// ponytail: bounded metadata scan, not a filesystem snapshot. Same-user edits
+// after validation are not isolated. Docker also disables recursive mounts.
+func scanDockerBind(ctx context.Context, name string, mount uint64, remaining *int, depth int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	(*remaining)--
+	if *remaining < 0 || depth > 64 {
+		return errors.New("Docker bind exceeds the filesystem review limit; select a smaller subpath")
+	}
+	actualMount, dir, err := dockerBindEntry(name)
+	if err != nil || actualMount != mount {
+		return errors.New("Docker bind contains inaccessible entries, links, special files or mount crossings")
+	}
+	if !dir {
+		return nil
+	}
+	root, err := os.OpenRoot(name)
+	if err != nil {
+		return errors.New("cannot inspect Docker bind directory")
+	}
+	defer root.Close()
+	file, err := root.Open(".")
+	if err != nil {
+		return errors.New("cannot inspect Docker bind directory")
+	}
+	defer file.Close()
+	for {
+		entries, err := file.ReadDir(128)
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return errors.New("cannot inspect Docker bind directory")
+		}
+		for _, entry := range entries {
+			if err := scanDockerBind(ctx, filepath.Join(name, entry.Name()), mount, remaining, depth+1); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func normalizedDockerMounts(definitions map[string]map[string]json.RawMessage, mounts json.RawMessage, reviewedBinds map[DockerBindMount]string) ([]DockerVolumeMount, []DockerBindMount, error) {
+	var raw []map[string]json.RawMessage
+	if json.Unmarshal(mounts, &raw) != nil || len(raw) > 32 {
+		return nil, nil, errors.New("invalid normalized Docker mounts")
+	}
+	var volumes []DockerVolumeMount
+	var binds []DockerBindMount
 	seen := map[string]bool{}
 	for _, fields := range raw {
-		var m DockerVolumeMount
-		if string(fields["type"]) != `"volume"` || json.Unmarshal(fields["source"], &m.Source) != nil || json.Unmarshal(fields["target"], &m.Target) != nil || declared[m.Source] == nil || !validDockerVolumeMount(m.Source, m.Target) || seen[m.Target] {
-			return nil, errors.New("invalid named volume mount")
+		var m DockerBindMount
+		if json.Unmarshal(fields["source"], &m.Source) != nil || json.Unmarshal(fields["target"], &m.Target) != nil || !validDockerMountTarget(m.Target) || seen[m.Target] {
+			return nil, nil, errors.New("invalid or duplicate normalized Docker mount target or source")
 		}
+		seen[m.Target] = true
+		isBind := string(fields["type"]) == `"bind"`
 		for key, value := range fields {
 			switch key {
 			case "type", "source", "target":
 			case "read_only":
-				if json.Unmarshal(value, &m.ReadOnly) != nil {
-					return nil, errors.New("invalid volume access mode")
+				if string(value) != "true" && string(value) != "false" {
+					return nil, nil, errors.New("invalid Docker mount access mode")
 				}
-			case "volume":
-				if string(value) != "{}" {
-					return nil, errors.New("volume options unsupported")
+				m.ReadOnly = string(value) == "true"
+			case "volume", "bind":
+				if (key == "bind") != isBind || string(value) != "{}" {
+					return nil, nil, errors.New("Docker mount options are unsupported")
 				}
 			default:
-				return nil, errors.New("unsupported volume mount option")
+				return nil, nil, errors.New("unsupported Docker mount option")
 			}
 		}
-		seen[m.Target] = true
-		result = append(result, m)
+		if isBind {
+			if fields["read_only"] == nil || !validDockerBindSource(m.Source) {
+				return nil, nil, errors.New("invalid normalized Docker bind source or access mode")
+			}
+			if reviewedBinds != nil {
+				m.Source = reviewedBinds[m]
+				if m.Source == "" {
+					return nil, nil, errors.New("normalized Docker bind does not match reviewed source, target or access mode")
+				}
+				binds = append(binds, m)
+			}
+		} else {
+			if string(fields["type"]) != `"volume"` || !composeServiceName.MatchString(m.Source) || definitions[m.Source] == nil {
+				return nil, nil, errors.New("invalid named volume mount")
+			}
+			volumes = append(volumes, DockerVolumeMount(m))
+		}
 	}
-	slices.SortFunc(result, func(a, b DockerVolumeMount) int { return strings.Compare(a.Target, b.Target) })
-	return result, nil
+	slices.SortFunc(volumes, func(a, b DockerVolumeMount) int { return strings.Compare(a.Target, b.Target) })
+	slices.SortFunc(binds, func(a, b DockerBindMount) int { return strings.Compare(a.Target, b.Target) })
+	return volumes, binds, nil
 }
 
 func composeReviewPorts(value json.RawMessage, declared *ServiceConfig) bool {
@@ -572,9 +878,6 @@ func (run dockerRunner) prepareService(ctx context.Context, cfg ServiceConfig, p
 	if cfg.Docker.DeclaredContainerPort < 1 || cfg.Docker.DeclaredContainerPort > 65535 || cfg.Port < 1 || cfg.Port > 65535 {
 		return result, errors.New("Docker service requires valid declared container and host ports")
 	}
-	if len(cfg.Docker.WritableMountSubpaths) != 0 {
-		return result, errors.New("Docker bind mounts are unsupported by image-only preparation")
-	}
 	for _, other := range project.Services {
 		if other.ServiceID != cfg.ServiceID && other.Docker != nil && other.Docker.SelectedService == cfg.Docker.SelectedService && slices.Equal(other.Docker.AuthorizedComposePaths, cfg.Docker.AuthorizedComposePaths) {
 			return result, errors.New("Compose service is selected by more than one LocalCloud service")
@@ -613,13 +916,14 @@ func (run dockerRunner) prepareService(ctx context.Context, cfg ServiceConfig, p
 	}
 	args := []string{"compose", "--env-file", envPath, "--project-directory", dir, "--project-name", "poorcloud-review"}
 	remaining := maxComposeSource
+	reviewedBinds := make(map[DockerBindMount]string)
 	for i, path := range cfg.Docker.AuthorizedComposePaths {
 		data, err := readAuthorizedCompose(project, path, remaining)
 		if err != nil {
 			return result, err
 		}
 		remaining -= len(data)
-		snapshot, err := composeSource(data, cfg, bindings)
+		snapshot, err := composeSource(ctx, data, cfg, project, bindings, reviewedBinds)
 		if err != nil {
 			return result, err
 		}
@@ -654,13 +958,12 @@ func (run dockerRunner) prepareService(ctx context.Context, cfg ServiceConfig, p
 	if major != "2" && major != "5" {
 		return result, errors.New("unsupported Compose version; expected Compose v2 or v5 with JSON config")
 	}
-	args = append(args, "config", "--format", "json", "--no-interpolate", "--no-env-resolution")
+	args = append(args, "config", "--format", "json", "--no-interpolate", "--no-env-resolution", "--no-path-resolution")
 	data, err := run(ctx, append([]string{"--host", result.Endpoint}, args...)...)
 	if err != nil {
 		return result, fmt.Errorf("Compose normalization failed: %w", err)
 	}
-	normalizedData := data
-	image, command, entrypoint, environment, err := composeReviewModel(data, cfg, project)
+	image, command, entrypoint, environment, err := composeReviewModel(data, cfg, project, reviewedBinds, &result)
 	if err != nil {
 		return result, err
 	}
@@ -679,18 +982,6 @@ func (run dockerRunner) prepareService(ctx context.Context, cfg ServiceConfig, p
 		return result, errors.New("Docker image inspect did not return an immutable local image identity")
 	}
 	inspected := images[0].Config
-	var normalized struct {
-		Volumes  json.RawMessage
-		Services map[string]struct{ Volumes json.RawMessage }
-	}
-	// The prior policy parser has already validated the normalized service keys.
-	if err := json.Unmarshal(normalizedData, &normalized); err != nil {
-		return result, err
-	}
-	result.Volumes, err = normalizedDockerVolumes(normalized.Volumes, normalized.Services[cfg.Docker.SelectedService].Volumes)
-	if err != nil {
-		return result, err
-	}
 	for target := range inspected.Volumes {
 		if !slices.ContainsFunc(result.Volumes, func(m DockerVolumeMount) bool { return m.Target == target }) {
 			return result, errors.New("image declares a volume without an explicit named Compose volume")

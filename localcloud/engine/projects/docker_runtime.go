@@ -115,6 +115,11 @@ func cleanupAbandonedDockerRun(ctx context.Context, object DockerObject) error {
 	return d.stop(ctx)
 }
 
+type dockerInspectedMount struct {
+	Type, Name, Source, Destination, Driver, Propagation string
+	RW                                                   bool
+}
+
 type dockerRunInspection struct {
 	ID     string `json:"Id"`
 	Image  string
@@ -122,11 +127,8 @@ type dockerRunInspection struct {
 	Path   string
 	Args   []string
 	Config struct{ Labels map[string]string }
-	Mounts []struct {
-		Type, Name, Destination, Driver string
-		RW                              bool
-	}
-	State struct {
+	Mounts []dockerInspectedMount
+	State  struct {
 		Running   bool
 		OOMKilled bool
 	}
@@ -136,6 +138,12 @@ type dockerRunInspection struct {
 		NetworkMode                 string
 		RestartPolicy               struct{ Name string }
 		PortBindings                map[string][]struct{ HostIP, HostPort string }
+		Binds                       []string
+		Mounts                      []struct {
+			Type, Source, Target string
+			ReadOnly             bool
+			BindOptions          map[string]json.RawMessage
+		}
 	}
 }
 
@@ -184,17 +192,37 @@ func verifyDockerRun(state dockerRunInspection, prepared dockerPrepared, cfg Ser
 		len(ports) != 1 || len(bindings) != 1 || bindings[0].HostIP != "127.0.0.1" || bindings[0].HostPort != strconv.Itoa(cfg.Port) {
 		return fmt.Errorf("Docker inspection does not match reviewed image, command, limits or loopback port")
 	}
-	if len(state.Mounts) != len(prepared.Volumes) {
-		return fmt.Errorf("Docker inspection contains unexpected volume mounts")
+	if len(state.Mounts) != len(prepared.Volumes)+len(prepared.BindMounts) || len(state.HostConfig.Binds) != 0 {
+		return fmt.Errorf("Docker inspection contains unexpected mounts")
 	}
 	for _, mount := range prepared.Volumes {
-		if !slices.ContainsFunc(state.Mounts, func(actual struct {
-			Type, Name, Destination, Driver string
-			RW                              bool
-		}) bool {
+		if !slices.ContainsFunc(state.Mounts, func(actual dockerInspectedMount) bool {
 			return actual.Type == "volume" && actual.Driver == "local" && actual.Name == mount.Source && actual.Destination == mount.Target && actual.RW == !mount.ReadOnly
 		}) {
 			return fmt.Errorf("Docker inspection does not match reviewed volume mount")
+		}
+	}
+	bindCount := 0
+	for _, actual := range state.HostConfig.Mounts {
+		if actual.Type != "bind" {
+			continue
+		}
+		bindCount++
+		if len(actual.BindOptions) != 1 || string(actual.BindOptions["NonRecursive"]) != "true" ||
+			!slices.ContainsFunc(prepared.BindMounts, func(m DockerBindMount) bool {
+				return actual.Target == m.Target && actual.Source == m.Source && actual.ReadOnly == m.ReadOnly
+			}) {
+			return fmt.Errorf("Docker inspection does not match non-recursive reviewed bind request")
+		}
+	}
+	if bindCount != len(prepared.BindMounts) {
+		return fmt.Errorf("Docker inspection is missing reviewed bind requests")
+	}
+	for _, mount := range prepared.BindMounts {
+		if !slices.ContainsFunc(state.Mounts, func(actual dockerInspectedMount) bool {
+			return actual.Type == "bind" && actual.Source == mount.Source && actual.Destination == mount.Target && actual.RW == !mount.ReadOnly && actual.Propagation == "rprivate"
+		}) {
+			return fmt.Errorf("Docker inspection does not match reviewed bind source, target or access mode; check daemon filesystem sharing")
 		}
 	}
 	return nil
@@ -241,6 +269,13 @@ func dockerRunArgs(d *dockerRun, cfg ServiceConfig, prepared dockerPrepared, env
 	}
 	for _, mount := range prepared.Volumes {
 		spec := "type=volume,source=" + mount.Source + ",target=" + mount.Target
+		if mount.ReadOnly {
+			spec += ",readonly"
+		}
+		args = append(args, "--mount", spec)
+	}
+	for _, mount := range prepared.BindMounts {
+		spec := "type=bind,source=" + mount.Source + ",target=" + mount.Target + ",bind-recursive=disabled"
 		if mount.ReadOnly {
 			spec += ",readonly"
 		}
@@ -304,6 +339,9 @@ func startDockerRun(ctx context.Context, projectID string, run *managedService, 
 	prepared, err := prepareDockerService(ctx, cfg, config)
 	if err != nil {
 		return nil, err
+	}
+	if len(prepared.BindMounts) != 0 && cfg.Docker.ReviewFingerprint == "" {
+		return nil, fmt.Errorf("Docker bind mounts require a saved explicit review before starting")
 	}
 	if cfg.Docker.ReviewFingerprint != "" && prepared.Fingerprint != cfg.Docker.ReviewFingerprint {
 		return nil, fmt.Errorf("Docker service changed since review; review it again before starting")
@@ -377,6 +415,9 @@ func startDockerRun(ctx context.Context, projectID string, run *managedService, 
 	}
 	data, err := dockerCommand(ctx, dockerRunArgs(d, cfg, prepared, file.Name())...)
 	if err != nil {
+		if len(prepared.BindMounts) != 0 {
+			err = fmt.Errorf("Docker could not create the container with non-recursive bind mounts; check Docker compatibility and local filesystem sharing: %w", err)
+		}
 		return cleanup(err)
 	}
 	id := strings.TrimSpace(string(data))
@@ -394,7 +435,15 @@ func startDockerRun(ctx context.Context, projectID string, run *managedService, 
 	if err := verifyDockerRun(state, prepared, cfg); err != nil {
 		return cleanup(err)
 	}
+	if len(prepared.BindMounts) != 0 {
+		if err := revalidateDockerBinds(ctx, config, cfg, prepared.BindMounts); err != nil {
+			return cleanup(err)
+		}
+	}
 	if _, err := dockerCommand(ctx, "--host", d.Endpoint, "container", "start", d.ID); err != nil {
+		if len(prepared.BindMounts) != 0 {
+			err = fmt.Errorf("Docker could not start the container with reviewed bind mounts; check local filesystem sharing: %w", err)
+		}
 		return cleanup(err)
 	}
 	state, err = d.inspect(ctx)

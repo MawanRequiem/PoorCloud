@@ -213,6 +213,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [serviceEnvironments, setServiceEnvironments] = useState<Record<string,{inherit:boolean;values:string}>>({});
   const [deploymentModes, setDeploymentModes] = useState<Record<string,string>>({});
   const [runtimeSelections, setRuntimeSelections] = useState<Record<string,projects.RuntimeSelectionConfig>>({});
+  const [writableHosts, setWritableHosts] = useState<Record<string,string>>({});
   const singleService = project.config?.services?.length === 1 ? project.config.services[0] : undefined;
   const legacyRuntimeEditable = !hasServicePair && (!singleService || ['node','bun'].includes(singleService.runtime)) && singleService?.runtimeKind !== 'docker';
   const [environmentReview, setEnvironmentReview] = useState<{serviceID:string; rows:{key:string; sources:string[]}[]}>();
@@ -341,6 +342,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     setServiceEnvironments({});
     setDeploymentModes({});
     setRuntimeSelections({});
+    setWritableHosts({});
   }, [project.projectID, project.configRevision]);
 
   const isSettingsDirty =
@@ -357,7 +359,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     draftHealthStartup !== (project.config?.health?.startupSeconds || 45) ||
     JSON.stringify(draftActions) !== JSON.stringify(project.config?.urlActions ?? []) ||
     environmentDraft !== formatEnvironment(project.config?.environment) || Object.keys(serviceEnvironments).length > 0 ||
-    Object.keys(deploymentModes).length > 0 || Object.keys(runtimeSelections).length > 0;
+    Object.keys(deploymentModes).length > 0 || Object.keys(runtimeSelections).length > 0 || Object.keys(writableHosts).length > 0;
 
   useUnsavedNavigation(isSettingsDirty);
   draftDirty.current = isSettingsDirty;
@@ -380,6 +382,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     setServiceEnvironments({});
     setDeploymentModes({});
     setRuntimeSelections({});
+    setWritableHosts({});
     setSettingsError(null);
   };
 
@@ -431,8 +434,10 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
           const mode = deploymentModes[service.serviceID];
           const edited = serviceEnvironments[service.serviceID];
           const runtimeSelection = runtimeSelections[service.serviceID];
-          if (mode === undefined && !edited && !runtimeSelection) return service;
+          const writable = writableHosts[service.serviceID];
+          if (mode === undefined && !edited && !runtimeSelection && writable === undefined) return service;
           const next = {...service};
+          if (writable !== undefined && service.docker) next.docker = {...service.docker,writableMountSubpaths:writable.split('\n').map(path=>path.trim()).filter(Boolean),reviewFingerprint:undefined};
           if (runtimeSelection) next.runtimeSelection = runtimeSelection;
           if (mode !== undefined) next.previewKind = mode;
           if (edited) {
@@ -1110,6 +1115,11 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
             {project.config?.services?.some(service=>service.docker) && <section className="space-y-3 rounded-xl border border-line bg-surface p-4" aria-label="Docker execution review">
               <h3 className="font-semibold">Docker execution review</h3>
               <p className="text-muted">Review again after changing the Compose file, local image, ports, limits, or service variables. Save project settings first.</p>
+              {project.config.services.filter(service=>service.docker).map(service=><label key={service.serviceID} className="grid gap-1">
+                {service.serviceID}: Writable host paths (one per line)
+                <textarea className="panel-input" rows={2} disabled={settingsLocked||settingsSaving} value={writableHosts[service.serviceID]??service.docker?.writableMountSubpaths?.join('\n')??''} onChange={e=>setWritableHosts({...writableHosts,[service.serviceID]:e.target.value})}/>
+              </label>)}
+              <p className="text-muted">Use paths relative to each service folder. Leave blank unless a bind mount needs to modify host files.</p>
               <button type="button" className="panel-button" disabled={settingsLocked||settingsSaving||isSettingsDirty} onClick={async()=>{
                 setSettingsError(null); setDockerReview(undefined); setSettingsSaving(true);
                 try {
@@ -1119,7 +1129,11 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 finally { setSettingsSaving(false); }
               }}>Review saved Docker configuration</button>
               {currentDockerReview && <div className="space-y-2" aria-live="polite">
-                {currentDockerReview.rows.map(row=><div key={row.serviceID}><p>{row.serviceID}</p><p className="break-all font-mono">{row.image}</p><p className="break-all font-mono">{JSON.stringify(row.argv)}</p>{row.volumes?.map(volume=><p key={volume.target} className="break-all text-muted">Named volume {volume.source} to {volume.target} ({volume.readOnly?'read-only':'read/write'})</p>)}</div>)}
+                {currentDockerReview.rows.map(row=><div key={row.serviceID}><p>{row.serviceID}</p><p className="break-all font-mono">{row.image}</p><p className="break-all font-mono">{JSON.stringify(row.argv)}</p>
+                  {row.volumes?.map(volume=><p key={volume.target} className="break-all text-muted">Named volume {volume.source} to {volume.target} ({volume.readOnly?'read-only':'read/write'})</p>)}
+                  {row.bindMounts?.map(mount=><p key={mount.target} className="break-all text-muted">Host path {mount.source} to {mount.target} ({mount.readOnly?'read-only':'read/write'})</p>)}
+                </div>)}
+                {currentDockerReview.rows.some(row=>row.bindMounts?.some(mount=>!mount.readOnly)) && <p className="text-warn">This container can modify or delete files in writable host paths.</p>}
                 <p className="text-muted">Named volume data is preserved on stop and project removal.</p>
                 <button type="button" className="panel-button panel-primary" disabled={settingsLocked||settingsSaving||isSettingsDirty} onClick={async()=>{
                   setSettingsError(null); setSettingsSaving(true);

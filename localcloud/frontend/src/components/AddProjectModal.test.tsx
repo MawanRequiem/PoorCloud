@@ -9,7 +9,7 @@ vi.mock('../../wailsjs/runtime/runtime', () => ({OnFileDrop: vi.fn(), OnFileDrop
 vi.mock('../../wailsjs/go/main/App', () => ({
   PickDirectory: vi.fn(async () => '/workspace'),
   PickComposeImport: vi.fn(async () => '/workspace/compose.yaml'),
-  ReviewComposeImport: vi.fn(async () => [{serviceID:'web',image:'sha256:fixture',argv:['node','server.js'],fingerprint:'reviewed',volumes:[{source:'state',target:'/data',readOnly:false}]}]),
+  ReviewComposeImport: vi.fn(async () => [{serviceID:'web',image:'sha256:fixture',argv:['node','server.js'],fingerprint:'reviewed',volumes:[{source:'state',target:'/data',readOnly:false}],bindMounts:[{source:'/workspace/config',target:'/config',readOnly:true},{source:'/workspace/uploads',target:'/uploads',readOnly:false}]}]),
   SaveComposeImport: vi.fn(async () => 'docker-project'),
   ScanApplication: vi.fn(async () => ({name:'API',rootDir:'/workspace',services:[{
     serviceID:'api',rootDir:'/workspace',role:'backend',runtime:'node',port:8080,
@@ -81,13 +81,16 @@ it('saves a reviewed Compose service without launching', async () => {
     render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
     fireEvent.click(screen.getByRole('button',{name:'Import Docker Compose'}));
     fireEvent.change(await screen.findByLabelText('Compose service'),{target:{value:'web'}});
+    fireEvent.change(screen.getByLabelText('Writable host paths (one per line)'),{target:{value:'uploads'}});
     fireEvent.click(screen.getByRole('button',{name:'Review configuration'}));
     expect(await screen.findByText('["node","server.js"]')).toBeTruthy();
     expect(screen.getByText('Named volume state to /data (read/write)')).toBeTruthy();
+    expect(screen.getByText('Host path /workspace/config to /config (read-only)')).toBeTruthy();
+    expect(screen.getByText('Host path /workspace/uploads to /uploads (read/write)')).toBeTruthy();
     expect(screen.getByText('Named volume data is preserved on stop and project removal.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button',{name:'Save only'}));
     await waitFor(()=>expect(SaveComposeImport).toHaveBeenCalledWith('/workspace/compose.yaml', [expect.objectContaining({
-      runtimeKind:'docker', docker:expect.objectContaining({selectedService:'web',reviewFingerprint:'reviewed'}),
+      runtimeKind:'docker', docker:expect.objectContaining({selectedService:'web',reviewFingerprint:'reviewed',writableMountSubpaths:['uploads']}),
     })]));
     expect(StartApplication).not.toHaveBeenCalled();
   } finally {

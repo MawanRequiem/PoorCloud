@@ -15,6 +15,36 @@ import (
 	"localcloud/engine/process"
 )
 
+func TestDockerRunRejectsBindInspectionMismatch(t *testing.T) {
+	cfg := ServiceConfig{Port: 3180, MemoryMB: 128, CPUCores: 0.5, Docker: &DockerServiceConfig{DeclaredContainerPort: 8080}}
+	image := "sha256:" + strings.Repeat("a", 64)
+	prepared := dockerPrepared{Image: image, Entrypoint: []string{"serve"}, BindMounts: []DockerBindMount{{Source: "/authorized/source", Target: "/data", ReadOnly: true}}}
+	valid := fmt.Sprintf(`{"Image":%q,"Path":"serve","Mounts":[{"Type":"bind","Source":"/authorized/source","Destination":"/data","RW":false,"Propagation":"rprivate"}],"HostConfig":{"Mounts":[{"Type":"bind","Source":"/authorized/source","Target":"/data","ReadOnly":true,"BindOptions":{"NonRecursive":true}}],"Memory":134217728,"NanoCpus":500000000,"PidsLimit":256,"NetworkMode":"bridge","RestartPolicy":{"Name":"no"},"PortBindings":{"8080/tcp":[{"HostIP":"127.0.0.1","HostPort":"3180"}]}}}`, image)
+	for _, tc := range []struct{ name, old, replacement string }{
+		{name: "exact"},
+		{"different source", `"/authorized/source"`, `"/another/source"`},
+		{"different target", `"Destination":"/data"`, `"Destination":"/other"`},
+		{"different mode", `"RW":false`, `"RW":true`},
+		{"recursive", `"NonRecursive":true`, `"NonRecursive":false`},
+		{"propagation", `"rprivate"`, `"rshared"`},
+		{"auto-create", `"NonRecursive":true`, `"NonRecursive":true,"CreateMountpoint":true`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			document := valid
+			if tc.old != "" {
+				document = strings.Replace(valid, tc.old, tc.replacement, 1)
+			}
+			var state dockerRunInspection
+			if err := json.Unmarshal([]byte(document), &state); err != nil {
+				t.Fatal(err)
+			}
+			if err := verifyDockerRun(state, prepared, cfg); (err == nil) != (tc.old == "") {
+				t.Fatalf("unexpected inspection result: %v", err)
+			}
+		})
+	}
+}
+
 func TestDockerRunRejectsUnexpectedOwnershipSettings(t *testing.T) {
 	cfg := ServiceConfig{Port: 3180, MemoryMB: 128, CPUCores: 0.5, Docker: &DockerServiceConfig{DeclaredContainerPort: 8080}}
 	image := "sha256:" + strings.Repeat("a", 64)
@@ -133,6 +163,93 @@ func TestDockerOwnedServiceLifecycleNative(t *testing.T) {
 	data, err := dockerCommand(t.Context(), "--host", run.docker.Endpoint, "container", "ls", "--all", "--quiet", "--filter", "id="+object.ID)
 	if err != nil || len(data) != 0 {
 		t.Fatalf("reconciled container still present or not verified: %q, %v", data, err)
+	}
+}
+
+func TestDockerOwnedBindMountsNative(t *testing.T) {
+	image := os.Getenv("POORCLOUD_TEST_DOCKER")
+	if image == "" {
+		t.Skip("requires local Node image")
+	}
+	r04Reset(t)
+	root := t.TempDir()
+	fixture := filepath.Join(root, "read.txt")
+	if err := os.WriteFile(fixture, []byte("disposable"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "writable space"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path, port := filepath.Join(root, "compose.yaml"), r04FreePort(t)
+	command := `const fs=require('fs'); const text=fs.readFileSync('/fixture/read.txt','utf8'); let mode='writable'; try{fs.writeFileSync('/fixture/read.txt','unexpected')}catch(e){mode=e.code} fs.writeFileSync('/output/result.txt',text); require('http').createServer((req,res)=>res.end(mode)).listen(8080,'0.0.0.0')`
+	source := fmt.Sprintf(`services:
+  web:
+    image: %q
+    entrypoint: ['node']
+    command: ['-e', %q]
+    volumes:
+      - {type: bind, source: ./read.txt, target: /fixture/read.txt}
+      - {type: bind, source: './writable space', target: /output, read_only: false}
+`, image, command)
+	writeCompose := func(source string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeCompose(source)
+	cfg := r03Service(root, ServiceRuntimeCustom, ServiceRoleWeb, port)
+	cfg.RuntimeKind = RuntimeKindDocker
+	cfg.Docker = &DockerServiceConfig{AuthorizedComposePaths: []string{path}, SelectedService: "web", DeclaredContainerPort: 8080, WritableMountSubpaths: []string{"writable space", "read.txt"}}
+	cfg.Health = HealthConfig{Path: "/", ExpectedStatus: 200, StartupSeconds: 5}
+	cfg.MemoryMB, cfg.CPUCores = 128, 0.5
+	config := ProjectConfig{Run: processRunConfig(root), Services: []ServiceConfig{cfg}}
+	id := r04Register(t, config)
+	t.Cleanup(func() { _ = StopApplication(id) })
+	if err := StartApplication(id, ApplicationCallbacks{}); err == nil || !strings.Contains(err.Error(), "review") {
+		t.Fatalf("expected the unsaved review to block startup, got %v", err)
+	}
+	if err := StopApplication(id); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := SnapshotProject(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = stored.Config.Services[0]
+	review, err := ReviewDockerService(t.Context(), cfg, stored.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := filepath.EvalSymlinks(fixture)
+	if err != nil || len(review.BindMounts) != 2 || review.BindMounts[0] != (DockerBindMount{Source: canonical, Target: "/fixture/read.txt", ReadOnly: true}) || review.BindMounts[1].ReadOnly {
+		t.Fatalf("unexpected bind review: %+v, %v", review.BindMounts, err)
+	}
+	cfg.Docker.ReviewFingerprint = review.Fingerprint
+	if err := UpdateProjectSettings(id, stored.Config, stored.ConfigRevision); err != nil {
+		t.Fatal(err)
+	}
+	writeCompose(strings.Replace(source, "target: /output", "target: /other", 1))
+	if err := StartApplication(id, ApplicationCallbacks{}); err == nil || !strings.Contains(err.Error(), "changed since review") {
+		t.Fatalf("expected changed mount target to invalidate review, got %v", err)
+	}
+	if err := StopApplication(id); err != nil {
+		t.Fatal(err)
+	}
+	writeCompose(source)
+	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r04Get(t, serviceURL(cfg), http.StatusOK); got != "EROFS" {
+		t.Fatalf("expected read-only kernel enforcement, got %q", got)
+	}
+	if err := StopApplication(id); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{fixture, filepath.Join(root, "writable space", "result.txt")} {
+		if data, err := os.ReadFile(file); err != nil || string(data) != "disposable" {
+			t.Fatalf("fixture %s: %q, %v", file, data, err)
+		}
 	}
 }
 

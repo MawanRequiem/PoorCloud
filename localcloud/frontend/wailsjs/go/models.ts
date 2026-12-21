@@ -884,6 +884,22 @@ export namespace projects {
 	        this.owned = source["owned"];
 	    }
 	}
+	export class DockerBindMount {
+	    source: string;
+	    target: string;
+	    readOnly: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new DockerBindMount(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.source = source["source"];
+	        this.target = source["target"];
+	        this.readOnly = source["readOnly"];
+	    }
+	}
 	export class DockerVolumeMount {
 	    source: string;
 	    target: string;
@@ -906,6 +922,7 @@ export namespace projects {
 	    argv: string[];
 	    fingerprint: string;
 	    volumes?: DockerVolumeMount[];
+	    bindMounts?: DockerBindMount[];
 	
 	    static createFrom(source: any = {}) {
 	        return new DockerReview(source);
@@ -918,6 +935,7 @@ export namespace projects {
 	        this.argv = source["argv"];
 	        this.fingerprint = source["fingerprint"];
 	        this.volumes = this.convertValues(source["volumes"], DockerVolumeMount);
+	        this.bindMounts = this.convertValues(source["bindMounts"], DockerBindMount);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

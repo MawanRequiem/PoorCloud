@@ -218,6 +218,10 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
           <label className="grid gap-1">{text('Container port','Port kontainer')}<input className="panel-input" required type="number" min={1} max={65535} value={service.docker?.declaredContainerPort||''} onChange={e=>update(index,{docker:projects.DockerServiceConfig.createFrom({...service.docker,declaredContainerPort:e.target.valueAsNumber})})}/></label>
           <label className="grid gap-1">{text('Loopback host port','Port host loopback')}<input className="panel-input" required type="number" min={1025} max={65535} value={service.port||''} onChange={e=>update(index,{port:e.target.valueAsNumber})}/></label>
           <label className="grid gap-1">{text('Health path','Jalur pemeriksaan kesehatan')}<input className="panel-input" required value={service.health.path} onChange={e=>update(index,{health:{...service.health,path:e.target.value}})}/></label>
+          <label className="grid gap-1 sm:col-span-2">{text('Writable host paths (one per line)','Jalur host yang boleh ditulis (satu per baris)')}
+            <textarea className="panel-input" rows={2} defaultValue={service.docker?.writableMountSubpaths?.join('\n')} onChange={e=>update(index,{docker:projects.DockerServiceConfig.createFrom({...service.docker,writableMountSubpaths:e.target.value.split('\n').map(path=>path.trim()).filter(Boolean)})})}/>
+          </label>
+          <p className="text-muted sm:col-span-2">{text('Use paths relative to the Compose folder. Leave blank unless a bind mount needs to modify host files.','Gunakan jalur relatif terhadap folder Compose. Kosongkan kecuali bind mount perlu mengubah berkas host.')}</p>
           <label className="grid gap-1">CPU cores<input className="panel-input" required type="number" min={0.01} max={128} step="any" value={service.cpuCores||''} onChange={e=>update(index,{cpuCores:e.target.valueAsNumber})}/></label>
           <label className="grid gap-1">RAM (MB)<input className="panel-input" required type="number" min={1} max={1048576} value={service.memoryMB||''} onChange={e=>update(index,{memoryMB:e.target.valueAsNumber})}/></label>
         </fieldset>)}
@@ -227,7 +231,11 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
         }}>{services.length === 1 ? text('Add backend service','Tambah layanan backend') : text('Use one service','Gunakan satu layanan')}</button>}
         {dockerReview && <section className="space-y-2 rounded-lg border border-line p-3" aria-live="polite">
           <h3 className="font-semibold">{text('Review Docker execution','Tinjau eksekusi Docker')}</h3>
-          {services.map(service=><div key={service.serviceID} className="space-y-1"><p>{service.role} · 127.0.0.1:{service.port} · {service.cpuCores} CPU · {service.memoryMB} MB RAM</p><p className="break-all font-mono">{dockerReview[service.serviceID].image}</p><p className="break-all font-mono">{JSON.stringify(dockerReview[service.serviceID].argv)}</p>{dockerReview[service.serviceID].volumes?.map(volume=><p key={volume.target} className="break-all text-muted">Named volume {volume.source} to {volume.target} ({volume.readOnly ? 'read-only' : 'read/write'})</p>)}</div>)}
+          {services.map(service=><div key={service.serviceID} className="space-y-1"><p>{service.role} · 127.0.0.1:{service.port} · {service.cpuCores} CPU · {service.memoryMB} MB RAM</p><p className="break-all font-mono">{dockerReview[service.serviceID].image}</p><p className="break-all font-mono">{JSON.stringify(dockerReview[service.serviceID].argv)}</p>
+            {dockerReview[service.serviceID].volumes?.map(volume=><p key={volume.target} className="break-all text-muted">Named volume {volume.source} to {volume.target} ({volume.readOnly ? 'read-only' : 'read/write'})</p>)}
+            {dockerReview[service.serviceID].bindMounts?.map(mount=><p key={mount.target} className="break-all text-muted">{text('Host path','Jalur host')} {mount.source} {text('to','ke')} {mount.target} ({mount.readOnly ? text('read-only','hanya baca') : text('read/write','baca/tulis')})</p>)}
+          </div>)}
+          {Object.values(dockerReview).some(row=>row.bindMounts?.some(mount=>!mount.readOnly)) && <p className="text-warn">{text('This container can modify or delete files in writable host paths.','Kontainer ini dapat mengubah atau menghapus berkas di jalur host yang boleh ditulis.')}</p>}
           <p className="text-muted">Named volume data is preserved on stop and project removal.</p>
           <p className="text-muted">{text('Launch privately. Only selected services start; no public tunnel is created.', 'Mulai privat. Hanya layanan pilihan yang berjalan; tunnel publik tidak dibuat.')}</p>
         </section>}

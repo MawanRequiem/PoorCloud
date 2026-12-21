@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -235,6 +237,83 @@ func TestDockerPrepareRejectsSymlinkEscape(t *testing.T) {
 	}
 }
 
+func TestDockerPrepareRejectsUnsafeBindSources(t *testing.T) {
+	storage := r04Reset(t)
+	for _, tc := range []struct {
+		name, source, options, writable string
+		setup                           func(*testing.T, string)
+	}{
+		{name: "escape", source: "../outside"},
+		{name: "absolute", source: "/dev/null"},
+		{name: "drive", source: `C:\Windows`},
+		{name: "daemon pipe", source: `//./pipe/docker_engine`},
+		{name: "whole root", source: "."},
+		{name: "missing", source: "missing"},
+		{name: "auto create", source: "missing", options: `, bind: {create_host_path: true}`},
+		{name: "propagation", source: "data", options: `, bind: {propagation: rshared}`},
+		{name: "unapproved write", source: "data", options: `, read_only: false`, writable: "other"},
+		{name: "hard link descendant", source: "data", setup: func(t *testing.T, root string) {
+			if err := os.Link(filepath.Join(root, "original"), filepath.Join(root, "data", "hard-link")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "symlink descendant", source: "data", setup: func(t *testing.T, root string) {
+			if err := os.Symlink(filepath.Join(root, "original"), filepath.Join(root, "data", "symbolic-link")); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+		}},
+		{name: "socket descendant", source: "data", setup: func(t *testing.T, root string) {
+			listener, err := net.Listen("unix", filepath.Join(root, "data", "test.sock"))
+			if err != nil {
+				t.Skipf("Unix socket unavailable: %v", err)
+			}
+			t.Cleanup(func() { _ = listener.Close() })
+		}},
+		{name: "app storage", source: filepath.Base(storage)},
+		{name: "keyring", source: "settings", setup: func(t *testing.T, root string) {
+			settings := filepath.Join(root, "settings")
+			if err := os.Mkdir(settings, 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("XDG_DATA_HOME", settings)
+			t.Setenv("APPDATA", settings)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			yaml := fmt.Sprintf("services: {web: {image: local, volumes: [{type: bind, source: %q, target: /test%s}]}}", tc.source, tc.options)
+			cfg, project := dockerPrepareFixture(t, yaml)
+			if tc.name == "app storage" {
+				cfg.RootDir = filepath.Dir(storage)
+				project.AuthorizedRoots = append(project.AuthorizedRoots, cfg.RootDir)
+			} else {
+				if err := os.Mkdir(filepath.Join(cfg.RootDir, "data"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(cfg.RootDir, "original"), []byte("fixture"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.setup != nil {
+				tc.setup(t, cfg.RootDir)
+			}
+			if tc.writable != "" {
+				cfg.Docker.WritableMountSubpaths = []string{tc.writable}
+			}
+			run := dockerRunner(func(context.Context, ...string) ([]byte, error) {
+				t.Fatal("unsafe bind source reached Docker CLI")
+				return nil, nil
+			})
+			_, err := run.prepareService(t.Context(), cfg, project)
+			if err == nil || !strings.Contains(err.Error(), "bind") {
+				t.Fatalf("expected bind rejection, got %v", err)
+			}
+			if (tc.name == "app storage" || tc.name == "keyring") && !strings.Contains(err.Error(), "storage or keyring") {
+				t.Fatalf("expected protected path rejection, got %v", err)
+			}
+		})
+	}
+}
+
 func TestDockerPrepareReviewsNamedVolume(t *testing.T) {
 	cfg, project := dockerPrepareFixture(t, "services: {web: {image: local, volumes: ['data:/data:ro']}}\nvolumes: {data: {}}")
 	run := dockerRunner(func(_ context.Context, args ...string) ([]byte, error) {
@@ -271,6 +350,9 @@ func TestDockerPrepareValidatesNormalizedPolicy(t *testing.T) {
 		{`{"image":"local","ports":[{"target":8080,"published":"3180","host_ip":"127.0.0.1","protocol":"udp"}]}`, `{}`, "ports"},
 		{`{"image":"local","ports":[{"target":8081,"published":"3180","host_ip":"127.0.0.1","protocol":"tcp"}]}`, `{}`, "ports"},
 		{`{"image":"local","privileged":true}`, `{}`, "privileged"},
+		{`{"image":"local","volumes":[{"type":"bind","source":"./unexpected","target":"/data","read_only":true}]}`, `{}`, "does not match reviewed"},
+		{`{"image":"local","volumes":[{"type":"bind","source":"./unexpected","target":"/data"}]}`, `{}`, "access mode"},
+		{`{"image":"local","volumes":[{"type":"bind","source":"./unexpected","target":"/data","read_only":true,"bind":{"create_host_path":true}}]}`, `{}`, "mount options"},
 		{`{"image":"local","networks":{"external":null}}`, `{}`, "networks"},
 		{`{"image":"local"}`, `{"Volumes":{"/data":{}}}`, "volume"},
 	} {
