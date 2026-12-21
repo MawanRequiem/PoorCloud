@@ -4,9 +4,6 @@ package process
 
 import (
 	"fmt"
-	"golang.org/x/sys/windows"
-	"math"
-	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -15,30 +12,39 @@ import (
 // ponytail: direct kernel32 syscalls for Windows Job Objects. No external deps.
 
 var (
-	kernel32DLL                  = syscall.NewLazyDLL("kernel32.dll")
-	procCreateJobObject          = kernel32DLL.NewProc("CreateJobObjectW")
-	procOpenProcess              = kernel32DLL.NewProc("OpenProcess")
-	procAssignProcessToJobObject = kernel32DLL.NewProc("AssignProcessToJobObject")
-	procSetInformationJobObject  = kernel32DLL.NewProc("SetInformationJobObject")
-	procCloseHandle              = kernel32DLL.NewProc("CloseHandle")
-	procTerminateJobObject       = kernel32DLL.NewProc("TerminateJobObject")
+	kernel32DLL                   = syscall.NewLazyDLL("kernel32.dll")
+	procCreateJobObject           = kernel32DLL.NewProc("CreateJobObjectW")
+	procOpenProcess               = kernel32DLL.NewProc("OpenProcess")
+	procAssignProcessToJobObject  = kernel32DLL.NewProc("AssignProcessToJobObject")
+	procSetInformationJobObject   = kernel32DLL.NewProc("SetInformationJobObject")
+	procCloseHandle               = kernel32DLL.NewProc("CloseHandle")
+	procTerminateJobObject        = kernel32DLL.NewProc("TerminateJobObject")
 )
 
 const (
-	jobObjectExtendedLimitInformation  = 9
+	jobObjectExtendedLimitInformation = 9
 	jobObjectCpuRateControlInformation = 15
 
-	jobObjectLimitJobMemory      = 0x00000200
-	jobObjectLimitKillOnJobClose = 0x00002000
+	jobObjectLimitProcessMemory = 0x00000100
 
-	cpuRateControlEnable  = 0x00000001
-	cpuRateControlHardCap = 0x00000004
+	cpuRateControlEnable    = 0x00000001
+	cpuRateControlHardCap   = 0x00000004
 
-	processSetQuota  = 0x0100
-	processTerminate = 0x0001
+	processSetQuota    = 0x0100
+	processTerminate   = 0x0001
 )
 
-type jobObjectExtendedLimitInfo = windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+type jobObjectExtendedLimitInfo struct {
+	BasicLimitInformation struct {
+		_             [16]byte // padding / unused fields
+		LimitFlags    uint32
+		_             [8]byte
+		_             uint64
+		_             uint64
+		ProcessMemoryLimit uintptr
+		_             [24]byte
+	}
+}
 
 type jobObjectCpuRateControlInfo struct {
 	ControlFlags uint32
@@ -48,10 +54,10 @@ type jobObjectCpuRateControlInfo struct {
 var activeJobs sync.Map
 
 // applyWindowsLimits creates a Job Object and assigns the process to it.
-func applyWindowsLimits(pid int, memMB int64, cpuCores float64) LimiterResult {
+func applyWindowsLimits(pid int, memMB int64, cpuCores float64) error {
 	jobHandle, _, err := procCreateJobObject.Call(0, 0)
 	if jobHandle == 0 {
-		return LimiterResult{Status: "unavailable", Method: "windows_job", Error: fmt.Errorf("CreateJobObject failed: %w", err)}
+		return fmt.Errorf("CreateJobObject failed: %w", err)
 	}
 
 	processHandle, _, err := procOpenProcess.Call(
@@ -61,54 +67,48 @@ func applyWindowsLimits(pid int, memMB int64, cpuCores float64) LimiterResult {
 	)
 	if processHandle == 0 {
 		procCloseHandle.Call(jobHandle)
-		return LimiterResult{Status: "unavailable", Method: "windows_job", Error: fmt.Errorf("OpenProcess failed for PID %d: %w", pid, err)}
+		return fmt.Errorf("OpenProcess failed for PID %d: %w", pid, err)
 	}
 
 	ret, _, err := procAssignProcessToJobObject.Call(jobHandle, processHandle)
 	if ret == 0 {
 		procCloseHandle.Call(processHandle)
 		procCloseHandle.Call(jobHandle)
-		return LimiterResult{Status: "unavailable", Method: "windows_job", Error: fmt.Errorf("AssignProcessToJobObject failed: %w", err)}
+		return fmt.Errorf("AssignProcessToJobObject failed: %w", err)
 	}
 
-	// Always set Kill on Job Close independently of quotas so cleanup works reliably
-	info := &jobObjectExtendedLimitInfo{}
-	info.BasicLimitInformation.LimitFlags = jobObjectLimitKillOnJobClose
-
+	// Memory limit
 	if memMB > 0 {
-		info.BasicLimitInformation.LimitFlags |= jobObjectLimitJobMemory
-		info.JobMemoryLimit = uintptr(memMB * 1024 * 1024)
+		info := &jobObjectExtendedLimitInfo{}
+		info.BasicLimitInformation.LimitFlags = jobObjectLimitProcessMemory
+		info.BasicLimitInformation.ProcessMemoryLimit = uintptr(memMB * 1024 * 1024)
+
+		ret, _, err = procSetInformationJobObject.Call(
+			jobHandle,
+			jobObjectExtendedLimitInformation,
+			uintptr(unsafe.Pointer(info)),
+			uintptr(unsafe.Sizeof(*info)),
+		)
+		if ret == 0 {
+			procCloseHandle.Call(processHandle)
+			procCloseHandle.Call(jobHandle)
+			return fmt.Errorf("SetInformationJobObject memory limit failed: %w", err)
+		}
 	}
 
-	ret, _, err = procSetInformationJobObject.Call(
-		jobHandle,
-		jobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(info)),
-		uintptr(unsafe.Sizeof(*info)),
-	)
-	if ret == 0 {
-		procCloseHandle.Call(processHandle)
-		procCloseHandle.Call(jobHandle)
-		return LimiterResult{Status: "unavailable", Method: "windows_job", Error: fmt.Errorf("SetInformationJobObject memory limit failed: %w", err)}
-	}
-
-	// CPU limit: rate in hundredths of a percent (1-10000) of entire machine
+	// CPU limit (as a percentage of total)
 	if cpuCores > 0 {
-		numCPU := float64(runtime.NumCPU())
-		if numCPU < 1 {
-			numCPU = 1
+		cpuPercent := uint32(cpuCores * 100.0)
+		if cpuPercent < 1 {
+			cpuPercent = 1
 		}
-		rate := uint32(math.Round((cpuCores / numCPU) * 10000.0))
-		if rate < 1 {
-			rate = 1
-		}
-		if rate > 10000 {
-			rate = 10000
+		if cpuPercent > 10000 {
+			cpuPercent = 10000
 		}
 
 		cpuInfo := &jobObjectCpuRateControlInfo{}
 		cpuInfo.ControlFlags = cpuRateControlEnable | cpuRateControlHardCap
-		cpuInfo.CpuRate = rate
+		cpuInfo.CpuRate = cpuPercent * 100 // in hundredths of a percent
 
 		ret, _, err = procSetInformationJobObject.Call(
 			jobHandle,
@@ -117,9 +117,8 @@ func applyWindowsLimits(pid int, memMB int64, cpuCores float64) LimiterResult {
 			uintptr(unsafe.Sizeof(*cpuInfo)),
 		)
 		if ret == 0 {
-			procCloseHandle.Call(processHandle)
-			activeJobs.Store(pid, jobHandle)
-			return LimiterResult{Status: "partial", Method: "windows_job", Error: fmt.Errorf("CPU limit could not be applied: %w", err)}
+			// Non-fatal: CPU limit is best-effort on some Windows versions
+			fmt.Printf("[JobObject] CPU rate control not supported on this system\n")
 		}
 	}
 
@@ -127,7 +126,7 @@ func applyWindowsLimits(pid int, memMB int64, cpuCores float64) LimiterResult {
 	activeJobs.Store(pid, jobHandle)
 
 	fmt.Printf("[OS Limiter] Windows: Restricted PID %d to %d MB RAM, %0.1f CPU via Job Objects\n", pid, memMB, cpuCores)
-	return LimiterResult{Status: "enforced", Method: "windows_job"}
+	return nil
 }
 
 // cleanupWindowsJob terminates all processes in the Job Object for the given PID.

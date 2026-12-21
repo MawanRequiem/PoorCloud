@@ -1,10 +1,12 @@
-import { useState, useEffect, useRef } from "react";
-import { Copy, ExternalLink, Play, Square, Trash2, AlertTriangle, Pencil, Check, ChevronRight, Globe, Monitor, LoaderCircle } from "lucide-react";
-
+import { useState, useEffect } from "react";
+import { motion } from "framer-motion";
+import { Copy, ExternalLink, Play, Square, Trash2, AlertTriangle, WifiOff, Pencil } from "lucide-react";
+import { AreaChart, Area, ResponsiveContainer } from "recharts";
 import { EventsOn, BrowserOpenURL } from "../../wailsjs/runtime/runtime";
+import { StatusDot } from "./StatusDot";
 import { EditRunModal } from "./EditRunModal";
 import { useT } from "../i18n";
-import type { ProjectState, TunnelStatusEvent, ProcessOOMEvent, ServerHealthEvent } from "../types";
+import type { ProjectState, ResourceUsageEvent, TunnelStatusEvent, ProcessOOMEvent, ServerHealthEvent } from "../types";
 
 interface ProjectCardProps {
   project: ProjectState;
@@ -13,8 +15,6 @@ interface ProjectCardProps {
   onRemove: (projectID: string) => void;
   onUpdated: () => void;
   isSelected?: boolean;
-  onToggleRecovery: (id: string) => void;
-  feedback?: { message: string; error: boolean };
   onSelect: (projectID: string) => void;
 }
 
@@ -25,31 +25,42 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
   onRemove,
   onUpdated,
   isSelected = false,
-  onToggleRecovery,
-  feedback,
   onSelect,
 }) => {
   const t = useT();
   const [editing, setEditing] = useState(false);
-
-
+  const [ramHistory, setRamHistory] = useState<{ v: number; t: number }[]>([]);
+  const [cpuHistory, setCpuHistory] = useState<{ v: number; t: number }[]>([]);
   const [tunnelData, setTunnelData] = useState({
     status: project.tunnelStatus,
     url: project.tunnelURL,
     error: "",
   });
   const [hasOOM, setHasOOM] = useState(false);
-  const [copyError, setCopyError] = useState(false);
+  const [hasTunnelError, setHasTunnelError] = useState(false);
   // nil = unknown (probe not reported yet)
   const [alive, setAlive] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
   const [showRemove, setShowRemove] = useState(false);
-  const previousRunID = useRef(project.runID);
 
   useEffect(() => {
+    const unsub1 = EventsOn("resource-usage", (data: ResourceUsageEvent) => {
+      if (data.projectID !== project.projectID) return;
+      const ts = data.timestamp || Date.now();
+      setRamHistory((prev) => [...prev, { v: data.ramMB, t: ts }].slice(-60));
+      setCpuHistory((prev) => [...prev, { v: data.cpuPercent, t: ts }].slice(-60));
+    });
+
     const unsub2 = EventsOn("tunnel-status", (data: TunnelStatusEvent) => {
       if (data.projectID !== project.projectID) return;
-      setTunnelData({ status: data.status, url: data.url || "", error: data.error || "" });
+      setTunnelData({
+        status: data.status,
+        url: data.url || tunnelData.url,
+        error: data.error || "",
+      });
+      if (data.status === "FAILED" || data.status === "DISCONNECTED") {
+        setHasTunnelError(true);
+      }
     });
 
     const unsub3 = EventsOn("process-oom", (data: ProcessOOMEvent) => {
@@ -63,7 +74,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
     });
 
     return () => {
-
+      unsub1();
       unsub2();
       unsub3();
       unsub4();
@@ -71,124 +82,225 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.projectID]);
 
-  useEffect(() => {
-    if (previousRunID.current !== project.runID) {
-      previousRunID.current = project.runID;
-      setHasOOM(false);
-    }
-    setAlive(project.healthStatus === "healthy" ? true : project.healthStatus === "unhealthy" ? false : null);
-  }, [project.runID, project.healthStatus]);
-
-  useEffect(() => {
-    setTunnelData(previous => ({
-      status: project.tunnelStatus,
-      url: project.tunnelURL,
-      error: project.tunnelStatus === "FAILED" ? previous.error : "",
-    }));
-  }, [project.runID, project.tunnelStatus, project.tunnelURL]);
-
   const handleCopy = async () => {
     const url = tunnelData.url;
     if (!url) return;
     try {
-      setCopyError(false);
       await navigator.clipboard.writeText(url);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch { setCopyError(true); }
+    } catch {}
   };
 
-  const id = project.projectID;
-  const name = project.name || t.untitled;
-  const isStarting = project.processStatus === "starting" || project.status === "launching";
-  const isStopping = project.processStatus === "stopping";
-  const partial = project.processStatus === "partial";
-  const isRunning = (project.status === "running" || project.processStatus === "running") && !isStopping;
-  const active = isRunning || partial;
-  const local = project.config?.publishing.mode === "off";
-  const tunnelStatus = active && !local ? tunnelData.status : "DISCONNECTED";
-  const connected = tunnelStatus === "CONNECTED";
-  const failed = project.processStatus === "failed" || project.status === "error";
-  const serverLabel = isStopping ? t.stopping : isStarting ? t.starting : partial ? t.statusPartial : failed ? t.statusError
-    : !isRunning ? t.statusStopped : alive === null ? t.statusChecking : alive ? t.statusRunning : t.serverNoResponse;
-  const tunnelLabel = local ? t.localOnly : connected ? t.tunnelConnected : tunnelStatus === "FAILED" ? t.tunnelFailed
-    : ["REGISTERED", "CONNECTING", "RECONNECTING"].includes(tunnelStatus) ? t.tunnelConnecting : t.tunnelDisconnected;
-  const iconButton = "grid size-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-raised hover:text-fg";
+  const handleOpen = () => {
+    if (tunnelData.url) BrowserOpenURL(tunnelData.url);
+  };
+
+  const isRunning = project.status === "running";
+  // Truthful default: a started process is CONNECTING until an event proves otherwise.
+  const tunnelStatus = isRunning
+    ? tunnelData.status || "CONNECTING"
+    : "DISCONNECTED";
+  const tunnelLabel =
+    tunnelStatus === "CONNECTED"
+      ? t.tunnelConnected
+      : tunnelStatus === "CONNECTING" || tunnelStatus === "RECONNECTING"
+        ? t.tunnelConnecting
+        : tunnelStatus === "FAILED"
+          ? t.tunnelFailed
+          : t.tunnelDisconnected;
+
+  // Process indicator: alive per the port probe, not just "process exists".
+  const serverAlive = isRunning && alive !== false;
+  const serverLabel = !isRunning
+    ? t.serverDown
+    : alive === false
+      ? t.serverNoResponse
+      : t.serverUp;
+  const serverDot = !isRunning
+    ? "DISCONNECTED"
+    : alive === false
+      ? "CONNECTING" // amber: process up, port silent — distinct from tunnel failure
+      : "CONNECTED";
 
   return (
-    <article className={`relative flex min-w-0 flex-col gap-4 rounded-2xl border bg-surface p-4 text-[13px] motion-safe:transition-colors ${isSelected ? "border-accent/60" : "border-line hover:border-line-strong"}`}>
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 flex-[1_1_8rem]">
-          <h3>
-            <button onClick={() => onSelect(id)} className="group flex max-w-full items-center gap-1 text-base font-semibold tracking-tight hover:text-accent after:absolute after:inset-0 after:rounded-2xl" title={name}>
-              <span className="truncate">{name}</span><ChevronRight size={16} className="shrink-0 text-muted group-hover:text-accent" aria-hidden />
-            </button>
-          </h3>
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted">
-            {project.framework && project.framework !== "unknown" && <span className="truncate">{project.framework}</span>}
-            {project.port > 0 && <span>{t.portLabel} <span className="font-mono text-fg">{project.port}</span></span>}
-          </div>
-        </div>
-        <span className={`flex items-center gap-2 text-xs font-medium ${partial || isStarting || isStopping ? "text-warn-fg" : failed || isRunning && alive === false ? "text-bad-fg" : isRunning && alive ? "text-ok-fg" : "text-muted"}`}>
-          <span className="size-2 rounded-full bg-current" />{serverLabel}
-        </span>
-      </header>
-      <div className="flex min-h-11 items-center gap-2 rounded-lg border border-line bg-bg px-3 text-xs text-muted">
-        {local ? <Monitor size={16} aria-hidden /> : <Globe size={16} className={`shrink-0 ${connected ? "text-ok-fg" : ""}`} aria-hidden />}
-        {connected && tunnelData.url ? <>
-          <span title={tunnelData.url} className="min-w-0 flex-1 truncate font-mono text-fg"><span className="sr-only">{tunnelLabel}: </span>{tunnelData.url}</span>
-          <div className="relative -mr-2 flex">
-            <button onClick={handleCopy} title={copied ? t.copied : t.copy} aria-label={`${copied ? t.copied : t.copy} ${t.publicUrlLabel}`} className={iconButton}>
-              {copied ? <Check size={16} className="text-ok-fg" /> : <Copy size={16} />}
-            </button>
-            <button onClick={() => BrowserOpenURL(tunnelData.url)} title={t.open} aria-label={`${t.open} ${t.publicUrlLabel}`} className={iconButton}><ExternalLink size={16} /></button>
-          </div>
-        </> : <span className={tunnelStatus === "FAILED" ? "text-bad-fg" : ""}>{tunnelLabel}</span>}
-      </div>
-      {isRunning && (
-        <div className="flex flex-wrap gap-4 text-xs">
-          {Number.isFinite(project.ramMB) && <div className="flex-[1.6_1_8rem]">
-            <div className="flex flex-wrap justify-between gap-1"><span className="text-muted">RAM</span><span className="font-mono">{project.ramMB}{project.memoryLimitMB > 0 && ` / ${project.memoryLimitMB}`} MB</span></div>
-            {project.memoryLimitMB > 0 && <progress aria-label="RAM" className="mt-2 block h-1 w-full accent-accent" value={project.ramMB} max={project.memoryLimitMB} />}
-          </div>}
-          {Number.isFinite(project.cpuPercent) && <div className="flex-[1_1_5rem]">
-            <div className="flex justify-between gap-1"><span className="text-muted">CPU</span><span className="font-mono">{project.cpuPercent.toFixed(0)}%</span></div>
-            <progress aria-label="CPU" className="mt-2 block h-1 w-full accent-accent" value={project.cpuPercent} max={100} />
-          </div>}
+    <motion.div
+      layout
+      initial={{ opacity: 0, scale: 0.95 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.95 }}
+      onClick={() => onSelect(project.projectID)}
+      className={`relative bg-surface/60 border rounded-xl p-4 backdrop-blur-md cursor-pointer transition-all ${
+        isSelected
+          ? "border-accent shadow-[0_0_15px_rgba(99,102,241,0.1)]"
+          : "border-line hover:border-line-strong"
+      }`}
+    >
+      {/* Health Badges */}
+      {(hasOOM || hasTunnelError) && (
+        <div className="absolute top-2 right-2 flex gap-1">
+          {hasOOM && (
+            <span className="flex items-center gap-1 bg-bad/10 border border-bad/30 rounded-md px-1.5 py-0.5">
+              <AlertTriangle className="w-2.5 h-2.5 text-bad" />
+              <span className="text-[8px] font-bold text-bad font-mono uppercase">OOM</span>
+            </span>
+          )}
+          {hasTunnelError && (
+            <span className="flex items-center gap-1 bg-warn/10 border border-warn/30 rounded-md px-1.5 py-0.5">
+              <WifiOff className="w-2.5 h-2.5 text-warn" />
+              <span className="text-[8px] font-bold text-warn font-mono uppercase">DISCONNECTED</span>
+            </span>
+          )}
         </div>
       )}
-      <div role="status" aria-atomic="true" className="space-y-2 text-xs text-muted empty:hidden [overflow-wrap:anywhere]">
-        {project.needsAttention && <p className="text-warn-fg"><AlertTriangle className="mr-1 inline" size={14} aria-hidden />{project.attentionReason || t.projectNeedsAttention}</p>}
-        {hasOOM && <p className="text-bad-fg">{t.oomBody}</p>}
-        {tunnelStatus === "FAILED" && tunnelData.error && <p className="text-bad-fg">{tunnelData.error}</p>}
-        {connected && copyError && <p className="text-bad-fg">{t.copyFail}</p>}
-        {project.config?.frontend?.autoSync && project.deployment && <p>Vercel · {project.deployment.status}{project.deployment.error && `: ${project.deployment.error}`}</p>}
-        {feedback && (feedback.error || feedback.message || !isRunning) && <p className={feedback.error ? "text-bad-fg" : ""}>
-          <span className="sr-only">{name}: </span>{feedback.error && `${t.statusError}: `}{feedback.message || t.recoveryRequested}
-        </p>}
-        {showRemove && <p className="text-bad-fg">{t.confirmRemoveHint}</p>}
-      </div>
-      <footer className="relative mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-        <label className="flex h-10 cursor-pointer items-center gap-2 font-medium">
-          <input type="checkbox" checked={isSelected} className="size-4 accent-accent" aria-label={t.selectRecovery(name)} onChange={() => onToggleRecovery(id)} />
-          {t.recoveryLabel}
-        </label>
-        <div className="flex flex-wrap items-center gap-1">
-          <button disabled={isStarting || isStopping} onClick={() => active ? onStop(id) : onStart(id)}
-            className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-line px-3 font-medium hover:border-line-strong disabled:opacity-60 ${active ? "hover:bg-bad/10 hover:text-bad-fg" : "bg-raised hover:text-accent"}`}>
-            {isStarting || isStopping ? <LoaderCircle size={15} className="motion-safe:animate-spin" /> : active ? <Square size={12} className="fill-current" /> : <Play size={14} className="fill-current" />}
-            {isStopping ? t.stopping : isStarting ? t.starting : active ? t.stopAction : t.startAction}
-          </button>
-          <button onClick={() => setEditing(true)} aria-label={`${t.editProjectSettings}: ${name}`} title={t.editProjectSettings} className={iconButton}><Pencil size={16} /></button>
-          <button onClick={() => {
-            if (showRemove) onRemove(id);
-            else { setShowRemove(true); setTimeout(() => setShowRemove(false), 3000); }
-          }} aria-label={`${showRemove ? t.confirmRemoveHint : t.removeProject}: ${name}`} title={showRemove ? t.confirmRemoveHint : t.removeProject}
-            className={`${iconButton} hover:text-bad-fg ${showRemove ? "bg-bad/10 text-bad-fg" : ""}`}><Trash2 size={16} /></button>
+
+      {/* Header */}
+      <div className="flex items-start justify-between mb-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm font-bold text-fg truncate">
+            {project.name || t.untitled}
+          </h3>
+          <div className="flex items-center flex-wrap gap-x-3 gap-y-1 mt-1.5">
+            {project.framework !== "unknown" && (
+              <span className="text-[9px] font-bold font-mono uppercase px-1.5 py-0.5 rounded bg-accent/10 text-accent border border-accent/20">
+                {project.framework}
+              </span>
+            )}
+            {/* Two honest indicators: process vs tunnel. */}
+            <StatusDot
+              status={serverDot}
+              label={serverLabel}
+              showLabel={false}
+            />
+            <StatusDot status={tunnelStatus} label={tunnelLabel} showLabel={false} />
+            <span className="font-mono text-[9px] text-muted">
+              {serverLabel} · {tunnelLabel}
+            </span>
+          </div>
+          {tunnelStatus === "FAILED" && tunnelData.error && (
+            <p className="mt-1 truncate text-[9px] font-mono text-bad-fg" title={tunnelData.error}>
+              {tunnelData.error}
+            </p>
+          )}
         </div>
-      </footer>
-      <EditRunModal project={project} open={editing} onClose={() => setEditing(false)} onSaved={onUpdated} />
-    </article>
+      </div>
+
+      {/* Tunnel URL */}
+      {tunnelData.url && (
+        <div className="mb-3 bg-bg/50 border border-line rounded-lg px-2.5 py-1.5 flex items-center gap-2">
+          <span className="text-[10px] font-mono text-muted truncate flex-1">
+            {tunnelData.url}
+          </span>
+          <button onClick={(e) => { e.stopPropagation(); handleCopy(); }} className="shrink-0 cursor-pointer text-faint hover:text-fg transition-colors">
+            <Copy className="w-3 h-3" />
+          </button>
+          <button onClick={(e) => { e.stopPropagation(); handleOpen(); }} className="shrink-0 cursor-pointer text-faint hover:text-accent transition-colors">
+            <ExternalLink className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+
+      {/* Mini Sparklines */}
+      {isRunning && (
+        <div className="grid grid-cols-2 gap-2 mb-3">
+          <div className="h-8 bg-bg/50 rounded-lg overflow-hidden">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={ramHistory}>
+                <defs>
+                  {/* Unique gradient id per card: duplicate SVG ids across
+                      cards resolve to the first one in the DOM. */}
+                  <linearGradient id={`ramGrad-${project.projectID}`} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#6366f1" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <Area type="monotone" dataKey="v" stroke="#6366f1" fill={`url(#ramGrad-${project.projectID})`} strokeWidth={1} isAnimationActive={false} dot={false} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="h-8 bg-bg/50 rounded-lg overflow-hidden">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={cpuHistory}>
+                <defs>
+                  <linearGradient id={`cpuGrad-${project.projectID}`} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <Area type="monotone" dataKey="v" stroke="#10b981" fill={`url(#cpuGrad-${project.projectID})`} strokeWidth={1} isAnimationActive={false} dot={false} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
+
+      {/* Status bar */}
+      <div className="flex items-center justify-between text-[9px] font-mono text-faint mb-3">
+        <span>{t.portLabel} :{project.port}</span>
+        <span className="text-accent">
+          {isRunning ? `${project.ramMB}MB / ${project.cpuPercent.toFixed(0)}% CPU` : t.statusStopped}
+        </span>
+      </div>
+
+      {/* Actions */}
+      <div className="flex gap-2">
+        {isRunning ? (
+          <button
+            onClick={(e) => { e.stopPropagation(); onStop(project.projectID); setHasOOM(false); setHasTunnelError(false); }}
+            className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-bad/10 hover:bg-bad/20 border border-bad/20 rounded-lg text-[10px] font-bold font-mono text-bad transition-all cursor-pointer"
+          >
+            <Square className="w-3 h-3 fill-current" />
+            STOP
+          </button>
+        ) : (
+          <button
+            onClick={(e) => { e.stopPropagation(); onStart(project.projectID); }}
+            className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-ok/10 hover:bg-ok/20 border border-ok/20 rounded-lg text-[10px] font-bold font-mono text-ok transition-all cursor-pointer"
+          >
+            <Play className="w-3 h-3 fill-current" />
+            START
+          </button>
+        )}
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            setEditing(true);
+          }}
+          aria-label={`Edit settings for ${project.name || "project"}`}
+          title="Edit settings"
+          className="min-w-[44px] cursor-pointer rounded-lg border border-line bg-transparent px-3 py-2 font-mono text-[10px] font-bold text-faint transition-all hover:border-line-strong hover:text-muted"
+        >
+          <Pencil className="h-3 w-3" aria-hidden />
+        </button>
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            if (showRemove) {
+              onRemove(project.projectID);
+            } else {
+              setShowRemove(true);
+              setTimeout(() => setShowRemove(false), 3000);
+            }
+          }}
+          aria-label={showRemove ? `Confirm remove ${project.name || "project"}` : `Remove ${project.name || "project"}`}
+          title={showRemove ? "Klik lagi untuk konfirmasi" : "Hapus proyek"}
+          className={`min-w-[44px] cursor-pointer rounded-lg border px-3 py-2 font-mono text-[10px] font-bold transition-all ${
+            showRemove
+              ? "border-bad/40 bg-bad/20 text-bad"
+              : "border-line bg-transparent text-faint hover:border-line-strong hover:text-muted"
+          }`}
+        >
+          <Trash2 className="h-3 w-3" aria-hidden />
+        </button>
+      </div>
+
+      <EditRunModal
+        project={project}
+        open={editing}
+        onClose={() => setEditing(false)}
+        onSaved={onUpdated}
+      />
+    </motion.div>
   );
 };
 

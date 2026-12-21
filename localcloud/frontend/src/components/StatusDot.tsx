@@ -10,23 +10,23 @@ interface StatusDotProps {
 
 const COLORS: Record<string, { dot: string; ring: string; text: string }> = {
   CONNECTED: {
-    dot: "bg-ok",
-    ring: "border-ok/40 motion-safe:animate-[ping_800ms_ease-out_1]",
+    dot: "bg-emerald-500",
+    ring: "border-emerald-500/30 animate-ping",
     text: "text-ok-fg",
   },
   CONNECTING: {
-    dot: "bg-warn",
-    ring: "border-warn/40 motion-safe:animate-[ping_1.5s_ease-out_infinite]",
+    dot: "bg-amber-500 animate-pulse",
+    ring: "border-amber-500/30 animate-ping",
     text: "text-warn-fg",
   },
   RECONNECTING: {
-    dot: "bg-warn",
-    ring: "border-warn/40 motion-safe:animate-[ping_1.5s_ease-out_infinite]",
+    dot: "bg-amber-500 animate-pulse",
+    ring: "border-amber-500/30 animate-ping",
     text: "text-warn-fg",
   },
   FAILED: {
-    dot: "bg-bad",
-    ring: "border-bad/40",
+    dot: "bg-red-500",
+    ring: "border-red-500/30 animate-ping",
     text: "text-bad-fg",
   },
 };
@@ -35,31 +35,30 @@ export const StatusDot: React.FC<StatusDotProps> = ({ status, label, showLabel =
   // Color-only status fails WCAG; the label carries the meaning.
   const styles =
     COLORS[status] ?? {
-      dot: "bg-faint",
+      dot: "bg-gray-600",
       ring: "",
       text: "text-muted",
     };
   const text = label ?? status;
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2" id="status-dot-container">
       <span
         role="img"
         aria-label={text}
         title={text}
-        className="relative flex size-2 shrink-0"
+        className="relative flex h-2.5 w-2.5"
       >
         <span
-          key={status}
           className={`absolute inline-flex h-full w-full rounded-full border-2 ${styles.ring}`}
         />
         <span
-          className={`relative inline-flex rounded-full size-2 ${styles.dot}`}
+          className={`relative inline-flex rounded-full h-2.5 w-2.5 ${styles.dot}`}
         />
       </span>
       {showLabel && (
         <span
-          className={`text-xs font-medium ${styles.text}`}
+          className={`font-mono text-xs font-semibold uppercase tracking-wider ${styles.text}`}
         >
           {text}
         </span>

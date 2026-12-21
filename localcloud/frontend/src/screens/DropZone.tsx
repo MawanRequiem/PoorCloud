@@ -1,9 +1,11 @@
 import { useState, useCallback, useEffect } from "react";
 import { motion } from "framer-motion";
-import { FolderOpen, FolderPlus, AlertCircle, Download, Loader2, RefreshCw } from "lucide-react";
+import { FolderOpen, FolderPlus, AlertCircle, Download, Loader2 } from "lucide-react";
 import { ScanProject, DownloadBunPortable, PickDirectory } from "../../wailsjs/go/main/App";
 import { EventsOn, OnFileDrop, OnFileDropOff } from "../../wailsjs/runtime/runtime";
-import { useLang, useT } from "../i18n";
+import { pushToast } from "../lib/toast";
+import logo from "../assets/images/logo-universal.png";
+import { useT } from "../i18n";
 
 interface ScanResult {
   name: string;
@@ -23,7 +25,6 @@ interface DropZoneProps {
 
 export function DropZone({ onScanned }: DropZoneProps) {
   const t = useT();
-  const { lang } = useLang();
   const [path, setPath] = useState("");
   const [error, setError] = useState("");
   const [shaking, setShaking] = useState(false);
@@ -116,10 +117,7 @@ export function DropZone({ onScanned }: DropZoneProps) {
 
   return (
     <div className="w-full flex flex-col items-center gap-5 select-none">
-      <div className="w-full">
-        <h2 className="text-[26px] font-semibold tracking-tight">{t.addProject}</h2>
-        <p className="mt-1 text-sm text-muted">{lang === "id" ? "Pilih folder berisi package.json. Periksa pengaturan sebelum menjalankan proyek." : "Choose a folder containing package.json. Review settings before anything runs."}</p>
-      </div>
+      {/* Drop Zone */}
       <motion.div
         animate={shaking ? { x: [0, -10, 10, -10, 10, 0] } : {}}
         transition={{ duration: 0.4, ease: "easeInOut" }}
@@ -134,39 +132,73 @@ export function DropZone({ onScanned }: DropZoneProps) {
           setDragActive(false);
         }}
         style={{ "--wails-drop-target": "drop" } as React.CSSProperties}
-        className={`group w-full border border-dashed rounded-xl px-4 py-8 transition-colors flex flex-col items-center gap-4 ${
+        className={`w-full border-2 border-dashed rounded-xl p-8 transition-colors duration-200 flex flex-col items-center gap-4 ${
           error
             ? "border-bad bg-bad/5"
             : dragActive
             ? "border-accent bg-accent/10"
-            : "border-line-strong hover:border-accent bg-bg"
+            : "border-line hover:border-accent/50 bg-surface/40"
         }`}
       >
-        <div aria-hidden className="relative grid h-14 w-20 place-items-center text-accent pointer-events-none">
-          <span className={`absolute h-10 w-14 rounded-lg border border-accent/40 bg-accent/10 motion-safe:transition-transform ${dragActive ? "-rotate-12 -translate-x-2" : "-rotate-6 motion-safe:group-hover:-rotate-12"}`} />
-          <span className="relative grid h-10 w-14 translate-x-1 translate-y-1 place-items-center rounded-lg border border-accent/50 bg-surface motion-safe:transition-transform motion-safe:group-hover:rotate-6">
-            <FolderOpen size={24} />
-          </span>
+        <div className="w-12 h-12 rounded-xl bg-accent/10 border border-accent/20 flex items-center justify-center">
+          <FolderOpen className="w-6 h-6 text-accent" />
         </div>
-        <p className="text-center text-base font-semibold tracking-tight">{t.dropHere}</p>
-        <button onClick={handleBrowse} disabled={scanning} aria-label={lang === "id" ? t.browse : "Browse for folder"}
-          className="flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-accent px-5 text-sm font-semibold text-on-accent hover:bg-accent-strong disabled:opacity-50">
-          <FolderPlus size={16} aria-hidden /> {t.browse}
-        </button>
-      </motion.div>
-      <div className="w-full">
-        <label htmlFor="project-path" className="mb-2 block text-xs font-medium text-muted first-letter:uppercase">{t.orTypePath}</label>
-        <form onSubmit={e => { e.preventDefault(); if (!scanning) handleScan(path); }} className="flex gap-2">
-          <input id="project-path" type="text" value={path} onChange={e => setPath(e.target.value)} placeholder={t.pathPlaceholder}
-            aria-label={lang === "id" ? "Lokasi folder proyek" : "Project folder path"}
-            className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-bg px-3 font-mono text-[13px] text-fg placeholder:text-muted focus:border-accent" />
-          <button disabled={scanning} className="flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-line bg-raised px-4 text-sm font-medium hover:border-accent disabled:opacity-50">
-            {scanning && <Loader2 size={16} className="motion-safe:animate-spin text-accent" aria-hidden />}
+
+        <div className="text-center">
+          <p className="text-sm font-medium text-fg">
+            {t.dropHere}
+          </p>
+          <p className="text-[11px] text-muted mt-1 font-mono">
+            {t.orTypePath}
+          </p>
+        </div>
+
+        <div className="w-full flex gap-2">
+          <input
+            type="text"
+            value={path}
+            onChange={(e) => setPath(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleScan(path)}
+            placeholder={t.pathPlaceholder}
+            aria-label="Project folder path"
+            className="flex-1 bg-surface border border-line rounded-lg px-4 py-2.5 text-xs font-mono text-fg placeholder-faint outline-none focus:border-accent transition-colors"
+          />
+          <button
+            onClick={handleBrowse}
+            disabled={scanning}
+            aria-label="Browse for folder"
+            title="Browse for folder"
+            className="px-3 py-2.5 bg-transparent hover:bg-accent/10 border border-line hover:border-accent/50 active:scale-[0.98] rounded-lg text-muted transition-all cursor-pointer disabled:opacity-50 min-w-[44px]"
+          >
+            <FolderPlus className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => handleScan(path)}
+            disabled={scanning}
+            className="px-5 py-2.5 bg-accent hover:bg-accent-strong active:scale-[0.98] rounded-lg text-xs font-bold font-mono tracking-wide text-white transition-all cursor-pointer disabled:opacity-50"
+          >
             {scanning ? t.scanning : t.scanBtn}
           </button>
-        </form>
-        {error && <p role="alert" className="mt-3 flex items-start gap-2 text-[13px] text-bad-fg [overflow-wrap:anywhere]"><AlertCircle size={16} className="mt-0.5 shrink-0" />{error}</p>}
-      </div>
+        </div>
+
+        {scanning && (
+          <div className="flex items-center gap-2 text-xs text-muted font-mono">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
+            {t.scanning}
+          </div>
+        )}
+
+        {error && (
+          <motion.p
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="text-xs text-bad font-mono flex items-center gap-1.5"
+          >
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            {error}
+          </motion.p>
+        )}
+      </motion.div>
 
       {/* Runtime Warning Banner */}
       {lastScan && !lastScan.hasNode && !lastScan.hasBun && (
@@ -180,36 +212,26 @@ export function DropZone({ onScanned }: DropZoneProps) {
             <p className="text-sm font-semibold text-warn-fg">
               {t.runtimeMissing}
             </p>
-            <p className="text-[13px] text-warn-fg mt-1">
+            <p className="text-[11px] text-warn/80 mt-1 font-mono">
               {t.runtimeMissingBody}
             </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                onClick={handleDownloadBun}
-                disabled={downloadingBun}
-                className="flex items-center gap-2 px-4 h-10 bg-warn/20 hover:bg-warn/30 border border-warn/40 rounded-lg text-xs font-bold text-warn-fg transition-all cursor-pointer disabled:opacity-50"
-              >
-                {downloadingBun ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" />
-                    {t.downloading} {bunProgress}%
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-3.5 h-3.5" />
-                    {t.downloadBun}
-                  </>
-                )}
-              </button>
-              <button
-                onClick={() => path && handleScan(path)}
-                disabled={downloadingBun || scanning}
-                className="flex items-center gap-1.5 px-3 h-10 bg-surface hover:bg-line/40 border border-line rounded-lg text-xs font-medium text-muted transition-all cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                {t.retry}
-              </button>
-            </div>
+            <button
+              onClick={handleDownloadBun}
+              disabled={downloadingBun}
+              className="mt-3 flex items-center gap-2 px-4 py-2 bg-warn/20 hover:bg-warn/30 border border-warn/40 rounded-lg text-xs font-bold text-warn-fg transition-all cursor-pointer disabled:opacity-50"
+            >
+              {downloadingBun ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  {t.downloading} {bunProgress}%
+                </>
+              ) : (
+                <>
+                  <Download className="w-3.5 h-3.5" />
+                  {t.downloadBun}
+                </>
+              )}
+            </button>
           </div>
         </motion.div>
       )}

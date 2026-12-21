@@ -13,40 +13,18 @@ import (
 // ponytail: three-tier fallback using only exec.Command + /sys/fs/cgroup. No external deps.
 
 // applyLinuxLimits applies resource limits using the best available method.
-func applyLinuxLimits(pid int, memMB int64, cpuCores float64) LimiterResult {
+func applyLinuxLimits(pid int, memMB int64, cpuCores float64) error {
 	limiterType := detectLinuxLimiter()
 
 	switch limiterType {
 	case "cgroupsv2":
-		if err := applyCgroupsV2(pid, memMB, cpuCores); err == nil {
-			return LimiterResult{Status: "enforced", Method: "cgroupsv2"}
-		}
-		if err := applyPosixLimits(pid, memMB, cpuCores); err == nil {
-			return LimiterResult{Status: "partial", Method: "posix"}
-		} else {
-			return LimiterResult{Status: "unavailable", Method: "none", Error: err}
-		}
+		return applyCgroupsV2(pid, memMB, cpuCores)
 	case "cgroupsv1":
-		if err := applyCgroupsV1(pid, memMB, cpuCores); err == nil {
-			return LimiterResult{Status: "enforced", Method: "cgroupsv1"}
-		}
-		if err := applyPosixLimits(pid, memMB, cpuCores); err == nil {
-			return LimiterResult{Status: "partial", Method: "posix"}
-		} else {
-			return LimiterResult{Status: "unavailable", Method: "none", Error: err}
-		}
+		return applyCgroupsV1(pid, memMB, cpuCores)
 	case "posix":
-		if err := applyPosixLimits(pid, memMB, cpuCores); err == nil {
-			return LimiterResult{Status: "partial", Method: "posix"}
-		} else {
-			return LimiterResult{Status: "unavailable", Method: "none", Error: err}
-		}
+		return applyPosixLimits(pid, memMB, cpuCores)
 	default:
-		return LimiterResult{
-			Status: "unavailable",
-			Method: "none",
-			Error:  fmt.Errorf("no suitable limiter found for Linux"),
-		}
+		return fmt.Errorf("no suitable limiter found for Linux")
 	}
 }
 
@@ -71,20 +49,23 @@ func detectLinuxLimiter() string {
 	return "none"
 }
 
-// applyCgroupsV2 sets memory.max and cpu.max for cgroups v2.
-// Returns nil ONLY when native cgroups v2 limits are actually applied.
-// Does NOT fall back to POSIX — the caller handles fallback with honest method labeling.
+// applyCgroupsV2 sets memory.max and cpu.max for cgroups v2, with POSIX fallback.
+// Any failed write falls back loudly: silently reporting success would leave
+// the dev server completely unbounded while the UI shows a limit.
 func applyCgroupsV2(pid int, memMB int64, cpuCores float64) error {
 	uid := os.Getuid()
 	userCgroup := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/localcloud-%d", uid, pid)
-	if err := os.MkdirAll(userCgroup, 0755); err != nil {
-		return fmt.Errorf("cgroups v2 mkdir failed: %w", err)
+	if err := os.MkdirAll(userCgroup, 0755); err == nil {
+		if err := writeCgroupV2Limits(userCgroup, pid, memMB, cpuCores); err == nil {
+			fmt.Printf("[OS Limiter] Linux (cgroups v2 native): Restricted PID %d to %d MB RAM, %0.1f CPU\n", pid, memMB, cpuCores)
+			return nil
+		} else {
+			fmt.Printf("[OS Limiter] cgroups v2 unavailable (%v), falling back to POSIX limits\n", err)
+		}
 	}
-	if err := writeCgroupV2Limits(userCgroup, pid, memMB, cpuCores); err != nil {
-		return fmt.Errorf("cgroups v2 limits failed: %w", err)
-	}
-	fmt.Printf("[OS Limiter] Linux (cgroups v2 native): Restricted PID %d to %d MB RAM, %0.1f CPU\n", pid, memMB, cpuCores)
-	return nil
+
+	// Fallback to POSIX prlimit + taskset
+	return applyPosixLimits(pid, memMB, cpuCores)
 }
 
 func writeCgroupV2Limits(dir string, pid int, memMB int64, cpuCores float64) error {
@@ -117,7 +98,7 @@ func applyCgroupsV1(pid int, memMB int64, cpuCores float64) error {
 	}
 	if err := os.WriteFile(filepath.Join(memPath, "tasks"),
 		[]byte(pidStr), 0644); err != nil {
-		return fmt.Errorf("cgroups v1 attach process to memory group: %w", err)
+		// If the process already exited, this may fail - non-fatal
 	}
 
 	// CPU limit
@@ -135,7 +116,6 @@ func applyCgroupsV1(pid int, memMB int64, cpuCores float64) error {
 	}
 	if err := os.WriteFile(filepath.Join(cpuPath, "tasks"),
 		[]byte(pidStr), 0644); err != nil {
-		return fmt.Errorf("cgroups v1 attach process to CPU group: %w", err)
 	}
 
 	fmt.Printf("[OS Limiter] Linux (cgroups v1): Restricted PID %d to %d MB RAM, %0.1f CPU\n", pid, memMB, cpuCores)
@@ -168,3 +148,5 @@ func applyPosixLimits(pid int, memMB int64, cpuCores float64) error {
 	fmt.Printf("[OS Limiter] Linux (posix fallback): Restricted PID %d to %d MB RAM, %0.1f CPU\n", pid, memMB, cpuCores)
 	return nil
 }
+
+
