@@ -355,6 +355,13 @@ func resolveDeferredLinks(targetDir string, links []deferredLink) error {
 	cleanTargetDir := filepath.Clean(targetDir)
 	expectedPrefix := cleanTargetDir + string(filepath.Separator)
 
+	// Some archives omit directories containing only symlinks. Create the
+	// parents before installing any links so mkdir cannot follow those links.
+	for _, link := range links {
+		if err := os.MkdirAll(filepath.Dir(link.linkPath), 0755); err != nil {
+			return fmt.Errorf("create symlink parent: %w", err)
+		}
+	}
 	for _, link := range links {
 		// Reject absolute symlinks
 		if strings.HasPrefix(link.linkTarget, "/") || strings.HasPrefix(link.linkTarget, "\\") || strings.Contains(link.linkTarget, ":") {
@@ -375,7 +382,6 @@ func resolveDeferredLinks(targetDir string, links []deferredLink) error {
 			return fmt.Errorf("symlink %q targets non-existent file %q: %w", link.linkPath, resolvedTarget, err)
 		}
 
-		_ = os.Remove(link.linkPath)
 		if err := os.Symlink(filepath.FromSlash(link.linkTarget), link.linkPath); err != nil {
 			// On Windows without Developer Mode / SeCreateSymbolicLinkPrivilege, report error
 			return fmt.Errorf("create symlink %s -> %s: %w", link.linkPath, link.linkTarget, err)

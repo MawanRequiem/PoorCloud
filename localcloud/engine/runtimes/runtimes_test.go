@@ -311,6 +311,26 @@ func TestArchiveExtractionSymlinkEscapeGuard(t *testing.T) {
 	}
 }
 
+func TestArchiveExtractionSymlinkOnlyDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows symlink creation requires Developer Mode or elevated privileges")
+	}
+	archive := filepath.Join(t.TempDir(), "fixture.tar.gz")
+	data := createTarGzFixture(t, map[string]string{"root/a/terminal": "terminal info"}, map[string]string{"root/1/terminal": "../a/terminal"})
+	if err := os.WriteFile(archive, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	entry := &CatalogEntry{Format: "tar.gz", StripComponents: 1, MaxFileCount: 2, MaxExtractedBytes: 1024}
+	if err := ExtractArchive(t.Context(), entry, archive, root); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "1", "terminal"))
+	if err != nil || string(got) != "terminal info" {
+		t.Fatalf("symlink contents = %q, %v", got, err)
+	}
+}
+
 func TestArchiveDecompressionBombGuard(t *testing.T) {
 	bombTar := createTarGzFixture(t, map[string]string{
 		"root/big.txt": strings.Repeat("A", 10000),
