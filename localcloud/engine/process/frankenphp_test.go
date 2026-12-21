@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,11 @@ import (
 
 func phpFixture(t *testing.T) FrankenPHPRequest {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), "site with spaces and \"quotes\"")
+	name := "site with spaces"
+	if runtime.GOOS != "windows" {
+		name += " and \"quotes\""
+	}
+	root := filepath.Join(t.TempDir(), name)
 	if err := os.MkdirAll(filepath.Join(root, "public"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +86,32 @@ func TestCommandCleanupOnRejectedStart(t *testing.T) {
 			}
 			if calls != 1 {
 				t.Fatalf("cleanup calls: %d", calls)
+			}
+		})
+	}
+}
+
+func TestPHPPlatformConstraintRanges(t *testing.T) {
+	for _, test := range []struct {
+		version, constraint string
+		match, invalid      bool
+	}{
+		{"8.5.11", "^8.2|^8.3|^8.4|^8.5", true, false},
+		{"20031129", "*", true, false},
+		{"20031129", "* | >=1.0", true, false},
+		{"20031129", "* | dev-main", false, true},
+		{"8.6.99", "8.2 - 8.6", true, false},
+		{"8.7.0", "8.2 - 8.6", false, false},
+		{"8.6.1", "8.2 - 8.6.0", false, false},
+		{"8.6.0", "8.2 - 8.6.0", true, false},
+		{"8.1.99", "8.2 - 8.6", false, false},
+		{"8.5.11", "^8.5 ||| ^9.0", false, true},
+		{"8.5.11", "^8.5 | dev-main", false, true},
+	} {
+		t.Run(test.version+"/"+test.constraint, func(t *testing.T) {
+			got, err := phpConstraintMatches(test.version, test.constraint)
+			if got != test.match || (err != nil) != test.invalid {
+				t.Fatalf("matched=%v err=%v", got, err)
 			}
 		})
 	}

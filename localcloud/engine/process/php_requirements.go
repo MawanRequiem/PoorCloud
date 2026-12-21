@@ -151,19 +151,32 @@ func phpVersionNumber(v string) (int64, int, error) {
 }
 
 // A deliberately bounded Composer subset: stable numeric comparisons, caret,
-// tilde, wildcard, AND and OR. Reject aliases, dev/stability flags and ambiguous
+// tilde, wildcard, hyphen ranges, AND and OR. Reject aliases, dev/stability flags and ambiguous
 // forms instead of guessing. Parse every branch even when an earlier OR matches.
 func phpConstraintMatches(version, constraint string) (bool, error) {
-	actual, _, err := phpVersionNumber(version)
-	if err != nil {
-		return false, err
-	}
+	actual, _, versionErr := phpVersionNumber(version)
 	if len(constraint) > 512 {
 		return false, fmt.Errorf("constraint too long")
 	}
 	matched := false
-	for _, branch := range strings.Split(constraint, "||") {
-		terms := strings.Fields(strings.ReplaceAll(branch, ",", " "))
+	for branch := range strings.SplitSeq(strings.ReplaceAll(constraint, "||", "|"), "|") {
+		terms := strings.Fields(branch)
+		if len(terms) == 3 && terms[1] == "-" {
+			lower, _, lowErr := phpVersionNumber(terms[0])
+			upper, parts, highErr := phpVersionNumber(terms[2])
+			if lowErr != nil || highErr != nil {
+				return false, fmt.Errorf("invalid hyphen range")
+			}
+			switch parts {
+			case 1:
+				upper += 100000000 - 1
+			case 2:
+				upper += 10000 - 1
+			}
+			matched = matched || versionErr == nil && actual >= lower && actual <= upper
+			continue
+		}
+		terms = strings.Fields(strings.ReplaceAll(branch, ",", " "))
 		if len(terms) == 0 {
 			return false, fmt.Errorf("empty constraint")
 		}
@@ -172,6 +185,7 @@ func phpConstraintMatches(version, constraint string) (bool, error) {
 			if term == "*" {
 				continue
 			}
+			ok = ok && versionErr == nil
 			if strings.HasSuffix(term, ".*") {
 				base := strings.TrimSuffix(term, ".*")
 				v, parts, err := phpVersionNumber(base)
@@ -222,6 +236,9 @@ func phpConstraintMatches(version, constraint string) (bool, error) {
 			}
 		}
 		matched = matched || ok
+	}
+	if !matched && versionErr != nil {
+		return false, versionErr
 	}
 	return matched, nil
 }

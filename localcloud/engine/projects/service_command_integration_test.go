@@ -424,6 +424,37 @@ func TestR03MissingPythonModuleFails(t *testing.T) {
 	}
 }
 
+// Set POORCLOUD_TEST_LARAVEL to a prepared fixture with a /health route that
+// reports its actual Laravel environment and debug setting. No Composer runs here.
+func TestHostedLaravelLifecycle(t *testing.T) {
+	root := os.Getenv("POORCLOUD_TEST_LARAVEL")
+	if root == "" {
+		t.Skip("requires prepared Laravel fixture and verified FrankenPHP on PATH")
+	}
+	storage := r04Reset(t)
+	service := r03Service(root, ServiceRuntimePHP, ServiceRoleWeb, r03FreePort(t))
+	service.Recipe = &RecipeConfig{ID: "php", PHPDocumentRoot: "public", PHPEntryPoint: "index.php"}
+	service.Health = HealthConfig{Path: "/health", ExpectedStatus: 200, StartupSeconds: 5}
+	service.EnvBindings = map[string]string{"APP_ENV": "local", "APP_DEBUG": "true"}
+	id := r04Register(t, ProjectConfig{Run: processRunConfig(root), Services: []ServiceConfig{service}})
+	for range 2 {
+		if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+			t.Fatalf("start Laravel: %v; logs: %v", err, process.GetServiceLogs(id, service.ServiceID))
+		}
+		if got := r04Get(t, serviceURL(service)+"/health", http.StatusOK); got != `{"environment":"production","debug":false}` {
+			t.Fatalf("Laravel route returned %q", got)
+		}
+		r04Get(t, serviceURL(service)+"/.env", http.StatusNotFound)
+		if err := StopApplication(id); err != nil {
+			t.Fatal(err)
+		}
+		entries, err := os.ReadDir(filepath.Join(storage, "php-runs"))
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("private PHP run directories remain: %v, %v", entries, err)
+		}
+	}
+}
+
 func r03WriteJSONManifest(t *testing.T, root string, manifest map[string]interface{}) {
 	t.Helper()
 	data, err := json.MarshalIndent(manifest, "", "  ")
