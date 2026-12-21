@@ -375,7 +375,9 @@ func TestManagerInstallLifecycleAndActivation(t *testing.T) {
 	}
 
 	// Register in StaticCatalog for the test
+	previous := StaticCatalog
 	StaticCatalog = append(StaticCatalog, mockEntry)
+	t.Cleanup(func() { StaticCatalog = previous })
 
 	storageDir := t.TempDir()
 	mgr, err := NewManager(storageDir)
@@ -433,8 +435,34 @@ func TestManagerInstallLifecycleAndActivation(t *testing.T) {
 		t.Fatalf("expected in-use removal rejection, got: %v", err)
 	}
 
-	// Release lease
+	// Simulate a publisher replacing an asset at the same version.
+	entry, err := LookupCatalog(catalogID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveBytes = createTarGzFixture(t, map[string]string{
+		"mock-1.0.0/" + execName: scriptContent,
+		"mock-1.0.0/README.txt":   "replacement documentation",
+	}, nil)
+	digest := sha256.Sum256(archiveBytes)
+	entry.ExpectedSHA256 = hex.EncodeToString(digest[:])
+	if _, err := mgr.InstallRuntime(context.Background(), catalogID); err == nil {
+		t.Fatal("replacement allowed while leased")
+	}
 	lease.Release()
+	// A newly verified archive replaces the obsolete receipt without changing project selections.
+	replacement, err := mgr.InstallRuntime(context.Background(), catalogID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replacement.SHA256 != entry.ExpectedSHA256 {
+		t.Fatal("replacement receipt still references the old asset")
+	}
+	newLease, err := mgr.AcquireRuntimeLease(catalogID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newLease.Release()
 
 	// Removal should now succeed
 	if err := mgr.RemoveManagedRuntime(catalogID); err != nil {
@@ -444,6 +472,24 @@ func TestManagerInstallLifecycleAndActivation(t *testing.T) {
 	// Lease acquisition on removed runtime should fail
 	if _, err := mgr.AcquireRuntimeLease(catalogID); err == nil || !strings.Contains(err.Error(), "runtime_missing") {
 		t.Fatalf("expected runtime_missing error, got: %v", err)
+	}
+}
+
+func TestRemoveRuntimeRejectsUnknownPath(t *testing.T) {
+	root := t.TempDir()
+	mgr, err := NewManager(filepath.Join(root, "runtimes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(root, "outside")
+	if err := os.Mkdir(outside, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.RemoveManagedRuntime("../outside"); err == nil {
+		t.Fatal("unknown runtime path accepted")
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -91,8 +91,9 @@ func PrepareFrankenPHP(ctx context.Context, req FrankenPHPRequest) (*PreparedFra
 	}
 	// Expand this deliberately only after validating directives against the
 	// replacement release. A different system binary is not silently accepted.
-	if !strings.HasPrefix(version, "FrankenPHP v1.12.7 PHP 8.5.10 Caddy v2.11.4 ") {
-		return nil, fmt.Errorf("unsupported FrankenPHP binary; select verified 1.12.7 (PHP 8.5.10, Caddy 2.11.4)")
+	if !strings.HasPrefix(version, "FrankenPHP v1.12.7 PHP 8.5.11 Caddy v2.11.7 ") &&
+		!strings.HasPrefix(version, "FrankenPHP v1.12.7 PHP 8.5.10 Caddy v2.11.4 ") {
+		return nil, fmt.Errorf("unsupported FrankenPHP binary; select verified 1.12.7 (PHP 8.5.11, Caddy 2.11.7)")
 	}
 	if err := checkPHPRequirements(ctx, p, req); err != nil {
 		return nil, err

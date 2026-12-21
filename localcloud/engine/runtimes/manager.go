@@ -141,6 +141,13 @@ func (m *Manager) InstallRuntime(ctx context.Context, catalogID string) (*Instal
 		}
 	}
 
+	m.mu.RLock()
+	inUse := m.leases[catalogID] > 0
+	m.mu.RUnlock()
+	if inUse {
+		return nil, fmt.Errorf("runtime %s is in use; cannot replace", catalogID)
+	}
+
 	// 2. Create unique private staging directory
 	randBytes := make([]byte, 6)
 	_, _ = rand.Read(randBytes)
@@ -225,18 +232,35 @@ func (m *Manager) InstallRuntime(ctx context.Context, catalogID string) (*Instal
 		return nil, fmt.Errorf("write installation receipt: %w", err)
 	}
 
-	// 8. Atomic activation: rename extractDir to destDir
-	_ = os.Remove(archivePath) // Free archive space before rename
+	// 8. Activate only verified bytes, excluding new leases during replacement.
+	_ = os.Remove(archivePath)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if m.leases[catalogID] > 0 {
+		return nil, fmt.Errorf("runtime %s is in use; cannot replace", catalogID)
+	}
+	backup := ""
+	if _, err := os.Lstat(destDir); err == nil {
+		backup = filepath.Join(m.storageDir, ".retired-"+filepath.Base(stageDir))
+		if err := os.Rename(destDir, backup); err != nil {
+			return nil, fmt.Errorf("retire obsolete runtime: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
 	if err := os.Rename(extractDir, destDir); err != nil {
-		// If rename fails (e.g. cross-device or directory exists), attempt fallback
-		if _, statErr := os.Stat(destDir); statErr == nil {
-			// Another process completed install
-			existing, readErr := m.readReceipt(destDir)
-			if readErr == nil && existing != nil {
-				return existing, nil
+		if backup != "" {
+			if restoreErr := os.Rename(backup, destDir); restoreErr != nil {
+				return nil, fmt.Errorf("activate runtime: %w; previous installation retained at %s: %v", err, backup, restoreErr)
 			}
 		}
 		return nil, fmt.Errorf("activate runtime installation: %w", err)
+	}
+	if backup != "" {
+		_ = os.RemoveAll(backup)
 	}
 
 	return receipt, nil
@@ -373,6 +397,12 @@ func (m *Manager) releaseLease(catalogID string) {
 
 // RemoveManagedRuntime removes an installed runtime. Rejects removal if active leases exist.
 func (m *Manager) RemoveManagedRuntime(catalogID string) error {
+	if _, err := LookupCatalog(catalogID); err != nil {
+		return err
+	}
+	lock := m.getInstallLock(catalogID)
+	lock.Lock()
+	defer lock.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 

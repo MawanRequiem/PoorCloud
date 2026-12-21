@@ -253,7 +253,7 @@ var StaticCatalog = []CatalogEntry{
 	},
 
 	// FrankenPHP v1.12.7: official release API asset digest verified against
-	// downloaded linux-x86_64 bytes on 2026-09-15. Static musl distribution.
+	// downloaded linux-x86_64 replacement bytes. Static musl distribution.
 	// https://github.com/php/frankenphp/releases/tag/v1.12.7
 	{
 		ID:                     "frankenphp-1.12.7-linux-x64",
@@ -268,11 +268,11 @@ var StaticCatalog = []CatalogEntry{
 		MaxCompressedBytes:     180 * 1024 * 1024,
 		MaxExtractedBytes:      180 * 1024 * 1024,
 		MaxFileCount:           1,
-		ExpectedSHA256:         "323bc1c1a116cbc15ad525c972c845d525d23808e19cb94fb423d252b207c086",
+		ExpectedSHA256:         "82c2bb1576c8e472d28e8c03e2bed37dccb626e231c382330e677d7d165979ae",
 		RelativeExecutable:     "frankenphp",
 		ProbeArgv:              []string{"version"},
-		ExpectedVersionPattern: `^FrankenPHP v1\.12\.7 PHP 8\.5\.10 Caddy v2\.11\.4(?:\s|$)`,
-		VerifiedDate:           "2026-09-15",
+		ExpectedVersionPattern: `^FrankenPHP v1\.12\.7 PHP 8\.5\.11 Caddy v2\.11\.7(?:\s|$)`,
+		VerifiedDate:           "2026-12-21",
 	},
 
 	// --- Astral Python Standalone 3.12.7 ---
