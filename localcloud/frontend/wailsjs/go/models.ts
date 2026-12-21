@@ -416,6 +416,7 @@ export namespace core {
 	    cpuCores: number;
 	    os: string;
 	    arch: string;
+	    appVersion: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new SystemInfo(source);
@@ -427,6 +428,7 @@ export namespace core {
 	        this.cpuCores = source["cpuCores"];
 	        this.os = source["os"];
 	        this.arch = source["arch"];
+	        this.appVersion = source["appVersion"];
 	    }
 	}
 	export class UpdateState {

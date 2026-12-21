@@ -3,7 +3,7 @@ import { useRecovery } from "./lib/useRecovery";
 import { canNavigate } from "./lib/useUnsavedNavigation";
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
 import { Sidebar } from "./components/Sidebar";
-import { Settings } from "./screens/Settings";
+import { Settings, autoUpdateCheckKey } from "./screens/Settings";
 import { Infrastructure } from "./screens/Infrastructure";
 import { VaultAlerts } from "./screens/VaultAlerts";
 import { AddProjectModal } from "./components/AddProjectModal";
@@ -79,8 +79,9 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (localStorage.getItem(autoUpdateCheckKey) === "false") return;
     let active = true;
-    (startupUpdate.current ??= Promise.resolve().then(CheckUpdates)).then(state => {
+    (startupUpdate.current ??= Promise.resolve().then(() => CheckUpdates())).then(state => {
       if (!active) return;
       setDiscoveredUpdate(state);
       if (state.manifest) {

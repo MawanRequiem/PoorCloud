@@ -7,7 +7,7 @@ import { core } from '../../wailsjs/go/models';
 import { CancelOperation, DownloadUpdate, GetOperation, InstallConnectorOperation, SaveConfig } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
- GetSystemInfo:vi.fn().mockResolvedValue({os:'windows',totalRAMMB:8192,cpuCores:8}),
+ GetSystemInfo:vi.fn().mockResolvedValue({os:'windows',totalRamMB:8192,cpuCores:8,appVersion:'v1.0.0'}),
  CheckUpdates:vi.fn(), DownloadUpdate:vi.fn().mockResolvedValue('C:/updates/poorcloud.exe'),
  LoadConfig:vi.fn(async () => ({revision:1})), SaveConfig:vi.fn().mockResolvedValue(undefined),
  ListConnections:vi.fn().mockResolvedValue([]), ConnectProvider:vi.fn(), DisconnectProvider:vi.fn(),InstallCloudflared:vi.fn(), DownloadBunPortable:vi.fn(),
@@ -28,6 +28,16 @@ it('keeps installation cancellable and recovers its operation after remount', as
  fireEvent.click(screen.getByRole('button',{name:/diagnostics/i}));
  fireEvent.click(screen.getByRole('button',{name:'Cancel installation'}));
  await waitFor(()=>expect(CancelOperation).toHaveBeenCalledWith('install1'));
+});
+
+it('saves the automatic check preference and shows the installed version without a network check', async () => {
+ render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={()=>{}} /></LangProvider></ThemeProvider>);
+ fireEvent.click(screen.getByRole('button',{name:/diagnostics/i}));
+ const option = screen.getByRole('checkbox',{name:'Check for signed updates at startup'});
+ expect((option as HTMLInputElement).checked).toBe(true);
+ fireEvent.click(option);
+ expect(localStorage.getItem('lc-auto-update-check')).toBe('false');
+ expect(await screen.findByText('v1.0.0')).toBeTruthy();
 });
 
 it('shows discovered signed updates without downloading until approved', async () => {

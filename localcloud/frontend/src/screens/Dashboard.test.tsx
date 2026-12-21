@@ -6,7 +6,7 @@ import { FrontendConnection } from '../components/FrontendConnection';
 import { LangProvider } from '../i18n';
 import type { ProjectState } from '../types';
 import { core } from '../../wailsjs/go/models';
-import { BringOnline, ConsumeLoginLaunch, LoadConfig, RecoverProjects, SaveConfig, SetLoginEnabled, ListProjects, ConnectFrontend, SyncFrontendDeployment } from '../../wailsjs/go/main/App';
+import { BringOnline, CheckUpdates, ConsumeLoginLaunch, LoadConfig, RecoverProjects, SaveConfig, SetLoginEnabled, ListProjects, ConnectFrontend, SyncFrontendDeployment } from '../../wailsjs/go/main/App';
 
 const events = new Map<string, (data: unknown) => void>();
 vi.mock('../../wailsjs/runtime/runtime', () => ({
@@ -45,6 +45,13 @@ beforeEach(() => {
   vi.mocked(ListProjects).mockResolvedValue(projects as any);
   vi.mocked(ConsumeLoginLaunch).mockResolvedValue(false);
   vi.mocked(BringOnline).mockResolvedValue({ a: '' });
+});
+
+it('does not contact the update feed at startup when disabled', async () => {
+  localStorage.setItem('lc-auto-update-check', 'false');
+  render(view);
+  await screen.findByText('Host overview');
+  expect(CheckUpdates).not.toHaveBeenCalled();
 });
 
 it('shows daily history without presenting missing RAM as zero', async () => {

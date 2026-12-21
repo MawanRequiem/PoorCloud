@@ -16,10 +16,11 @@ type SystemInfo struct {
 	CPUCores   int    `json:"cpuCores"`
 	OS         string `json:"os"`
 	Arch       string `json:"arch"`
+	AppVersion string `json:"appVersion"`
 }
 
 var systemInfo = sync.OnceValue(func() SystemInfo {
-	return SystemInfo{CPUCores: runtime.NumCPU(), OS: runtime.GOOS, Arch: runtime.GOARCH, TotalRAMMB: detectTotalRAM()}
+	return SystemInfo{CPUCores: runtime.NumCPU(), OS: runtime.GOOS, Arch: runtime.GOARCH, TotalRAMMB: detectTotalRAM(), AppVersion: InstalledVersion}
 })
 
 // GetSystemInfo returns cached system information. Zero RAM means unknown.
