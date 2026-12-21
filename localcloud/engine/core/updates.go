@@ -129,16 +129,25 @@ func DownloadUpdate(ctx context.Context, version, name string) (string, error) {
 		if closeErr != nil {
 			return "", closeErr
 		}
-		if err := verifyReleaseAsset(file.Name(), asset); err != nil {
-			return "", err
-		}
 		target := filepath.Join(dir, name)
-		if err := os.Rename(file.Name(), target); err != nil {
+		if err := publishReleaseAsset(file.Name(), target, asset); err != nil {
 			return "", err
 		}
 		return target, nil
 	}
 	return "", fmt.Errorf("asset not in signed release")
+}
+
+func publishReleaseAsset(staged, target string, asset ReleaseAsset) error {
+	if err := verifyReleaseAsset(staged, asset); err != nil {
+		return err
+	}
+	if runtime.GOOS == "linux" && strings.HasSuffix(asset.Name, ".AppImage") {
+		if err := os.Chmod(staged, 0700); err != nil {
+			return err
+		}
+	}
+	return os.Rename(staged, target)
 }
 
 var releaseVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)

@@ -8,12 +8,45 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestReleaseVersionRejectsDowngrade(t *testing.T) {
 	if newerRelease("v1.2.3", "v1.2.3") || newerRelease("v1.9.0", "v1.10.0") || !newerRelease("v2.0.0", "v1.99.99") {
 		t.Fatal("version order incorrect")
+	}
+}
+
+func TestPublishReleaseAssetPreservesExecutableMode(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("AppImage is a Linux release format")
+	}
+	data := []byte("appimage fixture")
+	digest := sha256.Sum256(data)
+	for _, test := range []struct {
+		name string
+		mode os.FileMode
+	}{{"poorcloud.AppImage", 0700}, {"poorcloud.zip", 0600}} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			staged := filepath.Join(dir, "staged")
+			target := filepath.Join(dir, test.name)
+			if err := os.WriteFile(staged, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			asset := ReleaseAsset{Name: test.name, SHA256: hex.EncodeToString(digest[:]), Size: int64(len(data))}
+			if err := publishReleaseAsset(staged, target, asset); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != test.mode {
+				t.Fatalf("download mode = %o, want %o", got, test.mode)
+			}
+		})
 	}
 }
 
