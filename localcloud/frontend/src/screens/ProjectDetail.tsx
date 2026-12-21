@@ -207,6 +207,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [draftActions, setDraftActions] = useState<projects.URLAction[]>(project.config?.urlActions ?? []);
   const [environmentDraft, setEnvironmentDraft] = useState(() => formatEnvironment(project.config?.environment));
   const [serviceEnvironments, setServiceEnvironments] = useState<Record<string,{inherit:boolean;values:string}>>({});
+  const [deploymentModes, setDeploymentModes] = useState<Record<string,string>>({});
   const [environmentReview, setEnvironmentReview] = useState<{serviceID:string; rows:{key:string; sources:string[]}[]}>();
   const [environmentReviewError, setEnvironmentReviewError] = useState('');
   async function reviewEnvironment(service: projects.ServiceConfig) {
@@ -329,6 +330,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     setDraftActions(project.config?.urlActions ?? []);
     setEnvironmentDraft(formatEnvironment(project.config?.environment));
     setServiceEnvironments({});
+    setDeploymentModes({});
   }, [project.projectID, project.configRevision]);
 
   const isSettingsDirty =
@@ -344,7 +346,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     draftHealthStatus !== (project.config?.health?.expectedStatus || 200) ||
     draftHealthStartup !== (project.config?.health?.startupSeconds || 45) ||
     JSON.stringify(draftActions) !== JSON.stringify(project.config?.urlActions ?? []) ||
-    environmentDraft !== formatEnvironment(project.config?.environment) || Object.keys(serviceEnvironments).length > 0;
+    environmentDraft !== formatEnvironment(project.config?.environment) || Object.keys(serviceEnvironments).length > 0 ||
+    Object.keys(deploymentModes).length > 0;
 
   useUnsavedNavigation(isSettingsDirty);
   draftDirty.current = isSettingsDirty;
@@ -365,6 +368,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     setDraftActions(project.config?.urlActions ?? []);
     setEnvironmentDraft(formatEnvironment(project.config?.environment));
     setServiceEnvironments({});
+    setDeploymentModes({});
     setSettingsError(null);
   };
 
@@ -398,6 +402,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
           startupSeconds: draftHealthStartup || 45,
         },
         publishing: {
+          ...project.config?.publishing,
           mode: draftPubMode,
           connectionID: draftPubMode === "named" ? draftPubConn : "",
           hostname: draftPubMode === "named" ? draftPubHostname.trim() : "",
@@ -412,8 +417,16 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
         urlActions: draftActions,
         environment: parseEnvironment(environmentDraft),
         services: project.config?.services?.map(service=>{
+          const mode = deploymentModes[service.serviceID];
           const edited = serviceEnvironments[service.serviceID];
-          return edited ? {...service,envBindings:parseEnvironment(edited.values),inheritEnvironment:edited.inherit} : service;
+          if (mode === undefined && !edited) return service;
+          const next = {...service};
+          if (mode !== undefined) next.previewKind = mode;
+          if (edited) {
+            next.envBindings = parseEnvironment(edited.values);
+            next.inheritEnvironment = edited.inherit;
+          }
+          return next;
         }),
       };
 
@@ -771,7 +784,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
             {/* Section 1: Run Settings */}
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
               <h3 className="text-base font-semibold text-fg">Run Configuration</h3>
-              {hasServicePair && <p className="text-muted">This application has separate frontend and backend service settings. Their run configuration is preserved; editing individual services in this screen is not available yet.</p>}
+              {hasServicePair && <p className="text-muted">Each service keeps its own deployment mode. Project-level run settings do not override a pair.</p>}
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
@@ -892,6 +905,32 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               </div>
             </div>
 
+            {!!project.config?.services?.length && <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
+              <h3 className="font-semibold">Service deployment modes</h3>
+              <p className="text-muted">Changing settings invalidates saved builds. Build again before starting static or production services.</p>
+              {project.config.services.map(service => {
+                const current = service.previewKind ?? '';
+                const staticMode = service.role !== 'backend' && !!service.outputDir && !!(service.buildCommand || service.recipe?.buildScript);
+                const productionMode = service.recipe?.id === 'go' || !!(service.recipe?.buildScript && service.recipe.previewScript) || !!(service.buildCommand && service.previewCommand);
+                return <label key={service.serviceID} className="grid gap-1">
+                  {service.serviceID} deployment mode
+                  <select className="panel-input" disabled={settingsLocked || settingsSaving || service.runtimeKind === 'docker'} value={deploymentModes[service.serviceID] ?? current} onChange={e => {
+                    const mode = e.target.value;
+                    setDeploymentModes(old => {
+                      const next = {...old};
+                      if (mode === current) delete next[service.serviceID];
+                      else next[service.serviceID] = mode;
+                      return next;
+                    });
+                  }}>
+                    <option value="">{service.recipe ? 'Development' : 'Custom command'}</option>
+                    {(staticMode || current === 'static') && <option value="static">Static hosting</option>}
+                    {(productionMode || current === 'command') && <option value="command">Production server</option>}
+                  </select>
+                </label>;
+              })}
+            </section>}
+
             {/* Section 3: Publishing & Remote Access */}
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
               <h3 className="text-base font-semibold text-fg">Publishing & Remote Access</h3>
@@ -957,7 +996,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               {draftPubMode === "named" && <p className="text-sm text-muted">Saving verifies the domain and resolves its Cloudflare account. The token needs zone-read, DNS-edit and tunnel permissions.</p>}
               {draftPubMode === "temporary" && (
                 <p className="text-xs text-muted italic">
-                  A random trycloudflare.com URL will be automatically negotiated whenever the server starts.
+                  Publish explicitly to request a temporary trycloudflare.com URL. Starting locally keeps services private.
                 </p>
               )}
               {draftPubMode === "off" && (

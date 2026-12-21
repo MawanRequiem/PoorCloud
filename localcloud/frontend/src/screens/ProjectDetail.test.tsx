@@ -53,6 +53,19 @@ it('preserves service topology and backend delivery settings when saving',async(
  expect(saved.run).toEqual(config.run);
 });
 
+it('saves a production mode change without changing the sibling or publishing target', async () => {
+ const frontend = {serviceID:'web',role:'frontend',runtime:'node',port:5173,buildCommand:{executable:'npm',args:['run','build']},previewCommand:{executable:'npm',args:['run','start']}};
+ const backend = {serviceID:'api',role:'backend',runtime:'go',port:8080};
+ const config = {...project.config,services:[backend,frontend],publishing:{mode:'off',target:'api'}};
+ render(<View p={{...project,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.change(screen.getByLabelText('web deployment mode'),{target:{value:'command'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save Project Settings'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalledWith('p1',expect.objectContaining({
+   services:[backend,{...frontend,previewKind:'command'}],publishing:expect.objectContaining({target:'api'}),
+ }),1));
+});
+
 it('applies only the live CPU change without restarting for a RAM change', async () => {
  const services = [{serviceID:'web',role:'web',status:'running',health:'healthy',port:5173,runID:'service-run',pid:123}];
  const config = {...project.config, services:[{serviceID:'web',cpuCores:1,memoryMB:512}]};
