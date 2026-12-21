@@ -111,6 +111,7 @@ func extractTarGz(ctx context.Context, entry *CatalogEntry, archivePath, targetD
 	var totalExtracted int64
 	var fileCount int
 	var deferredLinks []deferredLink
+	seen := make(map[string]struct{})
 
 	for {
 		select {
@@ -135,8 +136,14 @@ func extractTarGz(ctx context.Context, entry *CatalogEntry, archivePath, targetD
 			return fmt.Errorf("archive file count exceeded maximum of %d entries", entry.MaxFileCount)
 		}
 
-		relPath, shouldExtract := processArchiveRelPath(header.Name, entry.StripComponents)
-		if !shouldExtract {
+		relPath, err := processArchiveRelPath(header.Name, entry.StripComponents, seen)
+		if err != nil {
+			return err
+		}
+		if relPath == "" { // Stripped archive root.
+			if header.Typeflag != tar.TypeDir {
+				return fmt.Errorf("invalid stripped archive entry %q", header.Name)
+			}
 			continue
 		}
 
@@ -187,6 +194,7 @@ func extractZip(ctx context.Context, entry *CatalogEntry, archivePath, targetDir
 	var totalExtracted int64
 	var fileCount int
 	var deferredLinks []deferredLink
+	seen := make(map[string]struct{})
 
 	for _, file := range reader.File {
 		select {
@@ -203,8 +211,14 @@ func extractZip(ctx context.Context, entry *CatalogEntry, archivePath, targetDir
 			return fmt.Errorf("archive file count exceeded maximum of %d entries", entry.MaxFileCount)
 		}
 
-		relPath, shouldExtract := processArchiveRelPath(file.Name, entry.StripComponents)
-		if !shouldExtract {
+		relPath, err := processArchiveRelPath(file.Name, entry.StripComponents, seen)
+		if err != nil {
+			return err
+		}
+		if relPath == "" {
+			if !file.FileInfo().IsDir() {
+				return fmt.Errorf("invalid stripped archive entry %q", file.Name)
+			}
 			continue
 		}
 
@@ -269,20 +283,29 @@ func readZipSymlinkTarget(file *zip.File) (string, error) {
 	return strings.TrimSpace(string(bytes)), nil
 }
 
-func processArchiveRelPath(rawName string, stripComponents int) (string, bool) {
-	rawName = strings.ReplaceAll(rawName, "\\", "/")
-	parts := strings.Split(strings.Trim(rawName, "/"), "/")
-	var cleanParts []string
+func processArchiveRelPath(rawName string, stripComponents int, seen map[string]struct{}) (string, error) {
+	if strings.HasPrefix(rawName, "/") || strings.ContainsAny(rawName, "\\:\x00") || stripComponents < 0 {
+		return "", fmt.Errorf("invalid archive path %q", rawName)
+	}
+	parts := strings.Split(strings.TrimSuffix(rawName, "/"), "/")
 	for _, p := range parts {
-		if p != "" && p != "." {
-			cleanParts = append(cleanParts, p)
+		if p == ".." || p == "." || p == "" || !filepath.IsLocal(p) || runtime.GOOS == "windows" && strings.TrimRight(p, " .") != p {
+			return "", fmt.Errorf("illegal relative path segment in %q", rawName)
 		}
 	}
-
-	if len(cleanParts) <= stripComponents {
-		return "", false // Stripped root directory
+	if len(parts) <= stripComponents {
+		return "", nil
 	}
-	return strings.Join(cleanParts[stripComponents:], "/"), true
+	rel := strings.Join(parts[stripComponents:], "/")
+	key := rel
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(key)
+	}
+	if _, exists := seen[key]; exists {
+		return "", fmt.Errorf("duplicate archive destination %q", rel)
+	}
+	seen[key] = struct{}{}
+	return rel, nil
 }
 
 func validateAndResolveTargetPath(targetDir, relPath string) (string, error) {
@@ -318,7 +341,7 @@ func writeExtractedFile(r io.Reader, fullPath string, mode int64, remainingBudge
 		return 0, fmt.Errorf("extracted bytes budget exhausted")
 	}
 
-	dest, err := os.OpenFile(fullPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	dest, err := os.OpenFile(fullPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return 0, err
 	}

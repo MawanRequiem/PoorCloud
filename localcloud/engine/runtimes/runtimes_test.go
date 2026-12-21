@@ -284,6 +284,39 @@ func TestArchiveExtractionTraversalGuard(t *testing.T) {
 	}
 }
 
+func TestArchiveRejectsUnsafeDestinations(t *testing.T) {
+	cases := [][]string{{"/root/file"}, {"C:/file"}, {"../file"}, {"root/file", "root/file"}}
+	if runtime.GOOS == "windows" {
+		cases = append(cases, []string{"root/CON"}, []string{"root/File", "root/file"})
+	}
+	for _, names := range cases {
+		t.Run(strings.Join(names, ","), func(t *testing.T) {
+			var data bytes.Buffer
+			zw := zip.NewWriter(&data)
+			for _, name := range names {
+				w, err := zw.Create(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := w.Write([]byte("fixture")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := zw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			archive := filepath.Join(t.TempDir(), "fixture.zip")
+			if err := os.WriteFile(archive, data.Bytes(), 0600); err != nil {
+				t.Fatal(err)
+			}
+			entry := &CatalogEntry{Format: "zip", StripComponents: 1, MaxFileCount: 10, MaxExtractedBytes: 1024}
+			if err := ExtractArchive(t.Context(), entry, archive, t.TempDir()); err == nil {
+				t.Fatal("accepted unsafe archive destinations")
+			}
+		})
+	}
+}
+
 func TestArchiveExtractionSymlinkEscapeGuard(t *testing.T) {
 	escapingTar := createTarGzFixture(t, map[string]string{
 		"root/file.txt": "content",
@@ -369,7 +402,7 @@ func TestManagerInstallLifecycleAndActivation(t *testing.T) {
 
 	archiveBytes := createTarGzFixture(t, map[string]string{
 		"mock-1.0.0/" + execName: scriptContent,
-		"mock-1.0.0/README.txt":   "documentation",
+		"mock-1.0.0/README.txt":  "documentation",
 	}, nil)
 
 	hasher := sha256.New()
@@ -473,7 +506,7 @@ func TestManagerInstallLifecycleAndActivation(t *testing.T) {
 	}
 	archiveBytes = createTarGzFixture(t, map[string]string{
 		"mock-1.0.0/" + execName: scriptContent,
-		"mock-1.0.0/README.txt":   "replacement documentation",
+		"mock-1.0.0/README.txt":  "replacement documentation",
 	}, nil)
 	digest := sha256.Sum256(archiveBytes)
 	entry.ExpectedSHA256 = hex.EncodeToString(digest[:])
