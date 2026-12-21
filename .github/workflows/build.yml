@@ -306,7 +306,7 @@ jobs:
             Set-Content $sentinel 'preserve'
             # Simulate replacing an older installed executable without launching it.
             Set-Content -LiteralPath $exe -Value 'previous executable fixture'
-            Invoke-Installer $installer "/S /D=$target"
+            Invoke-Installer $installer '/S'
             if ((Get-FileHash $exe).Hash -ne $expected) { throw 'Installer did not replace the previous executable' }
             Invoke-Installer $uninstaller "/S _?=$target"
             if (Test-Path $exe) { throw 'Uninstall left the executable installed' }
