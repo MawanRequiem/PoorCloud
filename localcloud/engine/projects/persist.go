@@ -478,39 +478,46 @@ func createMigrationBackup(path string, data []byte, sourceVersion int) (string,
 	if sourceVersion > 0 {
 		suffix = fmt.Sprintf(".v%d.bak", sourceVersion)
 	}
-	backupPath := path + suffix
-	if _, err := os.Stat(backupPath); os.IsNotExist(err) {
-		return backupPath, os.WriteFile(backupPath, data, 0600)
-	} else if err != nil {
-		return "", err
-	}
-	existing, err := os.ReadFile(backupPath)
-	if err != nil {
-		return "", err
-	}
-	if bytes.Equal(existing, data) {
-		return backupPath, nil
-	}
-	for attempt := 1; attempt <= 100; attempt++ {
-		uniquePath := fmt.Sprintf("%s.%d%s", path, attempt, suffix)
-		file, err := os.OpenFile(uniquePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err != nil {
-			if os.IsExist(err) {
-				continue
+	for attempt := 0; attempt <= 100; attempt++ {
+		backupPath := path + suffix
+		if attempt > 0 {
+			backupPath = fmt.Sprintf("%s.%d%s", path, attempt, suffix)
+		}
+		file, err := os.OpenFile(backupPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if os.IsExist(err) {
+			info, err := os.Lstat(backupPath)
+			if err != nil {
+				return "", err
 			}
+			if !info.Mode().IsRegular() {
+				return "", fmt.Errorf("migration backup is not a regular file: %s", backupPath)
+			}
+			if info.Size() == int64(len(data)) {
+				existing, err := os.ReadFile(backupPath)
+				if err != nil {
+					return "", err
+				}
+				if bytes.Equal(existing, data) {
+					return backupPath, nil
+				}
+			}
+			continue
+		}
+		if err != nil {
 			return "", err
 		}
-		_, writeErr := file.Write(data)
-		closeErr := file.Close()
-		if writeErr != nil {
-			_ = os.Remove(uniquePath)
-			return "", writeErr
+		_, err = file.Write(data)
+		if err == nil {
+			err = file.Sync()
 		}
-		if closeErr != nil {
-			_ = os.Remove(uniquePath)
-			return "", closeErr
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
 		}
-		return uniquePath, nil
+		if err != nil {
+			_ = os.Remove(backupPath)
+			return "", err
+		}
+		return backupPath, nil
 	}
 	return "", fmt.Errorf("no unique migration backup name available for %s", path)
 }

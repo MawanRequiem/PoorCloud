@@ -166,6 +166,26 @@ func TestPersistFutureSchemaAndBackupFailurePreserveSourceBytes(t *testing.T) {
 	}
 }
 
+func TestMigrationRejectsNonregularBackup(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	source := []byte(`{"schemaVersion":2,"revision":1,"projects":[]}`)
+	path := filepath.Join(dir, "projects.json")
+	if err := os.WriteFile(path, source, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// An existing backup must be a regular file, not another path with matching bytes.
+	if err := os.Symlink(path, path+".v2.bak"); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := LoadPersisted(); err == nil {
+		t.Fatal("migration accepted a symlink as its backup")
+	}
+	if !reflect.DeepEqual(mustRead(t, path), source) {
+		t.Fatal("failed migration changed source bytes")
+	}
+}
+
 func TestFailedProjectLoadDoesNotExposePartialRegistry(t *testing.T) {
 	dir := t.TempDir()
 	ResetForTesting(dir)
