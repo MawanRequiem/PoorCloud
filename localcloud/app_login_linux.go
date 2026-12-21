@@ -21,6 +21,10 @@ func loginDesktop(exe string) (string, error) {
 }
 
 func loginRegistration(exe string, enabled *bool) (bool, error) {
+	// The mounted or extracted executable path disappears when AppImage exits.
+	if image := os.Getenv("APPIMAGE"); filepath.IsAbs(image) && strings.HasSuffix(image, ".AppImage") {
+		exe = image
+	}
 	config, err := os.UserConfigDir()
 	if err != nil {
 		return false, err

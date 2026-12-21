@@ -32,6 +32,20 @@ func TestLoginStartup(t *testing.T) {
 	}
 }
 
+func TestLoginAppImageUsesPersistentPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("APPIMAGE", "/opt/PoorCloud releases/PoorCloud.AppImage")
+	app := NewApp()
+	if err := app.SetLoginEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "autostart", "poorcloud.desktop"))
+	if err != nil || !strings.Contains(string(data), `Exec="/opt/PoorCloud releases/PoorCloud.AppImage" --poorcloud-login`) {
+		t.Fatalf("AppImage login entry: %q, %v", data, err)
+	}
+}
+
 func TestLoginUnownedEntry(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)

@@ -123,6 +123,22 @@ jobs:
       - name: Package Debian release
         if: startsWith(github.ref, 'refs/tags/v')
         run: bash localcloud/build/package_deb.sh "$GITHUB_REF_NAME"
+
+      - name: Package AppImage release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tools=$(mktemp -d)
+          trap 'rm -rf -- "$tools"' EXIT
+          # Pin both inputs; appimagetool otherwise fetches a mutable runtime.
+          curl --fail --silent --show-error --location --max-time 60 https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o "$tools/appimagetool"
+          curl --fail --silent --show-error --location --max-time 60 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o "$tools/runtime-x86_64"
+          (cd "$tools" && sha256sum --check <<'CHECKSUMS'
+          e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03  appimagetool
+          617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  runtime-x86_64
+          CHECKSUMS
+          )
+          chmod +x "$tools/appimagetool"
+          PATH="$tools:$PATH" APPIMAGE_EXTRACT_AND_RUN=1 APPIMAGETOOL_RUNTIME_FILE="$tools/runtime-x86_64" bash localcloud/build/package_appimage.sh "$GITHUB_REF_NAME"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -130,6 +146,7 @@ jobs:
           path: |
             localcloud/build/bin/localcloud
             localcloud/build/bin/*.deb
+            localcloud/build/bin/*.AppImage
 
   build-windows:
     name: Build Windows Desktop
