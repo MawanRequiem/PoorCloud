@@ -639,25 +639,29 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 		if !rok || !cok || !tok {
 			return
 		}
-		registry.mu.Lock()
-		current := registry.projects[projectID]
-		active := ownsServiceLocked(current, appRunID, run) && !run.stopping && run.status == "running"
-		if active {
-			run.ramMB, run.cpuPercent = ram, cpu
-			current.RamMB, current.CpuPercent = 0, 0
-			for _, svc := range current.serviceRuns {
-				if svc.status == "running" {
-					current.RamMB += svc.ramMB
-					current.CpuPercent += svc.cpuPercent
-				}
-			}
-		}
-		registry.mu.Unlock()
-		if active {
+		if recordManagedResource(projectID, appRunID, run, ram, cpu) {
 			cb.OnResource(projectID, cfg.ServiceID, ram, cpu, ts)
 		}
 	})
 	return run, nil
+}
+
+func recordManagedResource(projectID, appRunID string, run *managedService, ram int64, cpu float64) bool {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	p := registry.projects[projectID]
+	if !ownsServiceLocked(p, appRunID, run) || p.stopDone != nil || run.stopping || run.status != "running" || run.ctx.Err() != nil {
+		return false
+	}
+	run.ramMB, run.cpuPercent = ram, cpu
+	p.RamMB, p.CpuPercent = 0, 0
+	for _, service := range p.serviceRuns {
+		if service.status == "running" {
+			p.RamMB += service.ramMB
+			p.CpuPercent += service.cpuPercent
+		}
+	}
+	return true
 }
 
 func retryFailedService(ctx context.Context, projectID, runID string, failed *managedService, cb ApplicationCallbacks, unhealthy bool) {

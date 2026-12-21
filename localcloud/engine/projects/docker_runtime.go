@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -376,9 +377,50 @@ func (d *dockerRun) logs(ctx context.Context) <-chan string {
 	return lines
 }
 
+// Missing or malformed Docker measurements are not zero readings.
+func (d *dockerRun) resourceSample(ctx context.Context) (int64, float64, bool) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	data, err := dockerCommand(ctx, "--host", d.Endpoint, "stats", "--no-stream", "--no-trunc", "--format", "{{json .}}", d.ID)
+	if err != nil {
+		return 0, 0, false
+	}
+	var sample struct{ ID, CPUPerc, MemUsage string }
+	if json.Unmarshal(data, &sample) != nil || sample.ID != d.ID {
+		return 0, 0, false
+	}
+	cpuText, percent := strings.CutSuffix(sample.CPUPerc, "%")
+	cpu, err := strconv.ParseFloat(cpuText, 64)
+	if !percent || err != nil || cpu < 0 || math.IsNaN(cpu) || math.IsInf(cpu, 0) {
+		return 0, 0, false
+	}
+	usage, _, ok := strings.Cut(sample.MemUsage, "/")
+	if !ok {
+		return 0, 0, false
+	}
+	usage = strings.TrimSpace(usage)
+	for power, unit := range []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB"} {
+		value, matched := strings.CutSuffix(usage, unit)
+		if !matched {
+			continue
+		}
+		memory, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			continue // B also matches the end of the longer units.
+		}
+		mib := math.Ldexp(memory, 10*(power-2))
+		if math.IsNaN(mib) || mib < 0 || mib >= math.MaxInt64 {
+			return 0, 0, false
+		}
+		return int64(mib), cpu, true
+	}
+	return 0, 0, false
+}
+
 func watchDockerRun(projectID, appRunID string, run *managedService, d *dockerRun, cb ApplicationCallbacks) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	var lastSample, nextHistorySample time.Time
 	for {
 		select {
 		case <-run.ctx.Done():
@@ -387,6 +429,17 @@ func watchDockerRun(projectID, appRunID string, run *managedService, d *dockerRu
 		}
 		state, err := d.inspect(run.ctx)
 		if err == nil && state.State.Running {
+			if time.Since(lastSample) >= 5*time.Second {
+				lastSample = time.Now()
+				if ram, cpu, ok := d.resourceSample(run.ctx); ok && recordManagedResource(projectID, appRunID, run, ram, cpu) {
+					now := time.Now()
+					if !now.Before(nextHistorySample) {
+						nextHistorySample = now.Add(time.Minute)
+						_ = core.RecordServiceSample(projectID, run.config.ServiceID, run.runID, now, &cpu, ram)
+					}
+					cb.OnResource(projectID, run.config.ServiceID, ram, cpu, now.UnixMilli())
+				}
+			}
 			continue
 		}
 		registry.mu.Lock()

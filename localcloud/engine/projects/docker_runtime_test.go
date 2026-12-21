@@ -55,7 +55,15 @@ func TestDockerOwnedServiceLifecycleNative(t *testing.T) {
 	cfg.MemoryMB = 128
 	cfg.CPUCores = 0.5
 	id := r04Register(t, ProjectConfig{Run: processRunConfig(root), Services: []ServiceConfig{cfg}})
-	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+	measured := make(chan int64, 1)
+	if err := StartApplication(id, ApplicationCallbacks{OnResource: func(project, service string, ram int64, cpu float64, timestamp int64) {
+		if project == id && service == cfg.ServiceID && cpu >= 0 && timestamp > 0 {
+			select {
+			case measured <- ram:
+			default:
+			}
+		}
+	}}); err != nil {
 		t.Fatal(err)
 	}
 	state := r04ServiceState(t, id, cfg.ServiceID)
@@ -81,6 +89,14 @@ func TestDockerOwnedServiceLifecycleNative(t *testing.T) {
 			t.Fatal("Docker stdout or stderr missing from current service logs")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	select {
+	case ram := <-measured:
+		if ram <= 0 || ram > cfg.MemoryMB {
+			t.Fatalf("unexpected Docker memory sample: %d MiB", ram)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("no current container resource sample")
 	}
 	if err := StopApplication(id); err != nil {
 		t.Fatal(err)
