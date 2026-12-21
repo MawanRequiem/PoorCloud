@@ -173,7 +173,16 @@ func TestGitDeploymentRetriesCheckedOutRevision(t *testing.T) {
 }
 
 func TestGitDeploymentInstallsReviewedLocalDependency(t *testing.T) {
-	for _, executable := range []string{"git", "node", "npm"} {
+	t.Run("npm", func(t *testing.T) {
+		testGitDependencyDeployment(t, ServiceRuntimeNode, "npm", "npm ci --ignore-scripts")
+	})
+	t.Run("bun", func(t *testing.T) {
+		testGitDependencyDeployment(t, ServiceRuntimeBun, "bun", "bun install --frozen-lockfile --ignore-scripts")
+	})
+}
+
+func testGitDependencyDeployment(t *testing.T, runtime ServiceRuntime, packageManager, reviewedCommand string) {
+	for _, executable := range []string{"git", "node", packageManager} {
 		if _, err := exec.LookPath(executable); err != nil {
 			t.Skipf("%s unavailable", executable)
 		}
@@ -192,11 +201,19 @@ func TestGitDeploymentInstallsReviewedLocalDependency(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeManifest(t, root, "package.json", `{"name":"fixture","version":"1.0.0","scripts":{"build":"node build.cjs"},"dependencies":{"fixture-dep":"file:fixture-dep"}}`)
-	writeManifest(t, root, "package-lock.json", `{"name":"fixture","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"fixture","version":"1.0.0","dependencies":{"fixture-dep":"file:fixture-dep"}},"fixture-dep":{"version":"1.0.0"},"node_modules/fixture-dep":{"resolved":"fixture-dep","link":true}}}`)
 	writeManifest(t, root, "fixture-dep/package.json", `{"name":"fixture-dep","version":"1.0.0","scripts":{"install":"node -e \"process.exit(7)\""}}`)
 	writeManifest(t, root, "fixture-dep/index.js", `module.exports = 'installed';`)
 	writeManifest(t, root, "build.cjs", `const fs=require('node:fs');fs.mkdirSync('dist',{recursive:true});fs.writeFileSync('dist/index.html',require('fixture-dep'));`)
 	writeManifest(t, root, ".gitignore", "/node_modules/\n/dist/\n")
+	if runtime == ServiceRuntimeBun {
+		cmd := exec.CommandContext(t.Context(), packageManager, "install", "--lockfile-only", "--ignore-scripts")
+		cmd.Dir = root
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("generate Bun fixture lockfile: %v: %s", err, output)
+		}
+	} else {
+		writeManifest(t, root, "package-lock.json", `{"name":"fixture","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"fixture","version":"1.0.0","dependencies":{"fixture-dep":"file:fixture-dep"}},"fixture-dep":{"version":"1.0.0"},"node_modules/fixture-dep":{"resolved":"fixture-dep","link":true}}}`)
+	}
 	git("init", "-b", "main")
 	git("add", ".")
 	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-m", "Fixture")
@@ -204,14 +221,14 @@ func TestGitDeploymentInstallsReviewedLocalDependency(t *testing.T) {
 	git("clone", root, checkout)
 	cfg := r04StaticConfig(t, checkout, false)
 	service := &cfg.Services[0]
-	service.Runtime, service.BuildCommand = ServiceRuntimeNode, nil
+	service.Runtime, service.BuildCommand = runtime, nil
 	service.Recipe = &RecipeConfig{ID: "node-package", BuildScript: "build"}
 	id := r04Register(t, cfg)
 	review, err := PrepareGitDeployment(t.Context(), id, []string{"static"}, "main", "origin", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(review.DependencyInstalls) != 1 || !strings.Contains(review.DependencyInstalls[0], "npm ci --ignore-scripts") {
+	if len(review.DependencyInstalls) != 1 || !strings.Contains(review.DependencyInstalls[0], reviewedCommand) {
 		t.Fatalf("review did not disclose the install: %v", review.DependencyInstalls)
 	}
 	if _, err := os.Stat(filepath.Join(checkout, "node_modules")); !os.IsNotExist(err) {
