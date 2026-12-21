@@ -1,18 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 export type Theme = "dark" | "light" | "system";
 type Resolved = "dark" | "light";
 
-const ThemeContext = createContext<{
-  theme: Theme;
-  resolved: Resolved;
-  setTheme: (t: Theme) => void;
-  previewTheme: (t: Theme | null) => void;
-}>({
+const ThemeContext = createContext<{ theme: Theme; resolved: Resolved; setTheme: (t: Theme) => void }>({
   theme: "dark",
   resolved: "dark",
   setTheme: () => {},
-  previewTheme: () => {},
 });
 
 function systemPrefersLight(): boolean {
@@ -29,33 +23,24 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(
     () => (localStorage.getItem("lc-theme") as Theme) || "dark",
   );
-  const [preview, setPreview] = useState<Theme | null>(null);
-  const activeTheme = preview ?? theme;
-  const [resolved, setResolved] = useState<Resolved>(() => apply(activeTheme));
+  const [resolved, setResolved] = useState<Resolved>(() => apply(theme));
 
   useEffect(() => {
-    setResolved(apply(activeTheme));
+    localStorage.setItem("lc-theme", theme);
+    setResolved(apply(theme));
 
-    if (activeTheme !== "system") return;
+    if (theme !== "system") return;
     // Follow the OS live while on System.
     const mq = window.matchMedia("(prefers-color-scheme: light)");
     const onChange = () => setResolved(apply("system"));
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
-  }, [activeTheme]);
+  }, [theme]);
 
-  const setTheme = useCallback((t: Theme) => {
-    localStorage.setItem("lc-theme", t);
-    setThemeState(t);
-    setPreview(null);
-  }, []);
-
-  const previewTheme = useCallback((t: Theme | null) => {
-    setPreview(t);
-  }, []);
+  const setTheme = (t: Theme) => setThemeState(t);
 
   return (
-    <ThemeContext.Provider value={{ theme, resolved, setTheme, previewTheme }}>
+    <ThemeContext.Provider value={{ theme, resolved, setTheme }}>
       {children}
     </ThemeContext.Provider>
   );

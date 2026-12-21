@@ -1,10 +1,10 @@
 package projects
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -35,8 +35,6 @@ func testConfig(port int, memMB int64) process.RunConfig {
 // Regression: when a dev server exited, nothing updated the registry, so the
 // project stayed "running" forever and the frontend never learned of the exit.
 func TestApplyProcessExitTransitionsStatus(t *testing.T) {
-	ResetForTesting(t.TempDir())
-
 	id, err := RegisterProject(testScan("exit-clean"), testConfig(3101, 256))
 	if err != nil {
 		t.Fatal(err)
@@ -67,8 +65,6 @@ func TestApplyProcessExitTransitionsStatus(t *testing.T) {
 // Regression: the frontend chart limit was bound to live RAM usage
 // (ProjectState.RamMB) instead of the configured memory limit.
 func TestListProjectsIncludesMemoryLimit(t *testing.T) {
-	ResetForTesting(t.TempDir())
-
 	id, err := RegisterProject(testScan("limit"), testConfig(3102, 512))
 	if err != nil {
 		t.Fatal(err)
@@ -88,8 +84,6 @@ func TestListProjectsIncludesMemoryLimit(t *testing.T) {
 
 // KB gap: concurrency test for ProjectRegistry (run with -race).
 func TestRegistryConcurrentAccess(t *testing.T) {
-	ResetForTesting(t.TempDir())
-
 	ids := make(chan string, 32)
 	var prodWG sync.WaitGroup
 	for i := 0; i < 8; i++ {
@@ -148,8 +142,6 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 // Editing is only allowed while the project is stopped; otherwise the
 // running process and its limits would silently disagree with the UI.
 func TestUpdateProjectConfig(t *testing.T) {
-	ResetForTesting(t.TempDir())
-
 	id, err := RegisterProject(testScan("edit"), testConfig(3301, 256))
 	if err != nil {
 		t.Fatal(err)
@@ -174,10 +166,11 @@ func TestUpdateProjectConfig(t *testing.T) {
 }
 
 // Projects must survive an app restart: saved on change, removed on delete.
-// Uses injected storage directory; works on Linux and Windows without mutating HOME.
 func TestPersistenceRoundTrip(t *testing.T) {
-	testDir := t.TempDir()
-	ResetForTesting(testDir)
+	if runtime.GOOS != "linux" {
+		t.Skip("XDG_CONFIG_HOME isolation is Linux-specific")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	id, err := RegisterProject(testScan("persist"), testConfig(3401, 768))
 	if err != nil {
@@ -186,7 +179,7 @@ func TestPersistenceRoundTrip(t *testing.T) {
 	SetProjectRunning(id, nil)
 	applyProcessExit(id, 0)
 
-	path := filepath.Join(testDir, "projects.json")
+	path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "localcloud", "projects.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("projects.json missing after register: %v", err)
@@ -201,479 +194,5 @@ func TestPersistenceRoundTrip(t *testing.T) {
 	RemoveProject(id)
 	if raw, err := os.ReadFile(path); err == nil && strings.Contains(string(raw), id) {
 		t.Fatal("removed project still present on disk")
-	}
-}
-
-// Sentinel isolation: test that register, update, and remove never touch any
-// directories or files outside the injected storage directory.
-func TestProjectsSentinelIsolation(t *testing.T) {
-	sentinelDir := t.TempDir()
-	sentinelFile := filepath.Join(sentinelDir, "sentinel.txt")
-	if err := os.WriteFile(sentinelFile, []byte("sentinel-data"), 0600); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-
-	testStorage := t.TempDir()
-	ResetForTesting(testStorage)
-
-	id, err := RegisterProject(testScan("sentinel-proj"), testConfig(3501, 512))
-	if err != nil {
-		t.Fatalf("RegisterProject: %v", err)
-	}
-
-	if err := UpdateProjectConfig(id, testConfig(3502, 1024)); err != nil {
-		t.Fatalf("UpdateProjectConfig: %v", err)
-	}
-
-	if err := RemoveProject(id); err != nil {
-		t.Fatalf("RemoveProject: %v", err)
-	}
-
-	// 1. Sentinel must be completely untouched
-	content, err := os.ReadFile(sentinelFile)
-	if err != nil || string(content) != "sentinel-data" {
-		t.Fatalf("sentinel corrupted or altered: err=%v content=%q", err, string(content))
-	}
-
-	// 2. Sentinel dir must contain ONLY the sentinel file
-	entries, err := os.ReadDir(sentinelDir)
-	if err != nil {
-		t.Fatalf("ReadDir: %v", err)
-	}
-	if len(entries) != 1 || entries[0].Name() != "sentinel.txt" {
-		t.Fatalf("unexpected files created in sentinel dir: %+v", entries)
-	}
-}
-
-// Failure-path tests: persistence write failures and corrupt JSON.
-func TestPersistenceFailurePaths(t *testing.T) {
-	// 1. Uncreatable/unwritable directory
-	tempDir := t.TempDir()
-	// Create a regular file where a directory would be expected
-	blockingFile := filepath.Join(tempDir, "blocked")
-	if err := os.WriteFile(blockingFile, []byte("blocker"), 0600); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-	// Try using blockingFile/sub as storageDir (impossible because blockingFile is a file)
-	impossibleDir := filepath.Join(blockingFile, "sub")
-	ResetForTesting(impossibleDir)
-
-	_, err := RegisterProject(testScan("fail-proj"), testConfig(3601, 256))
-	if err == nil {
-		t.Fatal("expected RegisterProject to fail with impossible storage directory, got nil")
-	}
-
-	// In-memory registry must be clean (rolled back)
-	projects := ListProjects()
-	if len(projects) != 0 {
-		t.Fatalf("expected registry to be rolled back, found %d projects", len(projects))
-	}
-
-	// 2. Corrupt JSON in projects.json
-	validStorage := t.TempDir()
-	corruptPath := filepath.Join(validStorage, "projects.json")
-	if err := os.WriteFile(corruptPath, []byte("{invalid json corrupt content"), 0600); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-	ResetForTesting(validStorage)
-
-	if err := LoadPersisted(); err == nil {
-		t.Fatal("expected LoadPersisted to fail on corrupt projects.json, got nil")
-	}
-
-	// The corrupt file bytes must be preserved, not overwritten or wiped
-	corruptBytes, err := os.ReadFile(corruptPath)
-	if err != nil || string(corruptBytes) != "{invalid json corrupt content" {
-		t.Fatalf("expected corrupt file bytes to be preserved, got: %q", string(corruptBytes))
-	}
-}
-
-// Slice 04: Double start on an already starting/running/stopping project must be rejected.
-func TestStartProjectDoubleStartRejected(t *testing.T) {
-	ResetForTesting(t.TempDir())
-
-	id, err := RegisterProject(testScan("double-start"), testConfig(3701, 256))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer RemoveProject(id)
-
-	// Simulate running
-	SetProjectRunning(id, nil)
-
-	// Attempting to StartProject on running project must return an error
-	err = StartProject(id, nil, nil, nil, nil, nil)
-	if err == nil {
-		t.Fatal("expected StartProject on running project to fail, got nil")
-	}
-	if !strings.Contains(err.Error(), "already running") {
-		t.Fatalf("unexpected error message: %v", err)
-	}
-}
-
-// Slice 04: Stopping an already-stopped project must be an idempotent no-op.
-func TestStopProjectIdempotent(t *testing.T) {
-	ResetForTesting(t.TempDir())
-
-	id, err := RegisterProject(testScan("idempotent-stop"), testConfig(3702, 256))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer RemoveProject(id)
-
-	p, err := GetProject(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.Status != StatusStopped {
-		t.Fatalf("initial status = %q, want %q", p.Status, StatusStopped)
-	}
-
-	// First stop on stopped project
-	if err := StopProject(id); err != nil {
-		t.Fatalf("StopProject failed: %v", err)
-	}
-
-	// Second stop on stopped project
-	if err := StopProject(id); err != nil {
-		t.Fatalf("second StopProject failed: %v", err)
-	}
-
-	// Non-existent project stop should return error
-	if err := StopProject("non-existent-id"); err == nil {
-		t.Fatal("expected StopProject on non-existent project to fail")
-	}
-}
-
-// Slice 04: Stale callbacks from an old runID must NOT modify current project state.
-func TestRunIDCallbackIsolation(t *testing.T) {
-	ResetForTesting(t.TempDir())
-
-	id, err := RegisterProject(testScan("runid-isolation"), testConfig(3703, 256))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer RemoveProject(id)
-
-	p, _ := GetProject(id)
-	p.RunID = "run_new_123"
-	p.Status = StatusRunning
-	p.ProcessStatus = "running"
-	p.HealthStatus = "healthy"
-
-	// 1. Stale exit callback with old run ID
-	applyProcessExitWithRunID(id, "run_old_999", 1)
-	p, _ = GetProject(id)
-	if p.ProcessStatus != "running" || p.Status != StatusRunning {
-		t.Fatalf("stale exit callback altered status: processStatus=%q status=%q", p.ProcessStatus, p.Status)
-	}
-
-	// 2. Stale OOM callback with old run ID
-	MarkProjectOOMWithRunID(id, "run_old_999")
-	p, _ = GetProject(id)
-	if p.ProcessStatus != "running" || p.Status != StatusRunning {
-		t.Fatalf("stale OOM callback altered status: processStatus=%q status=%q", p.ProcessStatus, p.Status)
-	}
-
-	// 3. Stale tunnel callback with old run ID
-	UpdateProjectTunnelWithRunID(id, "run_old_999", "FAILED", "")
-	p, _ = GetProject(id)
-	if p.PublishingStatus == "failed" {
-		t.Fatalf("stale tunnel callback altered publishing status: %q", p.PublishingStatus)
-	}
-
-	// Matching run ID DOES update state
-	applyProcessExitWithRunID(id, "run_new_123", 0)
-	p, _ = GetProject(id)
-	if p.ProcessStatus != "exited" || p.Status != StatusStopped {
-		t.Fatalf("matching runID exit callback did not transition: processStatus=%q status=%q", p.ProcessStatus, p.Status)
-	}
-}
-
-// Slice 04: Tunnel failure must NEVER set ProcessStatus = 'failed' or project.Status = StatusError.
-func TestTunnelFailureDecoupledFromProcess(t *testing.T) {
-	ResetForTesting(t.TempDir())
-
-	id, err := RegisterProject(testScan("tunnel-decouple"), testConfig(3704, 256))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer RemoveProject(id)
-
-	p, _ := GetProject(id)
-	p.RunID = "run_test_456"
-	p.Status = StatusRunning
-	p.ProcessStatus = "running"
-	p.HealthStatus = "healthy"
-
-	// Tunnel fails
-	UpdateProjectTunnelWithRunID(id, "run_test_456", "FAILED", "")
-	p, _ = GetProject(id)
-
-	// ProcessStatus must remain running; PublishingStatus becomes failed
-	if p.ProcessStatus != "running" {
-		t.Fatalf("ProcessStatus corrupted by tunnel failure: %q", p.ProcessStatus)
-	}
-	if p.Status != StatusRunning {
-		t.Fatalf("Status corrupted by tunnel failure: %q", p.Status)
-	}
-	if p.PublishingStatus != "failed" {
-		t.Fatalf("PublishingStatus want 'failed', got: %q", p.PublishingStatus)
-	}
-	if p.TunnelStatus != "FAILED" {
-		t.Fatalf("TunnelStatus want 'FAILED', got: %q", p.TunnelStatus)
-	}
-}
-
-// Slice 04: Two projects where stopping one leaves the other completely untouched.
-func TestTwoProjectsIndependentIsolation(t *testing.T) {
-	ResetForTesting(t.TempDir())
-
-	id1, err := RegisterProject(testScan("proj-1"), testConfig(3705, 256))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer RemoveProject(id1)
-
-	id2, err := RegisterProject(testScan("proj-2"), testConfig(3706, 256))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer RemoveProject(id2)
-
-	// Set both running
-	p1, _ := GetProject(id1)
-	p1.RunID = "run_p1"
-	p1.Status = StatusRunning
-	p1.ProcessStatus = "running"
-	p1.PublishingStatus = "connected"
-	p1.TunnelStatus = "CONNECTED"
-	p1.TunnelURL = "https://p1.trycloudflare.com"
-
-	p2, _ := GetProject(id2)
-	p2.RunID = "run_p2"
-	p2.Status = StatusRunning
-	p2.ProcessStatus = "running"
-	p2.PublishingStatus = "connected"
-	p2.TunnelStatus = "CONNECTED"
-	p2.TunnelURL = "https://p2.trycloudflare.com"
-
-	// Stop project 1
-	if err := StopProject(id1); err != nil {
-		t.Fatalf("StopProject(id1) failed: %v", err)
-	}
-
-	// Project 1 is stopped
-	p1After, _ := GetProject(id1)
-	if p1After.Status != StatusStopped || p1After.ProcessStatus != "stopped" {
-		t.Fatalf("project 1 not stopped: status=%q processStatus=%q", p1After.Status, p1After.ProcessStatus)
-	}
-
-	// Project 2 must be completely unchanged and still running
-	p2After, _ := GetProject(id2)
-	if p2After.Status != StatusRunning || p2After.ProcessStatus != "running" {
-		t.Fatalf("project 2 was affected by stopping project 1: status=%q processStatus=%q", p2After.Status, p2After.ProcessStatus)
-	}
-	if p2After.TunnelURL != "https://p2.trycloudflare.com" || p2After.PublishingStatus != "connected" {
-		t.Fatalf("project 2 tunnel affected: %q %q", p2After.TunnelURL, p2After.PublishingStatus)
-	}
-}
-
-// Slice 04: ShutdownAllProjects stops all projects in any state.
-func TestShutdownAllProjects(t *testing.T) {
-	ResetForTesting(t.TempDir())
-
-	id1, _ := RegisterProject(testScan("shut-1"), testConfig(3801, 256))
-	id2, _ := RegisterProject(testScan("shut-2"), testConfig(3802, 256))
-	defer RemoveProject(id1)
-	defer RemoveProject(id2)
-
-	p1, _ := GetProject(id1)
-	p1.Status = StatusRunning
-	p1.ProcessStatus = "running"
-
-	p2, _ := GetProject(id2)
-	p2.Status = StatusLaunching
-	p2.ProcessStatus = "starting"
-
-	ShutdownAllProjects()
-
-	for _, id := range []string{id1, id2} {
-		p, _ := GetProject(id)
-		if p.Status != StatusStopped || p.ProcessStatus != "stopped" {
-			t.Fatalf("project %s not stopped after shutdown: status=%q processStatus=%q", id, p.Status, p.ProcessStatus)
-		}
-	}
-}
-
-// Slice 08: Local-only mode (default) starts the dev server without starting any tunnel.
-func TestLocalOnlyModeStartsNoTunnel(t *testing.T) {
-	ResetForTesting(t.TempDir())
-
-	projDir := t.TempDir()
-	pkgJSON := `{"name":"local-only","version":"1.0.0","scripts":{"dev":"node -e 'setInterval(()=>{}, 1000)'"}}`
-	if err := os.WriteFile(filepath.Join(projDir, "package.json"), []byte(pkgJSON), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	scan := testScan("local-only-project")
-	scan.ProjectPath = projDir
-	runCfg := testConfig(3901, 256)
-	runCfg.ProjectPath = projDir
-
-	cfg := ProjectConfig{
-		Run:        runCfg,
-		Health:     DefaultHealthConfig(),
-		Publishing: PublishingConfig{Mode: PublishingModeOff},
-	}
-	id, err := RegisterProjectWithConfig(scan, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer RemoveProject(id)
-
-	tunnelCalled := false
-	err = StartProject(
-		id,
-		func(projectID string, lines []string) {},
-		func(projectID string, ramMB int64, cpuPercent float64, timestamp int64) {},
-		func(projectID string, memoryLimit int64) {},
-		func(projectID, status, url string, err error) {
-			tunnelCalled = true
-		},
-		func(projectID, event string, data map[string]interface{}) {},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer StopProject(id)
-
-	p, err := GetProject(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.PublishingStatus != "off" {
-		t.Fatalf("expected publishingStatus 'off', got %q", p.PublishingStatus)
-	}
-	if tunnelCalled {
-		t.Fatal("tunnel callback should never be invoked in local-only mode")
-	}
-}
-
-// R02 regression: savePersisted uses RLock, so calling it concurrently with
-// registry mutations (which use Lock) must not deadlock. This test uses the
-// race detector (go test -race) to surface any data race.
-func TestSavePersistedDoesNotDeadlock(t *testing.T) {
-	ResetForTesting(t.TempDir())
-
-	id, err := RegisterProject(testScan("deadlock-check"), testConfig(4001, 256))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer RemoveProject(id)
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for i := 0; i < 50; i++ {
-			_ = registry.savePersisted()
-		}
-	}()
-
-	// Concurrent mutations while savePersisted runs
-	for i := 0; i < 50; i++ {
-		UpdateProjectStats(id, int64(100+i), float64(10+i))
-	}
-	<-done
-}
-
-// R14 regression: UpdateProjectConfig must preserve the existing Framework
-// field when the incoming config has an empty Framework.
-func TestUpdateProjectConfigPreservesFramework(t *testing.T) {
-	ResetForTesting(t.TempDir())
-
-	scan := testScan("framework-preserve")
-	cfg := testConfig(4101, 256)
-	cfg.Framework = "vite"
-
-	id, err := RegisterProject(scan, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer RemoveProject(id)
-
-	// Update without Framework field (empty string)
-	newCfg := testConfig(4102, 512)
-	newCfg.Framework = "" // Frontend may not send this
-	if err := UpdateProjectConfig(id, newCfg); err != nil {
-		t.Fatal(err)
-	}
-
-	p, err := GetProject(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.Config.Run.Framework != "vite" {
-		t.Fatalf("Framework lost: got %q, want %q", p.Config.Run.Framework, "vite")
-	}
-	if p.Config.Run.Port != 4102 {
-		t.Fatalf("Port not updated: got %d, want 4102", p.Config.Run.Port)
-	}
-	if p.Config.Run.MemoryMB != 512 {
-		t.Fatalf("MemoryMB not updated: got %d, want 512", p.Config.Run.MemoryMB)
-	}
-}
-
-// Recheck regression: savePersisted must commit the new revision back to the
-// registry after a successful atomic write. Two consecutive saves must produce
-// strictly increasing revision values in the on-disk envelope.
-func TestPersistRevisionAdvances(t *testing.T) {
-	testDir := t.TempDir()
-	ResetForTesting(testDir)
-
-	_, err := RegisterProject(testScan("rev-check"), testConfig(4201, 256))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// RegisterProject already calls savePersisted internally.
-	// Read the first revision from disk.
-	path := filepath.Join(testDir, "projects.json")
-
-	data1, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
-	}
-	var env1 ProjectsEnvelope
-	if err := json.Unmarshal(data1, &env1); err != nil {
-		t.Fatalf("Unmarshal: %v", err)
-	}
-	if env1.Revision < 1 {
-		t.Fatalf("first revision should be >= 1, got %d", env1.Revision)
-	}
-
-	// Trigger a second save by updating config
-	registry.mu.RLock()
-	var firstID string
-	for id := range registry.projects {
-		firstID = id
-		break
-	}
-	registry.mu.RUnlock()
-
-	if err := UpdateProjectConfig(firstID, testConfig(4202, 512)); err != nil {
-		t.Fatal(err)
-	}
-
-	data2, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
-	}
-	var env2 ProjectsEnvelope
-	if err := json.Unmarshal(data2, &env2); err != nil {
-		t.Fatalf("Unmarshal: %v", err)
-	}
-	if env2.Revision <= env1.Revision {
-		t.Fatalf("second revision (%d) must be greater than first (%d)", env2.Revision, env1.Revision)
 	}
 }

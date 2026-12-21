@@ -42,9 +42,13 @@ func main() {
 			}
 		},
 		OnShutdown: func(ctx context.Context) {
-			// Stop all active runs on shutdown (starting, running, stopping, reconnecting)
-			projects.ShutdownAllProjects()
 			process.CleanupZombies()
+			// Stop all running projects on shutdown
+			for _, p := range projects.ListProjects() {
+				if p.Status == "running" {
+					_ = projects.StopProject(p.ProjectID)
+				}
+			}
 		},
 		Bind: []interface{}{
 			app,

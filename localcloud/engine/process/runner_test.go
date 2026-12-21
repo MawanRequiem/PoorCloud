@@ -3,18 +3,9 @@ package process
 import (
 	"fmt"
 	"io"
-	"reflect"
 	"testing"
 	"time"
 )
-
-func TestAppendProcessEnvOverridesOwnedKeys(t *testing.T) {
-	got := appendProcessEnv([]string{"PATH=/bin", "PORT=80", "NODE_ENV=production", "PORT=81"}, "PORT=4321", "NODE_ENV=development")
-	want := []string{"PATH=/bin", "PORT=4321", "NODE_ENV=development"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("appendProcessEnv() = %#v, want %#v", got, want)
-	}
-}
 
 // drain collects all lines from the merged channel until it closes or timeout.
 func drain(t *testing.T, ch <-chan string, want int) []string {

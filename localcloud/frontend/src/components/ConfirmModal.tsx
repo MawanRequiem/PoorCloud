@@ -40,7 +40,7 @@ export function ConfirmModal({ open, title, body, confirmLabel, onConfirm, onClo
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.96 }}
             transition={{ duration: 0.15 }}
-            className="w-full max-w-sm rounded-2xl border border-line bg-surface p-5"
+            className="w-full max-w-sm rounded-2xl border border-line bg-surface p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
             role="alertdialog"
             aria-modal="true"
@@ -51,25 +51,25 @@ export function ConfirmModal({ open, title, body, confirmLabel, onConfirm, onClo
                 <TriangleAlert className="h-4 w-4 text-warn-fg" aria-hidden />
               </div>
               <div className="min-w-0">
-                <h3 className="text-base font-semibold [overflow-wrap:anywhere] tracking-tight text-fg">{title}</h3>
-                <p className="mt-1 text-sm leading-relaxed text-muted">{body}</p>
+                <h3 className="text-sm font-bold tracking-tight text-fg">{title}</h3>
+                <p className="mt-1 font-mono text-xs leading-relaxed text-muted">{body}</p>
               </div>
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button
-                autoFocus
                 onClick={onClose}
                 aria-label={t.cancel}
-                className="cursor-pointer rounded-lg border border-line px-3 py-2 text-sm font-semibold text-muted transition-all hover:border-line-strong hover:text-fg"
+                className="cursor-pointer rounded-lg border border-line px-3 py-2 font-mono text-xs font-semibold text-muted transition-all hover:border-line-strong hover:text-fg"
               >
                 {t.cancel}
               </button>
               <button
                 onClick={onConfirm}
-                aria-label={confirmLabel ?? t.stopAction}
-                className="cursor-pointer rounded-lg border border-bad/20 bg-bad/10 px-4 py-2 text-sm font-bold text-bad-fg transition-all hover:bg-bad/20"
+                aria-label={confirmLabel ?? "STOP"}
+                autoFocus
+                className="cursor-pointer rounded-lg border border-bad/20 bg-bad/10 px-4 py-2 font-mono text-xs font-bold text-bad-fg transition-all hover:bg-bad/20"
               >
-                {confirmLabel ?? t.stopAction}
+                {confirmLabel ?? "STOP"}
               </button>
             </div>
           </motion.div>

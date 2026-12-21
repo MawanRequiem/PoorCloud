@@ -24,13 +24,6 @@ func getSecretsDir() (string, error) {
 }
 
 func storeSecretPlatform(service, key, value string) error {
-	if err := ValidateIdentifier(service); err != nil {
-		return err
-	}
-	if err := ValidateIdentifier(key); err != nil {
-		return err
-	}
-
 	dir, err := getSecretsDir()
 	if err != nil {
 		return err
@@ -64,45 +57,10 @@ func storeSecretPlatform(service, key, value string) error {
 	}
 
 	filePath := filepath.Join(serviceDir, key+".enc")
-
-	// Atomic write
-	tmpFile, err := os.CreateTemp(serviceDir, ".secret.*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmpFile.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = tmpFile.Close()
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err := tmpFile.Write(encrypted); err != nil {
-		return err
-	}
-	if err := tmpFile.Sync(); err != nil {
-		return err
-	}
-	if err := tmpFile.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, filePath); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return os.WriteFile(filePath, encrypted, 0600)
 }
 
 func getSecretPlatform(service, key string) (string, error) {
-	if err := ValidateIdentifier(service); err != nil {
-		return "", err
-	}
-	if err := ValidateIdentifier(key); err != nil {
-		return "", err
-	}
-
 	dir, err := getSecretsDir()
 	if err != nil {
 		return "", err
@@ -138,21 +96,11 @@ func getSecretPlatform(service, key string) (string, error) {
 }
 
 func deleteSecretPlatform(service, key string) error {
-	if err := ValidateIdentifier(service); err != nil {
-		return err
-	}
-	if err := ValidateIdentifier(key); err != nil {
-		return err
-	}
-
 	dir, err := getSecretsDir()
 	if err != nil {
 		return err
 	}
 
 	filePath := filepath.Join(dir, service, key+".enc")
-	if err := os.Remove(filePath); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return os.Remove(filePath)
 }
