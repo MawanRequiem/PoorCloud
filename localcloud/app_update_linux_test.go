@@ -10,6 +10,26 @@ import (
 	"localcloud/engine/core"
 )
 
+func TestAppImageFailedLaunchRestoresPreviousImage(t *testing.T) {
+	dir := t.TempDir()
+	current := filepath.Join(dir, "PoorCloud.AppImage")
+	download := filepath.Join(dir, "verified.AppImage")
+	t.Setenv("APPIMAGE", current)
+	for path, content := range map[string]string{current: "previous image", download: "not an executable"} {
+		if err := os.WriteFile(path, []byte(content), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data := []byte("not an executable")
+	asset := core.ReleaseAsset{Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
+	if err := launchVerifiedUpdate(download, asset); err == nil {
+		t.Fatal("invalid executable launched")
+	}
+	if restored, err := os.ReadFile(current); err != nil || string(restored) != "previous image" {
+		t.Fatalf("previous image not restored: %q, %v", restored, err)
+	}
+}
+
 func TestAppImageReplacementPreservesPreviousImage(t *testing.T) {
 	dir := t.TempDir()
 	current := filepath.Join(dir, "PoorCloud.AppImage")
