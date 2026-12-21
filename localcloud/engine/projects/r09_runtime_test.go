@@ -61,10 +61,14 @@ func TestR09ManagedNodeNative(t *testing.T) {
 	if os.Getenv("POORCLOUD_TEST_MANAGED_NODE") != "1" {
 		t.Skip("set POORCLOUD_TEST_MANAGED_NODE=1 to download the verified Node fixture")
 	}
-	catalogID := "node-20.18.0-" + runtime.GOOS + "-x64"
+	arch := runtime.GOARCH
+	if arch == "amd64" {
+		arch = "x64"
+	}
+	catalogID := "node-20.18.0-" + runtime.GOOS + "-" + arch
 	entry, err := runtimes.LookupCatalog(catalogID)
 	if err != nil || !entry.IsSupportedOnHost() {
-		t.Skip("no verified managed Node entry for this host")
+		t.Fatalf("required runtime %s unavailable: %v", catalogID, err)
 	}
 	storage := r04Reset(t)
 	manager, err := runtimes.NewManager(filepath.Join(storage, "runtimes"))

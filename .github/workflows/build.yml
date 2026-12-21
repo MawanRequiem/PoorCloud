@@ -58,6 +58,21 @@ jobs:
           POORCLOUD_TEST_MANAGED_RUNTIMES: '1'
         run: go test -race -count=1 -timeout=300s ./engine/projects -run '^TestR09ManagedRuntimeNative$'
 
+  runtime-arm64:
+    name: Managed runtimes (Linux ARM64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: localcloud/go.mod
+      - name: Verify native runtime selection and launch
+        working-directory: localcloud
+        env:
+          POORCLOUD_TEST_MANAGED_NODE: '1'
+          POORCLOUD_TEST_MANAGED_RUNTIMES: '1'
+        run: go test -count=1 -timeout=300s ./engine/projects -run '^TestR09Managed(Node|Runtime)Native$'
+
   frontend-checks:
     name: Frontend Typecheck & Build
     runs-on: ubuntu-24.04
@@ -347,7 +362,7 @@ jobs:
             localcloud/build/bin/*.zip
 
   release:
-    needs: [build-linux, build-windows]
+    needs: [build-linux, build-windows, runtime-arm64]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
