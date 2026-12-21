@@ -297,6 +297,12 @@ jobs:
             $process = Start-Process -FilePath $file -ArgumentList $arguments -Wait -PassThru
             if ($process.ExitCode -ne 0) { throw "$file exited $($process.ExitCode)" }
           }
+          function Invoke-Uninstall {
+            # _?= disables NSIS self-copying, so run outside the install directory.
+            $copy = Join-Path $fixture 'uninstall.exe'
+            Copy-Item -LiteralPath $uninstaller -Destination $copy -Force
+            Invoke-Installer $copy "/S _?=$target"
+          }
           try {
             New-Item -ItemType Directory $fixture | Out-Null
             Expand-Archive (Join-Path $bin 'poorcloud-windows-amd64.zip') (Join-Path $fixture 'portable')
@@ -308,14 +314,16 @@ jobs:
             Set-Content -LiteralPath $exe -Value 'previous executable fixture'
             Invoke-Installer $installer '/S'
             if ((Get-FileHash $exe).Hash -ne $expected) { throw 'Installer did not replace the previous executable' }
-            Invoke-Installer $uninstaller "/S _?=$target"
+            Invoke-Uninstall
             if (Test-Path $exe) { throw 'Uninstall left the executable installed' }
+            if (Test-Path $uninstaller) { throw 'Uninstall left the uninstaller installed' }
             if ((Get-Content $sentinel -Raw).Trim() -ne 'preserve') { throw 'Installer changed an unrelated file' }
           } finally {
-            if (Test-Path $uninstaller) {
-              if (Test-Path $exe) { Invoke-Installer $uninstaller "/S _?=$target" }
+            try {
+              if (Test-Path $uninstaller) { Invoke-Uninstall }
+            } finally {
+              if (Test-Path $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
             }
-            if (Test-Path $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
           }
 
       - name: Upload artifact
