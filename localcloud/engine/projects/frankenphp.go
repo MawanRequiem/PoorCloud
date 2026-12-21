@@ -10,7 +10,6 @@ import (
 
 	"localcloud/engine/core"
 	"localcloud/engine/process"
-	"localcloud/engine/runtimes"
 	"localcloud/engine/scanner"
 )
 
@@ -23,13 +22,6 @@ func resolveHostedPHPRuntime(ctx context.Context, cfg ServiceConfig) (RuntimeRes
 	}
 	r := RuntimeResolution{Source: RuntimeSourceSystem}
 	if cfg.RuntimeSelection != nil && cfg.RuntimeSelection.Source == RuntimeSourceManaged {
-		entry, err := runtimes.LookupCatalog(cfg.RuntimeSelection.CatalogID)
-		if err != nil {
-			return r, err
-		}
-		if entry.Product != "frankenphp" {
-			return r, fmt.Errorf("hosted PHP requires a FrankenPHP catalog entry")
-		}
 		resolved, err := ResolveServiceRuntime(ctx, cfg)
 		if err != nil {
 			return r, err

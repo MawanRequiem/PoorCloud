@@ -108,6 +108,7 @@ func TestR09ManagedRuntimeResolutionAndLease(t *testing.T) {
 		t.Fatalf("NewManager failed: %v", err)
 	}
 	runtimes.SetDefaultManagerForTesting(mgr)
+	t.Cleanup(func() { runtimes.SetDefaultManagerForTesting(nil) })
 
 	execName := "bin/node"
 	if runtime.GOOS == "windows" {
@@ -144,7 +145,9 @@ func TestR09ManagedRuntimeResolutionAndLease(t *testing.T) {
 		ExpectedVersionPattern: `^v?20\.18\.0`,
 		VerifiedDate:           "2026-09-13",
 	}
+	previous := runtimes.StaticCatalog
 	runtimes.StaticCatalog = append(runtimes.StaticCatalog, mockCatalog)
+	t.Cleanup(func() { runtimes.StaticCatalog = previous })
 	mgr.SetDownloadOptions(runtimes.DownloadOptions{HTTPClient: server.Client()})
 
 	serviceConfig := ServiceConfig{
@@ -173,6 +176,13 @@ func TestR09ManagedRuntimeResolutionAndLease(t *testing.T) {
 	}
 	if receipt.CatalogID != catalogID {
 		t.Fatalf("unexpected receipt catalogID: %s", receipt.CatalogID)
+	}
+
+	wrong := serviceConfig
+	wrong.Runtime = ServiceRuntimeBun
+	if wrongResolution, err := ResolveServiceRuntime(t.Context(), wrong); err == nil {
+		wrongResolution.Lease.Release()
+		t.Fatal("Node installation accepted for a Bun service")
 	}
 
 	// 3. Resolve again: must acquire lease and resolve managed executable

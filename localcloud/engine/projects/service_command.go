@@ -505,13 +505,23 @@ func endpointEnvironment(config ServiceConfig, endpoint ServiceEndpointResolutio
 	return owned, nil
 }
 
-// ResolveServiceRuntime resolves a system selection without falling back to a
-// different managed catalog entry. Managed installation/leases arrive in R09.
+// ResolveServiceRuntime resolves the selected executable without silently falling back.
 func ResolveServiceRuntime(ctx context.Context, config ServiceConfig) (RuntimeResolution, error) {
 	if config.RuntimeSelection != nil && config.RuntimeSelection.Source == RuntimeSourceManaged {
 		catalogID := config.RuntimeSelection.CatalogID
 		if catalogID == "" {
 			return RuntimeResolution{}, fmt.Errorf("runtime_missing: managed runtime selection requires catalogID")
+		}
+		entry, err := runtimes.LookupCatalog(catalogID)
+		if err != nil {
+			return RuntimeResolution{}, err
+		}
+		product := string(config.Runtime)
+		if config.Runtime == ServiceRuntimePHP && config.Recipe != nil && config.Recipe.ID == "php" {
+			product = "frankenphp"
+		}
+		if entry.Product != product || !entry.IsSupportedOnHost() {
+			return RuntimeResolution{}, fmt.Errorf("runtime %s is incompatible with %s on this host", catalogID, product)
 		}
 		mgr, err := runtimes.GetDefaultManager()
 		if err != nil {
