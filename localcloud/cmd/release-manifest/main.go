@@ -57,6 +57,9 @@ func run() error {
 		}
 		manifest.Assets = append(manifest.Assets, core.ReleaseAsset{Name: filepath.Base(name), SHA256: hex.EncodeToString(h.Sum(nil)), Size: size})
 	}
+	if err := manifest.Validate(); err != nil {
+		return err
+	}
 	body, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return err

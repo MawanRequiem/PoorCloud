@@ -221,18 +221,27 @@ func verifyReleaseManifest(public ed25519.PublicKey, body, signature []byte) (Re
 	if err := json.Unmarshal(body, &manifest); err != nil {
 		return ReleaseManifest{}, err
 	}
+	if err := manifest.Validate(); err != nil {
+		return ReleaseManifest{}, err
+	}
+	return manifest, nil
+}
+
+// Validate enforces the metadata contract shared by the signer and updater.
+func (manifest ReleaseManifest) Validate() error {
 	if !releaseVersion.MatchString(manifest.Version) || len(manifest.Assets) == 0 || len(manifest.Assets) > 16 {
-		return ReleaseManifest{}, fmt.Errorf("invalid release manifest")
+		return fmt.Errorf("invalid release manifest")
 	}
 	seen := map[string]bool{}
 	for _, asset := range manifest.Assets {
 		sum, err := hex.DecodeString(asset.SHA256)
-		if !releaseAssetName.MatchString(asset.Name) || seen[asset.Name] || err != nil || len(sum) != sha256.Size || asset.Size <= 0 || asset.Size > 1<<30 {
-			return ReleaseManifest{}, fmt.Errorf("invalid release asset metadata")
+		name := strings.ToLower(asset.Name)
+		if !releaseAssetName.MatchString(asset.Name) || seen[name] || err != nil || len(sum) != sha256.Size || asset.Size <= 0 || asset.Size > 1<<30 {
+			return fmt.Errorf("invalid release asset metadata for %q", asset.Name)
 		}
-		seen[asset.Name] = true
+		seen[name] = true
 	}
-	return manifest, nil
+	return nil
 }
 
 // VerifyFile checks a local file against trusted release metadata.
