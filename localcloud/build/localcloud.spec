@@ -8,6 +8,8 @@ ExclusiveArch:  x86_64
 Requires:       gtk3
 Requires:       webkit2gtk4.1
 %global debug_package %{nil}
+# Package the already built release executable without RPM's strip hooks.
+%global __strip /bin/true
 
 %description
 Manage local application services and publish selected endpoints from the desktop.
