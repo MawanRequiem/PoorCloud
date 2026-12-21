@@ -27,12 +27,24 @@ jobs:
         working-directory: localcloud
         env:
           POORCLOUD_TEST_DOCKER: docker.io/library/node@sha256:3f85f6ebae3420802287ac84c5d8f12390b5b594d1348c23940151ea59a2e3e6
-          POORCLOUD_TEST_DOCKER_BUILD: '1'
           POORCLOUD_TEST_DOCKER_READ_ONLY: '1'
           POORCLOUD_TEST_DOCKER_COMPOSE: '1'
         run: |
           docker pull "$POORCLOUD_TEST_DOCKER"
-          go test -race -count=1 -timeout=120s ./engine/projects -run '^TestDocker(Native(ReadOnlyInventory|LinkedContainerLifecycle|ExplicitBuild)|Owned(ServiceLifecycle|PairGateway|VolumeSurvivesRemoval)Native)$'
+          go test -race -count=1 -timeout=120s ./engine/projects -run '^TestDocker(Native(ReadOnlyInventory|LinkedContainerLifecycle)|Owned(ServiceLifecycle|PairGateway|VolumeSurvivesRemoval)Native)$'
+
+      - name: Verify reviewed image push to disposable registry
+        working-directory: localcloud
+        env:
+          POORCLOUD_TEST_DOCKER_BUILD: '1'
+        run: |
+          registry_image=docker.io/library/registry@sha256:d0fc43ca211844e3b8a41aed0c6c5c98306d4766d550d105e75b76b4a3a7c684
+          docker pull "$registry_image"
+          container=$(docker run -d --rm --publish 127.0.0.1::5000 "$registry_image")
+          trap 'docker stop --time 2 "$container" >/dev/null' EXIT
+          export POORCLOUD_TEST_DOCKER_REGISTRY=$(docker port "$container" 5000/tcp)
+          curl --noproxy '*' --fail --silent --show-error --retry 3 --retry-connrefused --max-time 3 "http://$POORCLOUD_TEST_DOCKER_REGISTRY/v2/"
+          go test -race -count=1 -timeout=60s ./engine/projects -run '^TestDockerNativeExplicitBuild$'
 
       - name: Verify managed Node launch
         working-directory: localcloud

@@ -119,6 +119,10 @@ var dockerResourceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`
 var dockerActionActive atomic.Bool
 
 func validDockerActionImage(image, kind string) bool {
+	if kind == "push" {
+		registry, _, ok := strings.Cut(image, "/")
+		return ok && len(image) <= 512 && (registry == "localhost" || strings.ContainsAny(registry, ".:")) && dockerTaggedImage.MatchString(image)
+	}
 	return len(image) <= 512 && (dockerTaggedImage.MatchString(image) || kind == "pull" && dockerDigestImage.MatchString(image))
 }
 
@@ -153,12 +157,15 @@ func (run dockerRunner) checkCreateName(ctx context.Context, endpoint, kind, nam
 	return nil
 }
 
-// ReviewDockerAction does not build, pull, create or remove resources.
+// ReviewDockerAction inspects local state without mutating Docker or a registry.
 func ReviewDockerAction(ctx context.Context, kind, image, root, file, name string) (*DockerActionReview, error) {
 	review := DockerActionReview{Kind: kind, Image: image, Name: name, ID: uuid.NewString()}
 	switch kind {
-	case "build", "pull":
+	case "build", "pull", "push":
 		if !validDockerActionImage(image, kind) {
+			if kind == "push" {
+				return nil, errors.New("push requires an explicit registry and local image tag, such as ghcr.io/team/image:tag")
+			}
 			return nil, errors.New("enter an explicit image tag (repository:tag) or, for pull, a SHA-256 digest")
 		}
 		if kind == "build" {
@@ -187,8 +194,11 @@ func ReviewDockerAction(ctx context.Context, kind, image, root, file, name strin
 	if err != nil {
 		return nil, err
 	}
-	if kind == "build" || kind == "pull" {
+	if kind == "build" || kind == "pull" || kind == "push" {
 		review.PreviousImage, err = run.currentImageTag(ctx, review.endpoint, image)
+		if err == nil && kind == "push" && review.PreviousImage == "" {
+			return nil, errors.New("the selected registry tag is not available locally")
+		}
 	} else {
 		err = run.checkCreateName(ctx, review.endpoint, kind, name)
 	}
@@ -224,7 +234,7 @@ func (run dockerRunner) recheckDockerAction(ctx context.Context, review DockerAc
 		return "", err
 	}
 	switch review.Kind {
-	case "build", "pull":
+	case "build", "pull", "push":
 		image, err := run.currentImageTag(ctx, endpoint, review.Image)
 		if err != nil {
 			return "", err
@@ -265,8 +275,8 @@ func executeDockerAction(ctx context.Context, review DockerActionReview) error {
 		// Use stdin for the reviewed Dockerfile bytes; never read a substituted
 		// Dockerfile after review. The context remains a live local directory.
 		args = []string{"build", "--file", "-", "--tag", review.Image, "--", review.Context}
-	case "pull":
-		args = []string{"image", "pull", "--", review.Image}
+	case "pull", "push":
+		args = []string{"image", review.Kind, "--", review.Image}
 	case "volume":
 		args = []string{"volume", "create", "--driver", "local", "--", review.Name}
 	case "network":

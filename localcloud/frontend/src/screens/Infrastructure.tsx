@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CancelOperation, DiscardDockerReview, DockerContainerAction, DockerResourceAction, GetOperation, ListDockerInfrastructure, PickDockerBuild, ReviewDockerCreate, ReviewDockerPull, SetDockerLink, StartDockerOperation } from '../../wailsjs/go/main/App';
+import { CancelOperation, DiscardDockerReview, DockerContainerAction, DockerResourceAction, GetOperation, ListDockerInfrastructure, PickDockerBuild, ReviewDockerCreate, ReviewDockerTransfer, SetDockerLink, StartDockerOperation } from '../../wailsjs/go/main/App';
 import type { ProjectState } from '../types';
 import type { main, projects } from '../../wailsjs/go/models';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -37,7 +37,7 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
       try {
         const operation = await GetOperation(operationID);
         if (disposed) return;
-        if (!['docker-build', 'docker-pull', 'docker-volume', 'docker-network'].includes(operation.kind)) throw new Error('Operation is not a Docker Infrastructure operation.');
+        if (!['docker-build', 'docker-pull', 'docker-push', 'docker-volume', 'docker-network'].includes(operation.kind)) throw new Error('Operation is not a Docker Infrastructure operation.');
         if (operation.status === 'running') {
           timer = setTimeout(poll, 500);
           return;
@@ -81,7 +81,7 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
   const reviewAction = async (kind:string) => {
     setBusy(true); setError(''); setReview(undefined); setMessage('');
     try {
-      const result = kind === 'build' ? await PickDockerBuild(image.trim()) : kind === 'pull' ? await ReviewDockerPull(image.trim()) : await ReviewDockerCreate(resourceKind, resourceName.trim());
+      const result = kind === 'build' ? await PickDockerBuild(image.trim()) : kind === 'create' ? await ReviewDockerCreate(resourceKind, resourceName.trim()) : await ReviewDockerTransfer(kind, image.trim());
       setReview(result || undefined);
     } catch(err) { setError(String(err)); }
     finally { setBusy(false); }
@@ -115,11 +115,12 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
     {error&&<p role="alert" className="rounded-lg border border-warn p-3 text-warn-fg">{error}. Native hosting does not require Docker.</p>}
     <section className="space-y-3 rounded-lg border border-line bg-surface p-3">
       <h2 className="font-semibold">Images and storage</h2>
-      <p className="text-muted">Pull an image or explicitly build from a local Dockerfile. Scanning and starting projects never build or pull.</p>
+      <p className="text-muted">Build from a local Dockerfile or transfer an image using Docker’s existing registry credentials. Scanning and starting projects never build, pull, or push.</p>
       <label className="flex flex-wrap items-center gap-2">Image reference<input className="panel-input min-w-0 flex-1" placeholder="repository:tag" value={image} disabled={blocked} onChange={e=>setImage(e.target.value)}/></label>
       <div className="flex flex-wrap gap-2">
         <button className="panel-button" disabled={blocked||!inventory||!image.trim()} onClick={()=>void reviewAction('build')}>Select build files</button>
         <button className="panel-button" disabled={blocked||!inventory||!image.trim()} onClick={()=>void reviewAction('pull')}>Review pull</button>
+        <button className="panel-button" disabled={blocked||!inventory||!image.trim()} onClick={()=>void reviewAction('push')}>Review push</button>
       </div>
       <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
         <label className="flex items-center gap-2">Resource<select className="panel-input" value={resourceKind} disabled={blocked} onChange={e=>setResourceKind(e.target.value)}><option value="volume">Volume</option><option value="network">Network</option></select></label>
@@ -127,19 +128,20 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
         <button className="panel-button" disabled={blocked||!inventory||!resourceName.trim()} onClick={()=>void reviewAction('create')}>Review creation</button>
       </div>
       {review&&<div className="space-y-3 border-t border-line pt-3 [overflow-wrap:anywhere]" aria-label="Docker action review">
-        <h3 className="font-semibold">Review {review.kind === 'build' || review.kind === 'pull' ? review.kind : `new ${review.kind}`}</h3>
+        <h3 className="font-semibold">Review {review.image ? review.kind : `new ${review.kind}`}</h3>
         <dl className="grid gap-1 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-x-4">
           <dt className="text-muted">Local daemon</dt><dd className="font-mono">{review.daemon}</dd>
           <dt className="text-muted">{review.image?'Image reference':'Name'}</dt><dd>{review.image||review.name}</dd>
           {review.kind==='build'&&<><dt className="text-muted">Build context</dt><dd>{review.context}</dd><dt className="text-muted">Dockerfile</dt><dd>{review.dockerfile}</dd><dt className="text-muted">Dockerfile SHA-256</dt><dd className="font-mono">{review.dockerfileSHA256}</dd></>}
           {review.previousImage&&<><dt className="text-muted">Current tag identity</dt><dd className="font-mono">{review.previousImage}</dd></>}
         </dl>
-        {review.previousImage&&<p className="text-warn-fg">This can replace an existing local image tag. Other applications may use this tag.</p>}
+        {review.previousImage&&review.kind!=='push'&&<p className="text-warn-fg">This can replace an existing local image tag. Other applications may use this tag.</p>}
         {review.kind==='build'&&<p className="text-warn-fg">Only build trusted Dockerfiles. Docker sends the selected live context to the local daemon, executes build instructions and may access the network. Use the context-root .dockerignore to exclude secrets and unrelated files; Dockerfile-specific ignore files are not used here.</p>}
         {review.kind==='pull'&&<p className="text-muted">Docker will download the selected image from its registry to the reviewed local daemon.</p>}
+        {review.kind==='push'&&<p className="text-warn-fg">Docker will upload this image to the named registry. Its contents may become public or replace a remote tag.</p>}
         {review.kind==='volume'&&<p className="text-muted">Creates an empty persistent volume; no container is started.</p>}
         {review.kind==='network'&&<p className="text-muted">Creates a Docker bridge network; no container is attached.</p>}
-        <div className="flex flex-wrap gap-2"><button className="panel-button" disabled={busy} onClick={()=>void cancelReview()}>Cancel review</button><button className="rounded-lg bg-accent px-4 py-2 font-semibold text-on-accent disabled:opacity-50" disabled={busy} onClick={()=>void confirmAction()}>Confirm {review.kind==='build'||review.kind==='pull'?review.kind:`create ${review.kind}`}</button></div>
+        <div className="flex flex-wrap gap-2"><button className="panel-button" disabled={busy} onClick={()=>void cancelReview()}>Cancel review</button><button className="rounded-lg bg-accent px-4 py-2 font-semibold text-on-accent disabled:opacity-50" disabled={busy} onClick={()=>void confirmAction()}>Confirm {review.image?review.kind:`create ${review.kind}`}</button></div>
       </div>}
       {operationID&&<div className="flex flex-wrap items-center gap-3 border-t border-line pt-3" role="status"><div className="flex-1"><p>{canceling?'Canceling Docker operation…':'Docker operation running…'}</p><p className="text-muted">Build and registry output is private. Cancellation may leave downloaded layers or build cache; check inventory for the outcome.</p></div><button className="panel-button" disabled={canceling} onClick={()=>void cancelOperation()}>Cancel operation</button></div>}
       {message&&<p role="status" className="text-muted">{message}</p>}

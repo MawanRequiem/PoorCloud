@@ -3,6 +3,8 @@ package projects
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +55,36 @@ func TestDockerImageReviewRequiresExplicitSafeReference(t *testing.T) {
 	}
 }
 
+func TestDockerPushRequiresExplicitRegistryAndLocalTag(t *testing.T) {
+	for _, ref := range []string{"node:22", "team/node:22", "ghcr.io/team/node@sha256:" + strings.Repeat("a", 64)} {
+		if validDockerActionImage(ref, "push") {
+			t.Fatalf("accepted ambiguous publish target %q", ref)
+		}
+	}
+	for _, ref := range []string{"ghcr.io/team/node:22", "localhost:5000/node:22"} {
+		if !validDockerActionImage(ref, "push") {
+			t.Fatalf("rejected explicit publish target %q", ref)
+		}
+	}
+	run := dockerRunner(func(_ context.Context, args ...string) ([]byte, error) {
+		if args[0] == "context" {
+			return []byte("unix:///var/run/docker.sock"), nil
+		}
+		if args[2] == "info" {
+			return []byte("reviewed"), nil
+		}
+		if args[2] == "image" && args[3] == "ls" {
+			return nil, nil
+		}
+		t.Fatalf("unexpected Docker command: %v", args)
+		return nil, nil
+	})
+	review := DockerActionReview{Kind: "push", Image: "ghcr.io/team/node:22", Daemon: "reviewed", PreviousImage: "sha256:" + strings.Repeat("a", 64), endpoint: "unix:///var/run/docker.sock"}
+	if _, err := run.recheckDockerAction(t.Context(), review); err == nil || !strings.Contains(err.Error(), "tag changed") {
+		t.Fatalf("deleted reviewed tag must block the push: %v", err)
+	}
+}
+
 func TestDockerOperationRechecksDaemonAndTagBeforeMutation(t *testing.T) {
 	id := "sha256:" + strings.Repeat("a", 64)
 	for _, tc := range []struct{ daemon, image string }{{"changed", id}, {"reviewed", "sha256:" + strings.Repeat("b", 64)}} {
@@ -86,7 +118,18 @@ func TestDockerNativeExplicitBuild(t *testing.T) {
 	if err := os.WriteFile(file, []byte("FROM scratch\nCOPY fixture.txt /fixture.txt\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	image := "poorcloud-build-fixture:" + uuid.NewString()
+	repo, tag := "poorcloud-build-fixture", uuid.NewString()
+	registry := os.Getenv("POORCLOUD_TEST_DOCKER_REGISTRY")
+	if registry != "" {
+		host, port, err := net.SplitHostPort(registry)
+		if err != nil || host != "127.0.0.1" || port == "" {
+			t.Fatal("registry fixture must use 127.0.0.1 with an explicit port")
+		}
+	}
+	image := repo + ":" + tag
+	if registry != "" {
+		image = registry + "/" + image
+	}
 	if err := os.WriteFile(filepath.Join(root, "fixture.txt"), []byte(image), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +165,29 @@ func TestDockerNativeExplicitBuild(t *testing.T) {
 	id, err := run.currentImageTag(t.Context(), review.endpoint, image)
 	if err != nil || !composeImageID.MatchString(id) {
 		t.Fatalf("explicit build did not return the reviewed tag: %v", err)
+	}
+	if registry != "" {
+		publication, err := ReviewDockerAction(t.Context(), "push", image, "", "", "")
+		if err != nil || publication.PreviousImage != id {
+			t.Fatalf("review did not resolve the built image: %v", err)
+		}
+		if err := executeDockerAction(t.Context(), *publication); err != nil {
+			t.Fatal(err)
+		}
+		client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodHead, "http://"+registry+"/v2/"+repo+"/manifests/"+tag, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Accept", "application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json")
+		response, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK || !composeImageID.MatchString(response.Header.Get("Docker-Content-Digest")) {
+			t.Fatalf("registry did not serve the published manifest: %s", response.Status)
+		}
 	}
 	if err := DockerResourceAction(t.Context(), DockerObject{Kind: "image", ID: id, Daemon: review.Daemon}, "remove"); err != nil {
 		t.Fatal(err)

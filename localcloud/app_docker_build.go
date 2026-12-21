@@ -29,10 +29,14 @@ func (a *App) PickDockerBuild(image string) (*projects.DockerActionReview, error
 	return a.dockerActionReview, err
 }
 
-func (a *App) ReviewDockerPull(image string) (*projects.DockerActionReview, error) {
+func (a *App) ReviewDockerTransfer(kind, image string) (*projects.DockerActionReview, error) {
 	a.dockerActionMu.Lock()
 	defer a.dockerActionMu.Unlock()
-	review, err := projects.ReviewDockerAction(a.appContext(), "pull", image, "", "", "")
+	a.dockerActionReview = nil
+	if kind != "pull" && kind != "push" {
+		return nil, errors.New("unknown Docker registry action")
+	}
+	review, err := projects.ReviewDockerAction(a.appContext(), kind, image, "", "", "")
 	a.dockerActionReview = review
 	return review, err
 }

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { CancelOperation, DiscardDockerReview, GetOperation, PickDockerBuild, ReviewDockerPull, StartDockerOperation } from '../../wailsjs/go/main/App';
+import { CancelOperation, DiscardDockerReview, GetOperation, PickDockerBuild, ReviewDockerTransfer, StartDockerOperation } from '../../wailsjs/go/main/App';
 import { Infrastructure } from './Infrastructure';
 import { operations } from '../../wailsjs/go/models';
 
@@ -8,7 +8,7 @@ vi.mock('../../wailsjs/go/main/App', () => ({
   ListDockerInfrastructure: vi.fn(async () => ({objects:[],composeAvailable:true})),
   DockerContainerAction: vi.fn(), DockerResourceAction: vi.fn(), SetDockerLink: vi.fn(),
   PickDockerBuild: vi.fn(async () => ({id:'build-review', kind:'build', image:'fixture:local', context:'/workspace', dockerfile:'/workspace/Dockerfile', dockerfileSHA256:'reviewed-digest', daemon:'local-daemon'})),
-  ReviewDockerPull: vi.fn(async () => ({id:'pull-review',kind:'pull', image:'fixture:local',daemon:'local-daemon',previousImage:'sha256:previous'})),
+  ReviewDockerTransfer: vi.fn(async (kind: string, image: string) => ({id:`${kind}-review`,kind,image,daemon:'local-daemon',previousImage:'sha256:previous'})),
   ReviewDockerCreate: vi.fn(), StartDockerOperation: vi.fn(async () => ({id:'docker-operation',kind:'docker-build',status:'running'})),
   GetOperation: vi.fn(async () => ({id:'docker-operation',kind:'docker-build',status:'running'})),
   CancelOperation: vi.fn(async () => {}),
@@ -51,9 +51,25 @@ it('warns about replacing a local tag and polls a confirmed pull', async () => {
   await waitFor(()=>expect((screen.getByRole('button',{name:'Review pull'}) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByRole('button',{name:'Review pull'}));
   expect(await screen.findByText('sha256:previous')).toBeTruthy();
-  expect(ReviewDockerPull).toHaveBeenCalledWith('fixture:local');
+  expect(ReviewDockerTransfer).toHaveBeenCalledWith('pull','fixture:local');
   expect(StartDockerOperation).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button',{name:'Confirm pull'}));
   await waitFor(()=>expect(StartDockerOperation).toHaveBeenCalledWith('pull-review'));
+  expect(await screen.findByText('Docker operation completed.')).toBeTruthy();
+});
+
+it('discloses registry publication before uploading the reviewed local tag', async () => {
+  vi.mocked(GetOperation).mockResolvedValue(new operations.OperationState({id:'docker-operation',kind:'docker-push',status:'succeeded'}));
+  render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()}/>);
+  const input = screen.getByLabelText('Image reference');
+  const push = screen.getByRole('button',{name:'Review push'});
+  fireEvent.change(input,{target:{value:'ghcr.io/team/fixture:local'}});
+  await waitFor(()=>expect((push as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(push);
+  expect(await screen.findByText(/contents may become public/)).toBeTruthy();
+  expect(screen.getByText('ghcr.io/team/fixture:local')).toBeTruthy();
+  expect(StartDockerOperation).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Confirm push'}));
+  await waitFor(()=>expect(StartDockerOperation).toHaveBeenCalledWith('push-review'));
   expect(await screen.findByText('Docker operation completed.')).toBeTruthy();
 });

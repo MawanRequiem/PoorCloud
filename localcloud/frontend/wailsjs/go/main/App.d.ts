@@ -158,7 +158,7 @@ export function ReviewComposeImport(arg1:string,arg2:Array<projects.ServiceConfi
 
 export function ReviewDockerCreate(arg1:string,arg2:string):Promise<projects.DockerActionReview>;
 
-export function ReviewDockerPull(arg1:string):Promise<projects.DockerActionReview>;
+export function ReviewDockerTransfer(arg1:string,arg2:string):Promise<projects.DockerActionReview>;
 
 export function ReviewProjectDocker(arg1:string,arg2:number):Promise<Array<projects.DockerReview>>;
 

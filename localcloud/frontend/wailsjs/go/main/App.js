@@ -298,8 +298,8 @@ export function ReviewDockerCreate(arg1, arg2) {
   return window['go']['main']['App']['ReviewDockerCreate'](arg1, arg2);
 }
 
-export function ReviewDockerPull(arg1) {
-  return window['go']['main']['App']['ReviewDockerPull'](arg1);
+export function ReviewDockerTransfer(arg1, arg2) {
+  return window['go']['main']['App']['ReviewDockerTransfer'](arg1, arg2);
 }
 
 export function ReviewProjectDocker(arg1, arg2) {
