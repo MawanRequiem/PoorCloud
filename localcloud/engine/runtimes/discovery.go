@@ -102,6 +102,9 @@ func ListRuntimeCandidates(ctx context.Context) []SystemCandidate {
 			probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			cmd := exec.CommandContext(probeCtx, path, def.argv...)
 			cmd.Env = scrubbedEnvironment()
+			if def.product == "go" {
+				cmd.Env = append(cmd.Env, "GOTOOLCHAIN=local", "GOENV=off")
+			}
 			var stdout bytes.Buffer
 			cmd.Stdout = &stdout
 			cmd.Stderr = &stdout

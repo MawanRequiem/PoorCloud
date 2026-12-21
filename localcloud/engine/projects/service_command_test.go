@@ -203,6 +203,22 @@ func TestCompilePythonPHPAndGoRecipes(t *testing.T) {
 	}
 }
 
+func TestCompileManagedGoUsesSelectedToolchain(t *testing.T) {
+	root := t.TempDir()
+	writeManifest(t, root, "go.mod", "module example.com/service\n\ngo 1.23\n")
+	service := commandServiceFixture(t, root, ServiceRuntimeGo)
+	service.Recipe = &RecipeConfig{ID: "go", GoPackage: "."}
+	service.EnvBindings = map[string]string{"GOTOOLCHAIN": "auto", "GOROOT": "other-toolchain"}
+	service.RuntimeSelection = &RuntimeSelectionConfig{Source: RuntimeSourceManaged, CatalogID: "go-fixture"}
+	cmd, err := CompileServiceCommand("project", service, ServiceCommandDev, ServiceEndpointResolution{}, RuntimeResolution{Source: RuntimeSourceManaged, CatalogID: "go-fixture", Executable: filepath.Join(root, "bin", "go")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.OwnedEnv["GOTOOLCHAIN"] != "local" || cmd.OwnedEnv["GOROOT"] != filepath.Clean(root) {
+		t.Fatalf("managed Go toolchain = %q, root = %q; want local toolchain at %q", cmd.OwnedEnv["GOTOOLCHAIN"], cmd.OwnedEnv["GOROOT"], filepath.Clean(root))
+	}
+}
+
 func TestCompileCustomCommandPreservesExplicitNodeArgv(t *testing.T) {
 	root := t.TempDir()
 	writeManifest(t, root, "package.json", `{"name":"custom","dependencies":{"express":"*"}}`)

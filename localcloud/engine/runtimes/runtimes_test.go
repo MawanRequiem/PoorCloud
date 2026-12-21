@@ -52,6 +52,17 @@ func TestCatalogLookupAndHostSupport(t *testing.T) {
 	}
 }
 
+func TestCatalogRejectsUnrecognizedHostRequirements(t *testing.T) {
+	for _, entry := range []CatalogEntry{
+		{OS: runtime.GOOS, Arch: runtime.GOARCH, CPURequirement: "unknown-cpu"},
+		{OS: runtime.GOOS, Arch: runtime.GOARCH, LibcRequirement: "unknown-libc"},
+	} {
+		if entry.IsSupportedOnHost() {
+			t.Fatalf("unsupported runtime requirements advertised: %+v", entry)
+		}
+	}
+}
+
 func TestCatalogValidateProbeOutput(t *testing.T) {
 	entry, err := LookupCatalog("node-20.18.0-linux-x64")
 	if err != nil {

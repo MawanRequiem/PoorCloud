@@ -106,6 +106,10 @@ func CompileServiceCommand(
 		if path := os.Getenv("PATH"); path != "" {
 			ownedEnv["PATH"] += string(os.PathListSeparator) + path
 		}
+		if config.Runtime == ServiceRuntimeGo && executable == runtimeResolution.Executable {
+			ownedEnv["GOTOOLCHAIN"] = "local"
+			ownedEnv["GOROOT"] = filepath.Dir(filepath.Dir(runtimeResolution.Executable))
+		}
 	}
 
 	command := process.CommandConfig{

@@ -2,9 +2,13 @@ package runtimes
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
+
+	"golang.org/x/sys/cpu"
 )
 
 // CatalogEntry represents a verified, immutable runtime distribution.
@@ -138,8 +142,10 @@ var StaticCatalog = []CatalogEntry{
 		Version:                "1.1.29",
 		OS:                     "linux",
 		Arch:                   "amd64",
+		CPURequirement:         "avx2",
+		LibcRequirement:        "glibc",
 		URL:                    "https://github.com/oven-sh/bun/releases/download/bun-v1.1.29/bun-linux-x64.zip",
-		PermittedRedirectHosts: []string{"github.com", "objects.githubusercontent.com"},
+		PermittedRedirectHosts: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
 		Format:                 "zip",
 		StripComponents:        1,
 		MaxCompressedBytes:     60 * 1024 * 1024,
@@ -158,8 +164,9 @@ var StaticCatalog = []CatalogEntry{
 		Version:                "1.1.29",
 		OS:                     "linux",
 		Arch:                   "arm64",
+		LibcRequirement:        "glibc",
 		URL:                    "https://github.com/oven-sh/bun/releases/download/bun-v1.1.29/bun-linux-aarch64.zip",
-		PermittedRedirectHosts: []string{"github.com", "objects.githubusercontent.com"},
+		PermittedRedirectHosts: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
 		Format:                 "zip",
 		StripComponents:        1,
 		MaxCompressedBytes:     60 * 1024 * 1024,
@@ -178,8 +185,9 @@ var StaticCatalog = []CatalogEntry{
 		Version:                "1.1.29",
 		OS:                     "windows",
 		Arch:                   "amd64",
+		CPURequirement:         "avx2",
 		URL:                    "https://github.com/oven-sh/bun/releases/download/bun-v1.1.29/bun-windows-x64.zip",
-		PermittedRedirectHosts: []string{"github.com", "objects.githubusercontent.com"},
+		PermittedRedirectHosts: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
 		Format:                 "zip",
 		StripComponents:        1,
 		MaxCompressedBytes:     60 * 1024 * 1024,
@@ -284,7 +292,7 @@ var StaticCatalog = []CatalogEntry{
 		Arch:                   "amd64",
 		LibcRequirement:        "glibc",
 		URL:                    "https://github.com/astral-sh/python-build-standalone/releases/download/20241016/cpython-3.12.7+20241016-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
-		PermittedRedirectHosts: []string{"github.com", "objects.githubusercontent.com"},
+		PermittedRedirectHosts: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
 		Format:                 "tar.gz",
 		StripComponents:        1,
 		MaxCompressedBytes:     40 * 1024 * 1024,
@@ -305,7 +313,7 @@ var StaticCatalog = []CatalogEntry{
 		Arch:                   "arm64",
 		LibcRequirement:        "glibc",
 		URL:                    "https://github.com/astral-sh/python-build-standalone/releases/download/20241016/cpython-3.12.7+20241016-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",
-		PermittedRedirectHosts: []string{"github.com", "objects.githubusercontent.com"},
+		PermittedRedirectHosts: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
 		Format:                 "tar.gz",
 		StripComponents:        1,
 		MaxCompressedBytes:     40 * 1024 * 1024,
@@ -325,7 +333,7 @@ var StaticCatalog = []CatalogEntry{
 		OS:                     "windows",
 		Arch:                   "amd64",
 		URL:                    "https://github.com/astral-sh/python-build-standalone/releases/download/20241016/cpython-3.12.7+20241016-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-		PermittedRedirectHosts: []string{"github.com", "objects.githubusercontent.com"},
+		PermittedRedirectHosts: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
 		Format:                 "tar.gz",
 		StripComponents:        1,
 		MaxCompressedBytes:     40 * 1024 * 1024,
@@ -350,10 +358,30 @@ func LookupCatalog(id string) (*CatalogEntry, error) {
 	return nil, fmt.Errorf("unknown runtime catalog ID %q", id)
 }
 
-// IsSupportedOnHost returns true if the catalog entry matches the current OS and architecture.
+// IsSupportedOnHost checks the declared platform prerequisites before installation.
 func (e *CatalogEntry) IsSupportedOnHost() bool {
-	return e.OS == runtime.GOOS && e.Arch == runtime.GOARCH
+	if e.OS != runtime.GOOS || e.Arch != runtime.GOARCH {
+		return false
+	}
+	if e.CPURequirement != "" && !(e.CPURequirement == "avx2" && cpu.X86.HasAVX2) {
+		return false
+	}
+	return e.LibcRequirement == "" || e.LibcRequirement == "glibc" && hasGlibcLoader()
 }
+
+// ponytail: check the standard ELF interpreter paths, not the distro name.
+// The actual version and binary compatibility are checked by the install probe.
+var hasGlibcLoader = sync.OnceValue(func() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	loader := "/lib64/ld-linux-x86-64.so.2"
+	if runtime.GOARCH == "arm64" {
+		loader = "/lib/ld-linux-aarch64.so.1"
+	}
+	info, err := os.Stat(loader)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0
+})
 
 // ValidateProbeOutput checks whether the output of running probeArgv matches expectedVersionPattern.
 func (e *CatalogEntry) ValidateProbeOutput(output string) error {

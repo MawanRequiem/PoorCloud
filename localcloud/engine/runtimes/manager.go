@@ -190,6 +190,9 @@ func (m *Manager) InstallRuntime(ctx context.Context, catalogID string) (*Instal
 
 	probeCmd := exec.CommandContext(probeCtx, execPath, entry.ProbeArgv...)
 	probeCmd.Env = scrubbedEnvironment()
+	if entry.Product == "go" {
+		probeCmd.Env = append(probeCmd.Env, "GOTOOLCHAIN=local", "GOENV=off")
+	}
 	var stdout bytes.Buffer
 	probeCmd.Stdout = &stdout
 	probeCmd.Stderr = &stdout
