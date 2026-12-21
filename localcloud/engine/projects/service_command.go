@@ -100,6 +100,13 @@ func CompileServiceCommand(
 	if err != nil {
 		return process.CommandConfig{}, err
 	}
+	if runtimeResolution.Source == RuntimeSourceManaged {
+		// Package scripts and shebangs must resolve the selected runtime too.
+		ownedEnv["PATH"] = filepath.Dir(runtimeResolution.Executable)
+		if path := os.Getenv("PATH"); path != "" {
+			ownedEnv["PATH"] += string(os.PathListSeparator) + path
+		}
+	}
 
 	command := process.CommandConfig{
 		Executable:     executable,

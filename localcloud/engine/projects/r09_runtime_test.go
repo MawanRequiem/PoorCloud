@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -53,6 +54,51 @@ func createMockRuntimeTarGz(t *testing.T, execRelPath, versionOutput string) ([]
 	data := buf.Bytes()
 	h := sha256.Sum256(data)
 	return data, hex.EncodeToString(h[:])
+}
+
+// Explicitly downloads and launches the publisher-verified managed Node entry.
+func TestR09ManagedNodeNative(t *testing.T) {
+	if os.Getenv("POORCLOUD_TEST_MANAGED_NODE") != "1" {
+		t.Skip("set POORCLOUD_TEST_MANAGED_NODE=1 to download the verified Node fixture")
+	}
+	catalogID := "node-20.18.0-" + runtime.GOOS + "-x64"
+	entry, err := runtimes.LookupCatalog(catalogID)
+	if err != nil || !entry.IsSupportedOnHost() {
+		t.Skip("no verified managed Node entry for this host")
+	}
+	storage := r04Reset(t)
+	manager, err := runtimes.NewManager(filepath.Join(storage, "runtimes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimes.SetDefaultManagerForTesting(manager)
+	t.Cleanup(func() { runtimes.SetDefaultManagerForTesting(nil) })
+	if _, err := manager.InstallRuntime(t.Context(), catalogID); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	writeManifest(t, root, "package.json", `{"name":"managed-fixture","scripts":{"dev":"node server.js"}}`)
+	writeManifest(t, root, "server.js", `require('http').createServer((req,res)=>res.end(process.version)).listen(Number(process.env.PORT),'127.0.0.1')`)
+	service := r03Service(root, ServiceRuntimeNode, ServiceRoleWeb, r03FreePort(t))
+	service.DevCommand = &StructuredCommand{Executable: "npm", Args: []string{"run", "dev"}}
+	service.RuntimeSelection = &RuntimeSelectionConfig{Source: RuntimeSourceManaged, CatalogID: catalogID}
+	service.Health.StartupSeconds = 5
+	id := r04Register(t, ProjectConfig{Run: processRunConfig(root), Services: []ServiceConfig{service}})
+	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r04Get(t, serviceURL(service), http.StatusOK); got != "v"+entry.Version {
+		t.Fatalf("managed Node version = %q", got)
+	}
+	if err := manager.RemoveManagedRuntime(catalogID); err == nil {
+		t.Fatal("removed runtime with active owner")
+	}
+	if err := StopApplication(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.RemoveManagedRuntime(catalogID); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestR09ManagedRuntimeResolutionAndLease(t *testing.T) {
