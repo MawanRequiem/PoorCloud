@@ -29,6 +29,7 @@ type App struct {
 	syncs          map[string]*frontendSync
 	importRootMu   sync.Mutex
 	importRoot     string
+	importCompose  string
 	nativeAlerts   atomic.Bool
 	tray           desktopTray
 }
@@ -90,6 +91,29 @@ func (a *App) PickDirectory() (string, error) {
 	return wailsRuntime.OpenDirectoryDialog(a.appContext(), wailsRuntime.OpenDialogOptions{
 		Title: "Pilih folder proyek",
 	})
+}
+
+// PickComposeImport authorizes exactly one local file for the current import.
+func (a *App) PickComposeImport() (string, error) {
+	path, err := wailsRuntime.OpenFileDialog(a.appContext(), wailsRuntime.OpenDialogOptions{
+		Title:   "Select Docker Compose file",
+		Filters: []wailsRuntime.FileFilter{{DisplayName: "Compose files", Pattern: "*.yaml;*.yml;*.json"}},
+	})
+	if err != nil || path == "" {
+		return "", err
+	}
+	path, err = filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	a.importRootMu.Lock()
+	a.importCompose = path
+	a.importRootMu.Unlock()
+	return path, nil
 }
 
 // PickEnvironmentImport reads only the file explicitly chosen in the native picker.

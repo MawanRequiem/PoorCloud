@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { CloneApplication, ListConnections, PickDirectory, PickImportService, ScanApplication, SaveApplication, StartApplication } from '../../wailsjs/go/main/App';
+import { CloneApplication, ListConnections, PickComposeImport, PickDirectory, PickImportService, ReviewComposeImport, ScanApplication, SaveApplication, SaveComposeImport, StartApplication } from '../../wailsjs/go/main/App';
 import { OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime';
 import { projects, type core, type scanner } from '../../wailsjs/go/models';
 import { useDialogFocus } from '../lib/useDialogFocus';
@@ -44,6 +44,8 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
   const [repository, setRepository] = useState('');
   const [branch, setBranch] = useState('main');
   const [scan, setScan] = useState<scanner.ApplicationScanResult>();
+  const [compose, setCompose] = useState('');
+  const [dockerReview, setDockerReview] = useState<Record<string, projects.DockerReview>>();
   const [services, setServices] = useState<projects.ServiceConfig[]>([]);
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState(false);
@@ -55,6 +57,52 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
   const linked = backendOnly && !!vercel.connectionID;
   useDialogFocus(dialog, () => { if (!busy) onClose(); });
   useEffect(() => { dialog.current?.showModal(); }, []);
+
+  const dockerDraft = (path: string, role: string, port: number) => projects.ServiceConfig.createFrom({
+    serviceID: role, role, runtimeKind: 'docker', runtime: 'custom', port, bindAddress: '127.0.0.1',
+    memoryMB: 512, cpuCores: 1, health: {path: '/', expectedStatus: 200, startupSeconds: 45},
+    docker: {authorizedComposePaths: [path], selectedService: '', declaredContainerPort: 8080},
+  });
+  const pickCompose = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const path = await PickComposeImport();
+      if (!path) return;
+      setCompose(path);
+      setServices([dockerDraft(path, 'web', 8080)]);
+    } catch (err) { setError(String(err)); }
+    finally { setBusy(false); }
+  };
+  const reviewCompose = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const reviews = await ReviewComposeImport(compose, services);
+      setDockerReview(Object.fromEntries(reviews.map(entry => [entry.serviceID, entry])));
+    }
+    catch (err) { setError(String(err)); }
+    finally { setBusy(false); }
+  };
+  const saveCompose = async (launch: boolean) => {
+    if (!dockerReview || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const id = saved || await SaveComposeImport(compose, services.map(service => projects.ServiceConfig.createFrom({
+        ...service, docker: {...service.docker, reviewFingerprint: dockerReview[service.serviceID].fingerprint},
+      })));
+      setSaved(id);
+      if (launch) await StartApplication(id);
+      onComplete();
+      onViewProject?.(id);
+      onClose();
+    } catch (err) {
+      setError(String(err));
+      if (!saved) setDockerReview(undefined);
+      onComplete();
+    } finally { setBusy(false); }
+  };
 
   const openScan = (result: scanner.ApplicationScanResult) => {
     setRoot(result.rootDir);
@@ -83,10 +131,10 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
     finally { setBusy(false); }
   };
   useEffect(() => {
-    if (scan || busy) return;
+    if (scan || compose || busy) return;
     OnFileDrop((_x, _y, paths) => { if (paths[0]) void discover(false, paths[0]); }, true);
     return () => OnFileDropOff();
-  }, [scan, busy]);
+  }, [scan, compose, busy]);
   const addService = async () => {
     setBusy(true);
     setError('');
@@ -134,6 +182,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
   };
   const update = (index: number, patch: Partial<projects.ServiceConfig>) => {
     setReview(false);
+    setDockerReview(undefined);
     setServices(old => old.map((s,i) => i===index ? projects.ServiceConfig.createFrom({...s,...patch}) : s));
   };
   const totals = services.reduce((sum,s)=>({cpu:sum.cpu+s.cpuCores,ram:sum.ram+s.memoryMB}),{cpu:0,ram:0});
@@ -143,12 +192,13 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
       <h2 className="text-lg font-semibold">{t.addProject}</h2><button type="button" className="panel-icon" aria-label={t.close} disabled={busy} onClick={onClose}><X size={18}/></button>
     </header>
     <div className="space-y-4 p-4 sm:p-6">
-      {!scan && <form className="space-y-3" style={{'--wails-drop-target':'drop'} as React.CSSProperties} onSubmit={e=>{e.preventDefault();void discover(false);}}>
+      {!scan && !compose && <form className="space-y-3" style={{'--wails-drop-target':'drop'} as React.CSSProperties} onSubmit={e=>{e.preventDefault();void discover(false);}}>
         <p className="text-muted">{text('Choose a workspace containing a web application, API, or frontend/backend pair. Scanning does not run project commands.', 'Pilih ruang kerja aplikasi web, API, atau pasangan frontend/backend. Pemindaian tidak menjalankan perintah proyek.')}</p>
         <label className="grid gap-1">{text('Workspace folder','Folder ruang kerja')}<input className="panel-input" value={root} onChange={e=>setRoot(e.target.value)} disabled={busy} required /></label>
         <div className="flex gap-2"><button type="button" className="panel-button" disabled={busy} onClick={()=>void discover(true)}>{text('Browse folders','Telusuri folder')}</button><button className="panel-button panel-primary" disabled={busy}>{busy?text('Scanning…','Memindai…'):text('Scan workspace','Pindai ruang kerja')}</button></div>
       </form>}
-      {!scan && <details className="rounded-lg border border-line p-3">
+      {!scan && !compose && <button type="button" className="panel-button" disabled={busy} onClick={()=>void pickCompose()}>{text('Import Docker Compose', 'Impor Docker Compose')}</button>}
+      {!scan && !compose && <details className="rounded-lg border border-line p-3">
         <summary className="cursor-pointer">{text('Clone Git repository','Klon repositori Git')}</summary>
         <form className="mt-3 space-y-3" onSubmit={e=>{e.preventDefault();void clone();}}>
           <p className="text-muted">{text('Pick an empty destination folder. Private HTTPS repositories use your configured Git credential helper. No project commands run during import.', 'Pilih folder tujuan kosong. Repositori HTTPS privat memakai kredensial Git lokal. Impor tidak menjalankan perintah proyek.')}</p>
@@ -157,6 +207,35 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
           <button className="panel-button" disabled={busy}>{text('Choose destination and clone','Pilih tujuan dan klon')}</button>
         </form>
       </details>}
+      {compose && <form className="space-y-4" onSubmit={e=>{e.preventDefault();if(!dockerReview)void reviewCompose();}}>
+        <div><h3 className="font-semibold">Docker Compose</h3><p className="break-all text-muted">{compose}</p></div>
+        <p className="text-muted">{text('Use images already on this computer. No image builds, pulls, mounts, or dependent services run during import.', 'Gunakan image yang sudah tersedia. Impor tidak membangun atau menarik image, memasang penyimpanan, atau menjalankan layanan dependensi.')}</p>
+        {services.map((service,index)=><fieldset key={service.serviceID} disabled={busy||!!saved} className="grid gap-3 rounded-lg border border-line p-3 sm:grid-cols-2">
+          <legend className="px-1 font-semibold">{service.role}</legend>
+          <label className="grid gap-1">{text('Compose service','Layanan Compose')}<input className="panel-input" required value={service.docker?.selectedService??''} onChange={e=>update(index,{docker:projects.DockerServiceConfig.createFrom({...service.docker,selectedService:e.target.value})})}/></label>
+          <label className="grid gap-1">{text('Container port','Port kontainer')}<input className="panel-input" required type="number" min={1} max={65535} value={service.docker?.declaredContainerPort||''} onChange={e=>update(index,{docker:projects.DockerServiceConfig.createFrom({...service.docker,declaredContainerPort:e.target.valueAsNumber})})}/></label>
+          <label className="grid gap-1">{text('Loopback host port','Port host loopback')}<input className="panel-input" required type="number" min={1025} max={65535} value={service.port||''} onChange={e=>update(index,{port:e.target.valueAsNumber})}/></label>
+          <label className="grid gap-1">{text('Health path','Jalur pemeriksaan kesehatan')}<input className="panel-input" required value={service.health.path} onChange={e=>update(index,{health:{...service.health,path:e.target.value}})}/></label>
+          <label className="grid gap-1">CPU cores<input className="panel-input" required type="number" min={0.01} max={128} step="any" value={service.cpuCores||''} onChange={e=>update(index,{cpuCores:e.target.valueAsNumber})}/></label>
+          <label className="grid gap-1">RAM (MB)<input className="panel-input" required type="number" min={1} max={1048576} value={service.memoryMB||''} onChange={e=>update(index,{memoryMB:e.target.valueAsNumber})}/></label>
+        </fieldset>)}
+        {!saved && <button type="button" className="panel-button" disabled={busy} onClick={()=>{
+          setDockerReview(undefined);
+          setServices(services.length === 1 ? [projects.ServiceConfig.createFrom({...services[0],serviceID:'frontend',role:'frontend'}),dockerDraft(compose,'backend',services[0].port === 8081 ? 8082 : 8081)] : [projects.ServiceConfig.createFrom({...services[0],serviceID:'web',role:'web'})]);
+        }}>{services.length === 1 ? text('Add backend service','Tambah layanan backend') : text('Use one service','Gunakan satu layanan')}</button>}
+        {dockerReview && <section className="space-y-2 rounded-lg border border-line p-3" aria-live="polite">
+          <h3 className="font-semibold">{text('Review Docker execution','Tinjau eksekusi Docker')}</h3>
+          {services.map(service=><div key={service.serviceID} className="space-y-1"><p>{service.role} · 127.0.0.1:{service.port} · {service.cpuCores} CPU · {service.memoryMB} MB RAM</p><p className="break-all font-mono">{dockerReview[service.serviceID].image}</p><p className="break-all font-mono">{JSON.stringify(dockerReview[service.serviceID].argv)}</p></div>)}
+          <p className="text-muted">{text('Launch privately. Only selected services start; no public tunnel is created.', 'Mulai privat. Hanya layanan pilihan yang berjalan; tunnel publik tidak dibuat.')}</p>
+        </section>}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="panel-button" disabled={busy||!!saved} onClick={()=>{setCompose('');setDockerReview(undefined);setServices([]);setError('');}}>{t.back}</button>
+          {!dockerReview ? <button className="panel-button panel-primary" disabled={busy}>{text('Review configuration','Tinjau konfigurasi')}</button> : <>
+            <button type="button" className="panel-button" disabled={busy} onClick={()=>void saveCompose(false)}>{text('Save only','Simpan saja')}</button>
+            <button type="button" className="panel-button panel-primary" disabled={busy} onClick={()=>void saveCompose(true)}>{text('Approve private launch','Setujui mulai privat')}</button>
+          </>}
+        </div>
+      </form>}
       {scan && <form className="space-y-4" onSubmit={e=>{e.preventDefault();setReview(true);}}>
         <div><h3 className="font-semibold">{scan.name}</h3><p className="break-all text-muted">{scan.rootDir}</p></div>
         {services.map((service,index)=><fieldset key={service.serviceID} disabled={busy||!!saved} className="grid gap-3 rounded-lg border border-line p-3 sm:grid-cols-2">

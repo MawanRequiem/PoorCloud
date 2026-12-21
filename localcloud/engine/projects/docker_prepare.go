@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 	"localcloud/engine/core"
@@ -25,6 +26,27 @@ type dockerPrepared struct {
 	Endpoint, Daemon, Image, Fingerprint string
 	Command, Entrypoint                  []string
 	Environment                          map[string]string
+}
+
+// DockerReview exposes launch identity and argv, not environment values.
+type DockerReview struct {
+	ServiceID   string   `json:"serviceID"`
+	Image       string   `json:"image"`
+	Argv        []string `json:"argv"`
+	Fingerprint string   `json:"fingerprint"`
+}
+
+func ReviewDockerService(ctx context.Context, cfg ServiceConfig, project ProjectConfig) (DockerReview, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if len(cfg.SecretRefs) != 0 {
+		return DockerReview{}, errors.New("Docker hosting does not support vault references")
+	}
+	prepared, err := prepareDockerService(ctx, cfg, project)
+	if err != nil {
+		return DockerReview{}, err
+	}
+	return DockerReview{ServiceID: cfg.ServiceID, Image: prepared.Image, Argv: append(slices.Clone(prepared.Entrypoint), prepared.Command...), Fingerprint: prepared.Fingerprint}, nil
 }
 
 func prepareDockerService(ctx context.Context, cfg ServiceConfig, projectConfig ProjectConfig) (dockerPrepared, error) {
@@ -599,13 +621,13 @@ func (run dockerRunner) prepareService(ctx context.Context, cfg ServiceConfig, p
 	result.Image = images[0].ID
 	result.Command, result.Entrypoint, result.Environment = command, entrypoint, environment
 	identity, err := json.Marshal(struct {
-		Reviewed            dockerPrepared
-		Service, Selected   string
-		Port, ContainerPort int
-		MemoryMB int64
-		CPUCores float64
+		Reviewed                   dockerPrepared
+		Service, Selected          string
+		Port, ContainerPort        int
+		MemoryMB                   int64
+		CPUCores                   float64
 		PublicBindings, SecretRefs map[string]string
-		InheritEnvironment bool
+		InheritEnvironment         bool
 	}{result, cfg.ServiceID, cfg.Docker.SelectedService, cfg.Port, cfg.Docker.DeclaredContainerPort, cfg.MemoryMB, cfg.CPUCores, bindings, cfg.SecretRefs, cfg.InheritEnvironment})
 	if err != nil {
 		return dockerPrepared{}, errors.New("cannot fingerprint reviewed Docker service")

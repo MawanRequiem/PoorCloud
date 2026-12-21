@@ -856,11 +856,30 @@ export namespace projects {
 	        this.owned = source["owned"];
 	    }
 	}
+	export class DockerReview {
+	    serviceID: string;
+	    image: string;
+	    argv: string[];
+	    fingerprint: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DockerReview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.serviceID = source["serviceID"];
+	        this.image = source["image"];
+	        this.argv = source["argv"];
+	        this.fingerprint = source["fingerprint"];
+	    }
+	}
 	export class DockerServiceConfig {
 	    authorizedComposePaths: string[];
 	    selectedService: string;
 	    declaredContainerPort: number;
 	    writableMountSubpaths?: string[];
+	    reviewFingerprint?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new DockerServiceConfig(source);
@@ -872,6 +891,7 @@ export namespace projects {
 	        this.selectedService = source["selectedService"];
 	        this.declaredContainerPort = source["declaredContainerPort"];
 	        this.writableMountSubpaths = source["writableMountSubpaths"];
+	        this.reviewFingerprint = source["reviewFingerprint"];
 	    }
 	}
 	

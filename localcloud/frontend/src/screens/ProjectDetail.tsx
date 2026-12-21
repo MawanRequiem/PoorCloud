@@ -47,6 +47,8 @@ import {
   GetSystemInfo,
   LoadConfig,
   PickEnvironmentImport,
+  ReviewProjectDocker,
+  SaveProjectDockerReview,
 } from "../../wailsjs/go/main/App";
 import { useT } from "../i18n";
 import type { ProjectState } from "../types";
@@ -275,6 +277,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsSuccess, setSettingsSuccess] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [dockerReview, setDockerReview] = useState<{projectID:string; revision:number; rows:projects.DockerReview[]}>();
+  const currentDockerReview = dockerReview?.projectID === project.projectID && dockerReview.revision === project.configRevision ? dockerReview : undefined;
   const [cleanupSaving, setCleanupSaving] = useState(false);
   const [cleanupError, setCleanupError] = useState<string | null>(null);
 
@@ -1066,6 +1070,29 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               })}
             </section>}
             {environmentReviewError && <p role="alert" className="text-bad-fg">{environmentReviewError}</p>}
+            {project.config?.services?.some(service=>service.docker) && <section className="space-y-3 rounded-xl border border-line bg-surface p-4" aria-label="Docker execution review">
+              <h3 className="font-semibold">Docker execution review</h3>
+              <p className="text-muted">Review again after changing the Compose file, local image, ports, limits, or service variables. Save project settings first.</p>
+              <button type="button" className="panel-button" disabled={settingsLocked||settingsSaving||isSettingsDirty} onClick={async()=>{
+                setSettingsError(null); setDockerReview(undefined); setSettingsSaving(true);
+                try {
+                  const rows = await ReviewProjectDocker(project.projectID,project.configRevision);
+                  setDockerReview({projectID:project.projectID,revision:project.configRevision,rows});
+                } catch (err) { setSettingsError(String(err)); }
+                finally { setSettingsSaving(false); }
+              }}>Review saved Docker configuration</button>
+              {currentDockerReview && <div className="space-y-2" aria-live="polite">
+                {currentDockerReview.rows.map(row=><div key={row.serviceID}><p>{row.serviceID}</p><p className="break-all font-mono">{row.image}</p><p className="break-all font-mono">{JSON.stringify(row.argv)}</p></div>)}
+                <button type="button" className="panel-button panel-primary" disabled={settingsLocked||settingsSaving||isSettingsDirty} onClick={async()=>{
+                  setSettingsError(null); setSettingsSaving(true);
+                  try {
+                    await SaveProjectDockerReview(project.projectID,currentDockerReview.revision,currentDockerReview.rows);
+                    setDockerReview(undefined); onUpdated?.();
+                  } catch (err) { setDockerReview(undefined); setSettingsError(String(err)); }
+                  finally { setSettingsSaving(false); }
+                }}>Approve Docker execution</button>
+              </div>}
+            </section>}
             {/* Save Action Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl border border-line bg-surface">
               <div>

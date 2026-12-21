@@ -235,8 +235,8 @@ func startDockerRun(ctx context.Context, projectID string, run *managedService, 
 	if err != nil {
 		return nil, err
 	}
-	if len(prepared.Entrypoint)+len(prepared.Command) == 0 {
-		return nil, fmt.Errorf("Docker service has no executable command")
+	if cfg.Docker.ReviewFingerprint != "" && prepared.Fingerprint != cfg.Docker.ReviewFingerprint {
+		return nil, fmt.Errorf("Docker service changed since review; review it again before starting")
 	}
 	// Service environment wins over public Compose values; engine-owned keys last.
 	env := maps.Clone(prepared.Environment)

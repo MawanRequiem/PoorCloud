@@ -194,6 +194,10 @@ export function MarkNotificationsRead() {
   return window['go']['main']['App']['MarkNotificationsRead']();
 }
 
+export function PickComposeImport() {
+  return window['go']['main']['App']['PickComposeImport']();
+}
+
 export function PickDirectory() {
   return window['go']['main']['App']['PickDirectory']();
 }
@@ -270,6 +274,14 @@ export function RetryPublishing(arg1) {
   return window['go']['main']['App']['RetryPublishing'](arg1);
 }
 
+export function ReviewComposeImport(arg1, arg2) {
+  return window['go']['main']['App']['ReviewComposeImport'](arg1, arg2);
+}
+
+export function ReviewProjectDocker(arg1, arg2) {
+  return window['go']['main']['App']['ReviewProjectDocker'](arg1, arg2);
+}
+
 export function RevokeVaultSecret(arg1, arg2) {
   return window['go']['main']['App']['RevokeVaultSecret'](arg1, arg2);
 }
@@ -286,12 +298,20 @@ export function SaveApplication(arg1, arg2) {
   return window['go']['main']['App']['SaveApplication'](arg1, arg2);
 }
 
+export function SaveComposeImport(arg1, arg2) {
+  return window['go']['main']['App']['SaveComposeImport'](arg1, arg2);
+}
+
 export function SaveConfig(arg1) {
   return window['go']['main']['App']['SaveConfig'](arg1);
 }
 
 export function SaveDefaultSettings(arg1) {
   return window['go']['main']['App']['SaveDefaultSettings'](arg1);
+}
+
+export function SaveProjectDockerReview(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SaveProjectDockerReview'](arg1, arg2, arg3);
 }
 
 export function ScanApplication(arg1) {

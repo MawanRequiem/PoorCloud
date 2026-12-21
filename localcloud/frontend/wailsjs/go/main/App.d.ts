@@ -106,6 +106,8 @@ export function LoginEnabled():Promise<boolean>;
 
 export function MarkNotificationsRead():Promise<void>;
 
+export function PickComposeImport():Promise<string>;
+
 export function PickDirectory():Promise<string>;
 
 export function PickEnvironmentImport():Promise<Record<string, string>>;
@@ -144,6 +146,10 @@ export function RestartWithLimits(arg1:projects.LiveLimitRequest):Promise<void>;
 
 export function RetryPublishing(arg1:string):Promise<void>;
 
+export function ReviewComposeImport(arg1:string,arg2:Array<projects.ServiceConfig>):Promise<Array<projects.DockerReview>>;
+
+export function ReviewProjectDocker(arg1:string,arg2:number):Promise<Array<projects.DockerReview>>;
+
 export function RevokeVaultSecret(arg1:string,arg2:projects.VaultConsumer):Promise<void>;
 
 export function RotateVaultSecret(arg1:string,arg2:string,arg3:number,arg4:Array<projects.VaultConsumer>):Promise<projects.VaultItem>;
@@ -152,9 +158,13 @@ export function RunURLActions(arg1:string,arg2:number):Promise<Array<projects.UR
 
 export function SaveApplication(arg1:string,arg2:projects.ProjectConfig):Promise<string>;
 
+export function SaveComposeImport(arg1:string,arg2:Array<projects.ServiceConfig>):Promise<string>;
+
 export function SaveConfig(arg1:core.AppConfig):Promise<void>;
 
 export function SaveDefaultSettings(arg1:core.AppConfig):Promise<void>;
+
+export function SaveProjectDockerReview(arg1:string,arg2:number,arg3:Array<projects.DockerReview>):Promise<void>;
 
 export function ScanApplication(arg1:string):Promise<scanner.ApplicationScanResult>;
 

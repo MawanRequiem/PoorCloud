@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"time"
 
@@ -414,6 +415,117 @@ func (a *App) MarkNotificationsRead() error                    { return core.Mar
 func (a *App) WriteServiceSecret(request projects.ServiceSecretWriteRequest) (*projects.ServiceSecretRecord, error) {
 	record, err := projects.SetServiceSecret(request)
 	return &record, err
+}
+
+// prepareComposeImport uses only the native pick, never caller-supplied roots.
+// The caller holds importRootMu.
+func (a *App) prepareComposeImport(path string, services []projects.ServiceConfig) (*scanner.ApplicationScanResult, projects.ProjectConfig, error) {
+	if path == "" || path != a.importCompose {
+		return nil, projects.ProjectConfig{}, fmt.Errorf("select the Compose file again")
+	}
+	root := filepath.Dir(path)
+	scan := &scanner.ApplicationScanResult{Name: filepath.Base(root), RootDir: root}
+	cfg := projects.ProjectConfig{Services: append([]projects.ServiceConfig(nil), services...)}
+	for i := range cfg.Services {
+		service := &cfg.Services[i]
+		if service.RuntimeKind != projects.RuntimeKindDocker || service.Docker == nil {
+			return nil, projects.ProjectConfig{}, fmt.Errorf("Compose import requires Docker services")
+		}
+		definition := *service.Docker
+		definition.AuthorizedComposePaths = []string{path}
+		service.Docker, service.RootDir = &definition, root
+		service.BindAddress, service.PublicBindConfirmed = "127.0.0.1", false
+	}
+	cfg, err := projects.PrepareApplicationConfig(scan, cfg)
+	return scan, cfg, err
+}
+
+func (a *App) ReviewComposeImport(path string, services []projects.ServiceConfig) ([]projects.DockerReview, error) {
+	a.importRootMu.Lock()
+	_, cfg, err := a.prepareComposeImport(path, services)
+	a.importRootMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	reviews := make([]projects.DockerReview, 0, len(cfg.Services))
+	for _, service := range cfg.Services {
+		review, err := projects.ReviewDockerService(a.appContext(), service, cfg)
+		if err != nil {
+			return nil, fmt.Errorf("service %s: %w", service.ServiceID, err)
+		}
+		reviews = append(reviews, review)
+	}
+	return reviews, nil
+}
+
+func (a *App) SaveComposeImport(path string, services []projects.ServiceConfig) (string, error) {
+	a.importRootMu.Lock()
+	defer a.importRootMu.Unlock()
+	scan, cfg, err := a.prepareComposeImport(path, services)
+	if err != nil {
+		return "", err
+	}
+	for _, service := range cfg.Services {
+		review, err := projects.ReviewDockerService(a.appContext(), service, cfg)
+		if err != nil {
+			return "", fmt.Errorf("service %s: %w", service.ServiceID, err)
+		}
+		if service.Docker.ReviewFingerprint != review.Fingerprint {
+			return "", fmt.Errorf("service %s changed since review; review it again before saving", service.ServiceID)
+		}
+	}
+	id, err := projects.RegisterApplicationWithConfig(scan, cfg)
+	if err == nil {
+		a.importCompose = ""
+	}
+	return id, err
+}
+
+func (a *App) ReviewProjectDocker(projectID string, revision int64) ([]projects.DockerReview, error) {
+	p, err := projects.SnapshotProject(projectID)
+	if err != nil {
+		return nil, err
+	}
+	if p.ConfigRevision != revision || p.ProcessStatus != "stopped" {
+		return nil, fmt.Errorf("stop the project and reload its settings before reviewing Docker")
+	}
+	var reviews []projects.DockerReview
+	for _, service := range p.Config.Services {
+		if service.Docker == nil {
+			continue
+		}
+		review, err := projects.ReviewDockerService(a.appContext(), service, p.Config)
+		if err != nil {
+			return nil, fmt.Errorf("service %s: %w", service.ServiceID, err)
+		}
+		reviews = append(reviews, review)
+	}
+	return reviews, nil
+}
+
+func (a *App) SaveProjectDockerReview(projectID string, revision int64, reviewed []projects.DockerReview) error {
+	current, err := a.ReviewProjectDocker(projectID, revision)
+	if err != nil {
+		return err
+	}
+	if len(current) == 0 || !reflect.DeepEqual(current, reviewed) {
+		return fmt.Errorf("Docker service changed since review; review it again before saving")
+	}
+	p, err := projects.SnapshotProject(projectID)
+	if err != nil {
+		return err
+	}
+	if p.ConfigRevision != revision {
+		return fmt.Errorf("settings changed elsewhere; reload before saving")
+	}
+	for i := range p.Config.Services {
+		for _, review := range current {
+			if service := &p.Config.Services[i]; service.ServiceID == review.ServiceID {
+				service.Docker.ReviewFingerprint = review.Fingerprint
+			}
+		}
+	}
+	return projects.UpdateProjectSettings(projectID, p.Config, revision)
 }
 
 // SaveApplication registers reviewed local services without executing them.

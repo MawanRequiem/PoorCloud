@@ -367,6 +367,7 @@ type DockerServiceConfig struct {
 	SelectedService        string   `json:"selectedService"`
 	DeclaredContainerPort  int      `json:"declaredContainerPort"`
 	WritableMountSubpaths  []string `json:"writableMountSubpaths,omitempty"`
+	ReviewFingerprint      string   `json:"reviewFingerprint,omitempty"`
 }
 
 // StructuredCommand represents a command as an executable plus argument array.
@@ -667,6 +668,9 @@ func validateDockerService(service *ServiceConfig) error {
 			return fmt.Errorf("service %s: Docker, native recipe, and managed runtime commands are mutually exclusive", service.ServiceID)
 		}
 		docker := service.Docker
+		if docker.ReviewFingerprint != "" && !dockerFullID.MatchString(docker.ReviewFingerprint) {
+			return fmt.Errorf("service %s: invalid Docker review identity", service.ServiceID)
+		}
 		if service.PreviewKind != "" || service.BindAddress != "" && service.BindAddress != "127.0.0.1" || service.PublicBindConfirmed {
 			return fmt.Errorf("service %s: Docker requires private loopback hosting without native build/preview mode", service.ServiceID)
 		}

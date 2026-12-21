@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,6 +101,79 @@ func TestSaveApplicationConsumesSeparatelyApprovedRoot(t *testing.T) {
 	}
 	if _, err := app.SaveApplication(root, cfg); err == nil {
 		t.Fatal("secondary approval was reused")
+	}
+}
+
+func TestComposeImportRequiresPickedFile(t *testing.T) {
+	app := NewApp()
+	if _, err := app.ReviewComposeImport(filepath.Join(t.TempDir(), "compose.yaml"), nil); err == nil || !strings.Contains(err.Error(), "select the Compose file") {
+		t.Fatalf("unapproved Compose path: %v", err)
+	}
+}
+
+func TestComposeImportRejectsChangedReview(t *testing.T) {
+	image := os.Getenv("POORCLOUD_TEST_DOCKER")
+	if image == "" {
+		t.Skip("set POORCLOUD_TEST_DOCKER to a local Node image without declared volumes")
+	}
+	storage := t.TempDir()
+	core.SetStorageDir(storage)
+	t.Cleanup(core.ResetStorageDir)
+	projects.ResetForTesting(storage)
+	root := t.TempDir()
+	path := filepath.Join(root, "compose.yaml")
+	write := func(arg string) {
+		t.Helper()
+		data := fmt.Sprintf("services:\n  web:\n    image: %q\n    entrypoint: ['node']\n    command: ['-e', %q]\n", image, arg)
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("console.log('one')")
+	app := &App{importCompose: path}
+	services := []projects.ServiceConfig{{
+		ServiceID: "web", Role: projects.ServiceRoleWeb, RuntimeKind: projects.RuntimeKindDocker, Runtime: projects.ServiceRuntimeCustom,
+		Port: 3810, MemoryMB: 128, CPUCores: 0.5,
+		Docker: &projects.DockerServiceConfig{SelectedService: "web", DeclaredContainerPort: 8080},
+	}}
+	review, err := app.ReviewComposeImport(path, services)
+	if err != nil {
+		t.Fatal(err)
+	}
+	services[0].Docker.ReviewFingerprint = review[0].Fingerprint
+	write("console.log('two')")
+	if _, err := app.SaveComposeImport(path, services); err == nil || !strings.Contains(err.Error(), "changed since review") {
+		t.Fatalf("changed Compose command accepted: %v", err)
+	}
+	write("console.log('one')")
+	id, err := app.SaveComposeImport(path, services)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := projects.SnapshotProject(id)
+	if err != nil || state.RunID != "" || state.Config.Services[0].Docker.ReviewFingerprint != review[0].Fingerprint {
+		t.Fatalf("save did not retain reviewed stopped config: %+v, %v", state, err)
+	}
+	write("console.log('three')")
+	if err := projects.StartApplication(id, projects.ApplicationCallbacks{}); err == nil || !strings.Contains(err.Error(), "changed since review") {
+		t.Fatalf("start accepted a changed Compose command: %v", err)
+	}
+	if _, err := app.SaveComposeImport(path, services); err == nil || !strings.Contains(err.Error(), "select the Compose file") {
+		t.Fatalf("picker approval reused: %v", err)
+	}
+	if err := projects.StopApplication(id); err != nil {
+		t.Fatal(err)
+	}
+	refreshed, err := app.ReviewProjectDocker(id, state.ConfigRevision)
+	if err != nil || refreshed[0].Fingerprint == review[0].Fingerprint {
+		t.Fatalf("did not review the changed command: %v", err)
+	}
+	if err := app.SaveProjectDockerReview(id, state.ConfigRevision, refreshed); err != nil {
+		t.Fatal(err)
+	}
+	state, err = projects.SnapshotProject(id)
+	if err != nil || state.Config.Services[0].Docker.ReviewFingerprint != refreshed[0].Fingerprint {
+		t.Fatalf("did not save the new reviewed identity: %v", err)
 	}
 }
 
