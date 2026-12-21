@@ -375,6 +375,14 @@ func writeExtractedFile(r io.Reader, fullPath string, mode int64, remainingBudge
 }
 
 func resolveDeferredLinks(targetDir string, links []deferredLink) error {
+	if len(links) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(targetDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	cleanTargetDir := filepath.Clean(targetDir)
 	expectedPrefix := cleanTargetDir + string(filepath.Separator)
 
@@ -387,7 +395,7 @@ func resolveDeferredLinks(targetDir string, links []deferredLink) error {
 	}
 	for _, link := range links {
 		// Reject absolute symlinks
-		if strings.HasPrefix(link.linkTarget, "/") || strings.HasPrefix(link.linkTarget, "\\") || strings.Contains(link.linkTarget, ":") {
+		if strings.HasPrefix(link.linkTarget, "/") || strings.ContainsAny(link.linkTarget, "\\:\x00") {
 			return fmt.Errorf("symlink %q targets absolute path %q", link.linkPath, link.linkTarget)
 		}
 
@@ -400,12 +408,21 @@ func resolveDeferredLinks(targetDir string, links []deferredLink) error {
 			return fmt.Errorf("symlink %q targets path %q which escapes extract directory", link.linkPath, link.linkTarget)
 		}
 
-		// Verify target actually exists
-		if _, err := os.Lstat(resolvedTarget); err != nil {
-			return fmt.Errorf("symlink %q targets non-existent file %q: %w", link.linkPath, resolvedTarget, err)
+		// Preserve the original components; cleaning a path before following
+		// symlinks can change its meaning and hide an escape through '..'.
+		relDir, err := filepath.Rel(cleanTargetDir, linkDir)
+		if err != nil {
+			return err
 		}
-
-		if err := os.Symlink(filepath.FromSlash(link.linkTarget), link.linkPath); err != nil {
+		target := filepath.FromSlash(link.linkTarget)
+		if _, err := root.Stat(relDir + string(filepath.Separator) + target); err != nil {
+			return fmt.Errorf("symlink %q has an inaccessible or escaping target: %w", link.linkPath, err)
+		}
+		relLink, err := filepath.Rel(cleanTargetDir, link.linkPath)
+		if err != nil {
+			return err
+		}
+		if err := root.Symlink(target, relLink); err != nil {
 			// On Windows without Developer Mode / SeCreateSymbolicLinkPrivilege, report error
 			return fmt.Errorf("create symlink %s -> %s: %w", link.linkPath, link.linkTarget, err)
 		}

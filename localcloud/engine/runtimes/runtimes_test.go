@@ -344,6 +344,32 @@ func TestArchiveExtractionSymlinkEscapeGuard(t *testing.T) {
 	}
 }
 
+func TestArchiveRejectsLinkTraversalThroughSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix symbolic link semantics")
+	}
+	root := filepath.Join(t.TempDir(), "extracted")
+	if err := os.MkdirAll(filepath.Join(root, "dir"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{filepath.Join(root, "file"), filepath.Join(filepath.Dir(root), "file")} {
+		if err := os.WriteFile(name, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	links := []deferredLink{
+		{linkPath: filepath.Join(root, "dir", "alias"), linkTarget: ".."},
+		{linkPath: filepath.Join(root, "escape"), linkTarget: "dir/alias/../file"},
+	}
+	// The lexical target is dir/file, but the filesystem resolves outside root.
+	if err := os.WriteFile(filepath.Join(root, "dir", "file"), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := resolveDeferredLinks(root, links); err == nil {
+		t.Fatal("accepted a link escaping the extraction root")
+	}
+}
+
 func TestArchiveExtractionSymlinkOnlyDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows symlink creation requires Developer Mode or elevated privileges")
