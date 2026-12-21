@@ -23,6 +23,17 @@ jobs:
           cd localcloud
           go test -race -count=1 -timeout=60s ./engine/...
 
+      - name: Verify local Docker hosting
+        working-directory: localcloud
+        env:
+          POORCLOUD_TEST_DOCKER: docker.io/library/node@sha256:3f85f6ebae3420802287ac84c5d8f12390b5b594d1348c23940151ea59a2e3e6
+          POORCLOUD_TEST_DOCKER_BUILD: '1'
+          POORCLOUD_TEST_DOCKER_READ_ONLY: '1'
+          POORCLOUD_TEST_DOCKER_COMPOSE: '1'
+        run: |
+          docker pull "$POORCLOUD_TEST_DOCKER"
+          go test -race -count=1 -timeout=120s ./engine/projects -run '^TestDocker(Native(ReadOnlyInventory|LinkedContainerLifecycle|ExplicitBuild)|Owned(ServiceLifecycle|PairGateway|VolumeSurvivesRemoval)Native)$'
+
   frontend-checks:
     name: Frontend Typecheck & Build
     runs-on: ubuntu-24.04
@@ -217,6 +228,43 @@ jobs:
           wails build -clean -nsis -ldflags "-X localcloud/engine/core.InstalledVersion=$version -X localcloud/engine/core.ReleasePublicKey=$env:RELEASE_PUBLIC_KEY"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path build/bin/localcloud.exe -DestinationPath build/bin/poorcloud-windows-amd64.zip
+
+      - name: Verify installer and portable ZIP
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $bin = Resolve-Path localcloud/build/bin
+          $installer = Join-Path $bin 'localcloud-amd64-installer.exe'
+          $fixture = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString())
+          $target = Join-Path $fixture 'install'
+          $exe = Join-Path $target 'localcloud.exe'
+          $uninstaller = Join-Path $target 'uninstall.exe'
+          $sentinel = Join-Path $target 'keep.txt'
+          $expected = (Get-FileHash (Join-Path $bin 'localcloud.exe')).Hash
+          function Invoke-Installer($file, $arguments) {
+            $process = Start-Process -FilePath $file -ArgumentList $arguments -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "$file exited $($process.ExitCode)" }
+          }
+          try {
+            New-Item -ItemType Directory $fixture | Out-Null
+            Expand-Archive (Join-Path $bin 'poorcloud-windows-amd64.zip') (Join-Path $fixture 'portable')
+            if ((Get-FileHash (Join-Path $fixture 'portable/localcloud.exe')).Hash -ne $expected) { throw 'Portable executable differs from build' }
+            Invoke-Installer $installer "/S /D=$target"
+            if ((Get-FileHash $exe).Hash -ne $expected) { throw 'Installed executable differs from build' }
+            Set-Content $sentinel 'preserve'
+            # Simulate replacing an older installed executable without launching it.
+            Set-Content -LiteralPath $exe -Value 'previous executable fixture'
+            Invoke-Installer $installer "/S /D=$target"
+            if ((Get-FileHash $exe).Hash -ne $expected) { throw 'Installer did not replace the previous executable' }
+            Invoke-Installer $uninstaller "/S _?=$target"
+            if (Test-Path $exe) { throw 'Uninstall left the executable installed' }
+            if ((Get-Content $sentinel -Raw).Trim() -ne 'preserve') { throw 'Installer changed an unrelated file' }
+          } finally {
+            if (Test-Path $uninstaller) {
+              if (Test-Path $exe) { Invoke-Installer $uninstaller "/S _?=$target" }
+            }
+            if (Test-Path $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
+          }
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
