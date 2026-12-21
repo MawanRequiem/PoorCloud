@@ -250,12 +250,12 @@ func ApplyGitDeployment(ctx context.Context, reviewID string, cb ApplicationCall
 	if err != nil {
 		return err
 	}
+	defer token.Release()
 	p, err := SnapshotProject(review.ProjectID)
 	if err == nil && p.ConfigRevision != review.ConfigRevision {
 		err = fmt.Errorf("project settings changed since review")
 	}
 	if err != nil {
-		token.Release()
 		return err
 	}
 	defer func() {
@@ -267,21 +267,19 @@ func ApplyGitDeployment(ctx context.Context, reviewID string, cb ApplicationCall
 	}()
 	// Fetch happened during review. Advance the shared checkout once, then
 	// deploy only the selected services in dependency order.
-	err = applyGitUpdate(ctx, review)
-	token.Release()
-	if err != nil {
+	if err := applyGitUpdate(ctx, review); err != nil {
 		return err
 	}
 	installed := make(map[string]bool, len(review.DependencyInstalls))
 	for _, id := range review.ServiceIDs {
-		if err := deployGitService(ctx, review, id, cb, installed); err != nil {
+		if err := deployGitService(ctx, review, id, cb, installed, token); err != nil {
 			return fmt.Errorf("checkout at %s; deployment of %s failed: %w", review.Incoming, id, err)
 		}
 	}
 	return nil
 }
 
-func deployGitService(ctx context.Context, review GitUpdate, id string, cb ApplicationCallbacks, installed map[string]bool) error {
+func deployGitService(ctx context.Context, review GitUpdate, id string, cb ApplicationCallbacks, installed map[string]bool, token *ProjectAdmissionToken) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -306,7 +304,7 @@ func deployGitService(ctx context.Context, review GitUpdate, id string, cb Appli
 		retry := run != nil && !run.stopping && run.status == "failed"
 		registry.mu.RUnlock()
 		if service.PreviewKind != PreviewKindStatic && active {
-			if err := StopService(review.ProjectID, id); err != nil {
+			if err := stopServiceAdmitted(review.ProjectID, id); err != nil {
 				return err
 			}
 		}
@@ -333,11 +331,14 @@ func deployGitService(ctx context.Context, review GitUpdate, id string, cb Appli
 			if err := WaitForProjectOperation(ctx, op.ID); err != nil {
 				return err
 			}
-			_, err = startPreview(ctx, review.ProjectID, id, review.ConfigRevision, cb.ConfirmHostWarning, false)
+			_, err = startPreviewAdmitted(ctx, review.ProjectID, id, review.ConfigRevision, cb.ConfirmHostWarning, false, token)
 			return err
 		}
 		if active || retry {
-			return startService(review.ProjectID, id, review.ConfigRevision, cb, ctx)
+			if err := checkHostAllocation("", nil, cb.ConfirmHostWarning); err != nil {
+				return err
+			}
+			return startServiceAdmitted(review.ProjectID, id, review.ConfigRevision, cb, ctx, nil)
 		}
 		return nil
 	}

@@ -196,8 +196,23 @@ func TestGitDeploymentInstallsReviewedLocalDependency(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(checkout, "node_modules")); !os.IsNotExist(err) {
 		t.Fatalf("review installed dependencies: %v", err)
 	}
+	checkedInstall := false
+	SetBuildLogPublisher(func(projectID, _ string, operationID string, _ []string) {
+		if operationID != review.ReviewID || checkedInstall {
+			return
+		}
+		checkedInstall = true
+		if token, err := AcquireProjectAdmission(projectID, "competing settings edit"); err == nil {
+			token.Release()
+			t.Error("deployment released project admission during dependency installation")
+		}
+	})
+	t.Cleanup(func() { SetBuildLogPublisher(nil) })
 	if err := ApplyGitDeployment(t.Context(), review.ReviewID, ApplicationCallbacks{}); err != nil {
 		t.Fatal(err)
+	}
+	if !checkedInstall {
+		t.Fatal("dependency installation did not publish logs")
 	}
 	if got := r04Get(t, r04State(t, id).GatewayURL, 200); got != "installed" {
 		t.Fatalf("deployed build missing installed dependency: %q", got)

@@ -28,19 +28,18 @@ func StartPreview(ctx context.Context, projectID, serviceID string, expectedRevi
 	if len(confirmation) != 0 {
 		confirm = confirmation[0]
 	}
-	return startPreview(ctx, projectID, serviceID, expectedRevision, confirm, true)
-}
-
-func startPreview(ctx context.Context, projectID, serviceID string, expectedRevision int64, confirm func(string) bool, startBackend bool) (_ PreviewState, resultErr error) {
-	if err := ctx.Err(); err != nil {
-		return PreviewState{}, err
-	}
 	token, err := AcquireProjectAdmission(projectID, "service preview")
 	if err != nil {
 		return PreviewState{}, err
 	}
 	defer token.Release()
+	return startPreviewAdmitted(ctx, projectID, serviceID, expectedRevision, confirm, true, token)
+}
 
+func startPreviewAdmitted(ctx context.Context, projectID, serviceID string, expectedRevision int64, confirm func(string) bool, startBackend bool, token *ProjectAdmissionToken) (_ PreviewState, resultErr error) {
+	if err := ctx.Err(); err != nil {
+		return PreviewState{}, err
+	}
 	registry.mu.RLock()
 	p := registry.projects[projectID]
 	if p == nil {
