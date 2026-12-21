@@ -931,6 +931,7 @@ export namespace projects {
 	    current: string;
 	    incoming: string;
 	    changeSummary?: string;
+	    dependencyInstalls?: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new GitUpdate(source);
@@ -948,6 +949,7 @@ export namespace projects {
 	        this.current = source["current"];
 	        this.incoming = source["incoming"];
 	        this.changeSummary = source["changeSummary"];
+	        this.dependencyInstalls = source["dependencyInstalls"];
 	    }
 	}
 	export class HealthConfig {

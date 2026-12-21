@@ -635,6 +635,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 <p className="text-muted break-all">{gitReview.root} · {gitReview.branch}</p>
                 <p className="font-mono break-all">{gitReview.current} → {gitReview.incoming}</p>
                 {gitReview.changeSummary && <pre tabIndex={0} aria-label="Incoming file changes" className="max-h-48 overflow-auto rounded border border-line p-2 text-xs">{gitReview.changeSummary}</pre>}
+                {!!gitReview.dependencyInstalls?.length && <p className="text-muted break-words">Dependency installs with lifecycle scripts disabled: {gitReview.dependencyInstalls.join('; ')}.</p>}
                 <p className="text-warn-fg">Only a clean fast-forward checkout will be updated. Shared files and development watchers may affect other services. Build and restart order: {gitReview.serviceIDs.join(', ')}.</p>
                 <button type="button" className="panel-button panel-primary" disabled={gitBusy} onClick={()=>void deployGit()}>{gitReview.current===gitReview.incoming?'Deploy checked-out revision':'Approve pull and deploy'}</button>
               </div>}

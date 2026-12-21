@@ -14,19 +14,21 @@ import (
 
 	"github.com/google/uuid"
 	"localcloud/engine/core"
+	"localcloud/engine/process"
 )
 
 type GitUpdate struct {
-	ReviewID       string   `json:"reviewID"`
-	ProjectID      string   `json:"projectID"`
-	ServiceIDs     []string `json:"serviceIDs"`
-	ConfigRevision int64    `json:"configRevision"`
-	Root           string   `json:"root"`
-	Branch         string   `json:"branch"`
-	Remote         string   `json:"remote"`
-	Current        string   `json:"current"`
-	Incoming       string   `json:"incoming"`
-	ChangeSummary  string   `json:"changeSummary,omitempty"`
+	ReviewID           string   `json:"reviewID"`
+	ProjectID          string   `json:"projectID"`
+	ServiceIDs         []string `json:"serviceIDs"`
+	ConfigRevision     int64    `json:"configRevision"`
+	Root               string   `json:"root"`
+	Branch             string   `json:"branch"`
+	Remote             string   `json:"remote"`
+	Current            string   `json:"current"`
+	Incoming           string   `json:"incoming"`
+	ChangeSummary      string   `json:"changeSummary,omitempty"`
+	DependencyInstalls []string `json:"dependencyInstalls,omitempty"`
 }
 
 var gitReviews = struct {
@@ -212,6 +214,13 @@ func PrepareGitDeployment(ctx context.Context, id string, serviceIDs []string, b
 		for _, service := range p.Config.Services {
 			if service.Role == role && selected[service.ServiceID] {
 				review.ServiceIDs = append(review.ServiceIDs, service.ServiceID)
+				if args := gitDependencyArgs(service); len(args) > 0 {
+					manager := "npm"
+					if service.Runtime == ServiceRuntimeBun {
+						manager = "bun"
+					}
+					review.DependencyInstalls = append(review.DependencyInstalls, service.ServiceID+": "+manager+" "+strings.Join(args, " "))
+				}
 			}
 		}
 	}
@@ -263,15 +272,16 @@ func ApplyGitDeployment(ctx context.Context, reviewID string, cb ApplicationCall
 	if err != nil {
 		return err
 	}
+	installed := make(map[string]bool, len(review.DependencyInstalls))
 	for _, id := range review.ServiceIDs {
-		if err := deployGitService(ctx, review, id, cb); err != nil {
+		if err := deployGitService(ctx, review, id, cb, installed); err != nil {
 			return fmt.Errorf("checkout at %s; deployment of %s failed: %w", review.Incoming, id, err)
 		}
 	}
 	return nil
 }
 
-func deployGitService(ctx context.Context, review GitUpdate, id string, cb ApplicationCallbacks) error {
+func deployGitService(ctx context.Context, review GitUpdate, id string, cb ApplicationCallbacks, installed map[string]bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -300,6 +310,21 @@ func deployGitService(ctx context.Context, review GitUpdate, id string, cb Appli
 				return err
 			}
 		}
+		if args := gitDependencyArgs(service); len(args) != 0 {
+			if err := authorizeServiceRoot(p.Config, service); err != nil {
+				return err
+			}
+			key := service.RootDir + "\x00" + string(service.Runtime)
+			if service.RuntimeSelection != nil {
+				key += "\x00" + service.RuntimeSelection.CatalogID
+			}
+			if !installed[key] {
+				if err := installGitDependencies(ctx, review, service, args); err != nil {
+					return err
+				}
+				installed[key] = true
+			}
+		}
 		if service.PreviewKind != "" {
 			op, err := BuildService(review.ProjectID, id, review.ConfigRevision)
 			if err != nil {
@@ -317,6 +342,52 @@ func deployGitService(ctx context.Context, review GitUpdate, id string, cb Appli
 		return nil
 	}
 	return fmt.Errorf("selected service no longer exists")
+}
+
+func gitDependencyArgs(service ServiceConfig) []string {
+	if service.Recipe == nil || service.Recipe.ID != "node-package" {
+		return nil
+	}
+	if service.Runtime == ServiceRuntimeBun {
+		return []string{"install", "--frozen-lockfile", "--ignore-scripts"}
+	}
+	return []string{"ci", "--ignore-scripts", "--no-audit", "--no-fund"}
+}
+
+func installGitDependencies(ctx context.Context, review GitUpdate, service ServiceConfig, args []string) error {
+	lockfiles := []string{"package-lock.json", "npm-shrinkwrap.json"}
+	if service.Runtime == ServiceRuntimeBun {
+		lockfiles = []string{"bun.lock", "bun.lockb"}
+	}
+	for _, file := range lockfiles {
+		info, err := os.Lstat(filepath.Join(service.RootDir, file))
+		if err == nil && info.Mode().IsRegular() {
+			resolution, err := ResolveServiceRuntime(ctx, service)
+			if err != nil {
+				return err
+			}
+			if resolution.Lease != nil {
+				defer resolution.Lease.Release()
+			}
+			executable, argv, err := packageRuntimeCommand(resolution, args)
+			if err != nil {
+				return err
+			}
+			command := process.CommandConfig{Executable: executable, Args: argv, WorkDir: service.RootDir, MemoryMB: service.MemoryMB, CPUCores: service.CPUCores, TimeoutSeconds: 180}
+			if err := runFiniteBuild(ctx, command, func(event string, data any) {
+				if event == "build-log" {
+					appendBuildLog(review.ProjectID, service.ServiceID, review.ReviewID, data.(map[string]interface{})["line"].(string))
+				}
+			}); err != nil {
+				return fmt.Errorf("dependency install failed; check the service logs: %w", err)
+			}
+			return nil
+		}
+		if err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("inspect dependency lockfile: %w", err)
+		}
+	}
+	return fmt.Errorf("a regular package lockfile is required before installing dependencies")
 }
 
 func applyGitUpdate(ctx context.Context, reviewed GitUpdate) error {

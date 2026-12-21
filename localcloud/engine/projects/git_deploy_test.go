@@ -151,6 +151,59 @@ func TestGitDeploymentRetriesCheckedOutRevision(t *testing.T) {
 	}
 }
 
+func TestGitDeploymentInstallsReviewedLocalDependency(t *testing.T) {
+	for _, executable := range []string{"git", "node", "npm"} {
+		if _, err := exec.LookPath(executable); err != nil {
+			t.Skipf("%s unavailable", executable)
+		}
+	}
+	r04Reset(t)
+	root := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, output)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(root, "fixture-dep"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeManifest(t, root, "package.json", `{"name":"fixture","version":"1.0.0","scripts":{"build":"node build.cjs"},"dependencies":{"fixture-dep":"file:fixture-dep"}}`)
+	writeManifest(t, root, "package-lock.json", `{"name":"fixture","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"fixture","version":"1.0.0","dependencies":{"fixture-dep":"file:fixture-dep"}},"fixture-dep":{"version":"1.0.0"},"node_modules/fixture-dep":{"resolved":"fixture-dep","link":true}}}`)
+	writeManifest(t, root, "fixture-dep/package.json", `{"name":"fixture-dep","version":"1.0.0","scripts":{"install":"node -e \"process.exit(7)\""}}`)
+	writeManifest(t, root, "fixture-dep/index.js", `module.exports = 'installed';`)
+	writeManifest(t, root, "build.cjs", `const fs=require('node:fs');fs.mkdirSync('dist',{recursive:true});fs.writeFileSync('dist/index.html',require('fixture-dep'));`)
+	writeManifest(t, root, ".gitignore", "/node_modules/\n/dist/\n")
+	git("init", "-b", "main")
+	git("add", ".")
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-m", "Fixture")
+	checkout := filepath.Join(t.TempDir(), "checkout")
+	git("clone", root, checkout)
+	cfg := r04StaticConfig(t, checkout, false)
+	service := &cfg.Services[0]
+	service.Runtime, service.BuildCommand = ServiceRuntimeNode, nil
+	service.Recipe = &RecipeConfig{ID: "node-package", BuildScript: "build"}
+	id := r04Register(t, cfg)
+	review, err := PrepareGitDeployment(t.Context(), id, []string{"static"}, "main", "origin", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(review.DependencyInstalls) != 1 || !strings.Contains(review.DependencyInstalls[0], "npm ci --ignore-scripts") {
+		t.Fatalf("review did not disclose the install: %v", review.DependencyInstalls)
+	}
+	if _, err := os.Stat(filepath.Join(checkout, "node_modules")); !os.IsNotExist(err) {
+		t.Fatalf("review installed dependencies: %v", err)
+	}
+	if err := ApplyGitDeployment(t.Context(), review.ReviewID, ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r04Get(t, r04State(t, id).GatewayURL, 200); got != "installed" {
+		t.Fatalf("deployed build missing installed dependency: %q", got)
+	}
+}
+
 func TestGitDeploymentRequiresReviewedFastForward(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git unavailable")
