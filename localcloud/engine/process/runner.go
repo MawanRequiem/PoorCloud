@@ -1,20 +1,16 @@
 package process
 
 import (
-	"bufio"
 	"context"
-	"fmt"
 	"io"
-	"os"
-	"os/exec"
-	"sync"
-	"sync/atomic"
+	"strings"
 	"time"
 
 	"localcloud/engine/core"
 )
 
-// ponytail: one file, one RunConfig struct, one RunDevServer function. The glue between scanner, limiter, and tunnel.
+// RunConfig is the legacy Node/Bun development-server configuration. New
+// service-aware callers should construct process.CommandConfig directly.
 
 // RunConfig specifies how to launch the dev server.
 type RunConfig struct {
@@ -24,22 +20,12 @@ type RunConfig struct {
 	Port        int     `json:"port"`
 	MemoryMB    int64   `json:"memoryMB"`
 	CPUCores    float64 `json:"cpuCores"`
+	Framework   string  `json:"framework,omitempty"`
 }
 
-// RunningProcess tracks a launched dev server.
-type RunningProcess struct {
-	Cmd       *exec.Cmd
-	PID       int
-	PGID      int
-	LogChan   chan string
-	Cancel    context.CancelFunc
-	StartedAt time.Time
-	Stopping  atomic.Bool // user-initiated stop: exit is expected, not a crash
-	mu        sync.Mutex
-	done      chan struct{}
-}
-
-const logChanBuffer = 512
+// RunningProcess is retained as a source-compatible name while all process
+// lifecycle behavior is implemented by the generic runner.
+type RunningProcess = RunningCommand
 
 // RunDevServer launches the dev server, pipes logs, applies resource limits, and monitors exit.
 func RunDevServer(ctx context.Context, cfg RunConfig, onEvent func(event string, data interface{})) (*RunningProcess, error) {
@@ -50,157 +36,84 @@ func RunDevServer(ctx context.Context, cfg RunConfig, onEvent func(event string,
 		return nil, err
 	}
 
-	// The frontend reports the detected JS runtime ("bun" or "node"). Node
-	// itself cannot execute package.json scripts (`node run dev` fails with
-	// "Cannot find module 'run'"), so route it through npm.
-	binary := cfg.Runtime
-	if binary == "node" {
-		binary = "npm"
+	isNPM := cfg.Runtime != "bun"
+	recipeArgs := BuildFrameworkArgs(cfg.Framework, isNPM, cfg.ScriptName, cfg.Port)
+	runtimeName := cfg.Runtime
+	// A package script always uses the package manager. Explicit custom Node
+	// argv is compiled separately and remains a direct `node ...` command.
+	if runtimeName == "node" {
+		runtimeName = "npm"
 	}
-
-	runtimePath, err := exec.LookPath(binary)
+	binaryPath, fullArgs, err := ResolveRuntimeCommand(ctx, runtimeName, recipeArgs)
 	if err != nil {
-		return nil, fmt.Errorf("runtime '%s' not found in PATH: %w", binary, err)
+		return nil, err
 	}
 
-	runCtx, cancel := context.WithCancel(ctx)
+	return StartCommand(ctx, CommandConfig{
+		Executable: binaryPath,
+		Args:       fullArgs,
+		WorkDir:    cfg.ProjectPath,
+		Env: map[string]string{
+			"NODE_ENV": "development",
+		},
+		Port:        cfg.Port,
+		BindAddress: "127.0.0.1",
+		MemoryMB:    cfg.MemoryMB,
+		CPUCores:    cfg.CPUCores,
+	}, legacyProcessEventAdapter(onEvent))
+}
 
-	cmd := exec.CommandContext(runCtx, runtimePath, "run", cfg.ScriptName)
-	cmd.Dir = cfg.ProjectPath
-	cmd.Env = append(os.Environ(), fmt.Sprintf("PORT=%d", cfg.Port))
-
-	// Platform-specific process attributes for anti-zombie
-	cmd.SysProcAttr = newSysProcAttr()
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		cancel()
-		return nil, fmt.Errorf("stdout pipe: %w", err)
+// legacyProcessEventAdapter keeps the event names consumed by the existing
+// project registry stable while new callers can use the generic command
+// events directly.
+func legacyProcessEventAdapter(onEvent func(event string, data interface{})) func(string, interface{}) {
+	if onEvent == nil {
+		onEvent = func(string, interface{}) {}
 	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		cancel()
-		return nil, fmt.Errorf("stderr pipe: %w", err)
+	return func(event string, data interface{}) {
+		mapped := map[string]string{
+			"command-started": "process-started",
+			"command-exit":    "process-exit",
+			"command-oom":     "process-oom",
+			"command-limits":  "process-limits",
+			"command-warn":    "process-warn",
+		}
+		if legacy, ok := mapped[event]; ok {
+			onEvent(legacy, data)
+		}
 	}
+}
 
-	merged := mergeLogStreams(stdout, stderr)
-	logChan := make(chan string, logChanBuffer)
-
-	if err := cmd.Start(); err != nil {
-		cancel()
-		return nil, fmt.Errorf("start dev server: %w", err)
+func appendProcessEnv(base []string, values ...string) []string {
+	owned := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		if key, _, ok := strings.Cut(value, "="); ok {
+			owned[key] = struct{}{}
+		}
 	}
-
-	rp := &RunningProcess{
-		Cmd:       cmd,
-		PID:       cmd.Process.Pid,
-		PGID:      cmd.Process.Pid, // Setpgid makes the child its own group leader
-		LogChan:   logChan,
-		Cancel:    cancel,
-		StartedAt: time.Now(),
-		done:      make(chan struct{}),
-	}
-
-	// Track in process guard
-	TrackProcess(rp.PID, cancel)
-
-	onEvent("process-started", map[string]interface{}{
-		"pid":  rp.PID,
-		"port": cfg.Port,
-	})
-
-	// Log pipe goroutine
-	go func() {
-		for line := range merged {
-			select {
-			case logChan <- line:
-			default:
-				// Channel full, drop oldest line (pop one, push new)
-				select {
-				case <-logChan:
-				default:
-				}
-				logChan <- line
+	env := make([]string, 0, len(base)+len(values))
+	for _, entry := range base {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok {
+			if _, isOwned := owned[key]; isOwned {
+				continue
 			}
 		}
-		close(logChan)
-	}()
-
-	// Monitor exit goroutine
-	go func() {
-		defer close(rp.done)
-		defer UntrackProcess(rp.PID)
-
-		err := cmd.Wait()
-		exitCode := 0
-		if err != nil {
-			if exitErr, ok := err.(*exec.ExitError); ok {
-				exitCode = exitErr.ExitCode()
-			}
-		}
-
-		switch {
-		case exitCode == 0:
-			onEvent("process-exit", map[string]interface{}{
-				"code":   0,
-				"reason": "clean exit",
-			})
-		case classifyExit(exitCode) == "process-oom":
-			msg := "Server Lokal Terhenti: Penggunaan memori melewati batas yang Anda tentukan."
-			onEvent("process-oom", map[string]interface{}{
-				"memoryLimit": cfg.MemoryMB,
-				"exitCode":    exitCode,
-				"message":     msg,
-			})
-		default:
-			reason := fmt.Sprintf("exit code %d", exitCode)
-			if err != nil {
-				reason = err.Error()
-			}
-			onEvent("process-exit", map[string]interface{}{
-				"code":     exitCode,
-				"reason":   reason,
-				"expected": rp.Stopping.Load(),
-			})
-		}
-	}()
-
-	// Apply resource limits after start
-	go func() {
-		// Brief pause to let the process fully initialize
-		time.Sleep(100 * time.Millisecond)
-		if err := LimitResources(rp.PID, cfg.MemoryMB, cfg.CPUCores); err != nil {
-			onEvent("process-warn", map[string]interface{}{
-				"message": fmt.Sprintf("failed to apply resource limits: %v", err),
-			})
-		}
-	}()
-
-	return rp, nil
+		env = append(env, entry)
+	}
+	return append(env, values...)
 }
 
 // StopDevServer terminates the running dev server and all its subprocesses.
 func StopDevServer(rp *RunningProcess) {
-	if rp == nil {
-		return
-	}
-	rp.Stopping.Store(true)
-	rp.Cancel()
-	// Kill the entire process group: context cancellation only signals the
-	// direct child, which would orphan the dev server's whole subtree.
-	killProcessGroup(rp.PGID)
-
-	select {
-	case <-rp.done:
-	case <-time.After(5 * time.Second):
-		if rp.Cmd != nil && rp.Cmd.Process != nil {
-			rp.Cmd.Process.Kill()
-		}
-	}
+	StopCommand(rp)
 }
 
 // ReadLogs drains available log lines from the channel without blocking.
 func ReadLogs(rp *RunningProcess) []string {
+	if rp == nil || rp.LogChan == nil {
+		return nil
+	}
 	var lines []string
 	for {
 		select {
@@ -217,6 +130,12 @@ func ReadLogs(rp *RunningProcess) []string {
 
 // StartLogBatcher reads from logChan and emits batched events every 100ms.
 func StartLogBatcher(ctx context.Context, logChan <-chan string, emitFn func(eventName string, data interface{})) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if emitFn == nil {
+		emitFn = func(string, interface{}) {}
+	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -251,24 +170,7 @@ func StartLogBatcher(ctx context.Context, logChan <-chan string, emitFn func(eve
 // ponytail: io.MultiReader is sequential (stderr only read after stdout EOF),
 // which hangs live servers once the 64KB stderr pipe buffer fills.
 func mergeLogStreams(stdout, stderr io.Reader) <-chan string {
-	lines := make(chan string, logChanBuffer)
-	var wg sync.WaitGroup
-	pump := func(r io.Reader) {
-		defer wg.Done()
-		scanner := bufio.NewScanner(r)
-		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-		for scanner.Scan() {
-			lines <- scanner.Text()
-		}
-	}
-	wg.Add(2)
-	go pump(stdout)
-	go pump(stderr)
-	go func() {
-		wg.Wait()
-		close(lines)
-	}()
-	return lines
+	return mergeCommandStreams(stdout, stderr)
 }
 
 // classifyExit maps a process exit code to the frontend event name.

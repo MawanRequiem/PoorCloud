@@ -1,10 +1,15 @@
 package tunnel
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
+	"time"
+
+	"localcloud/engine/core"
 )
 
 // Regression: SettingsPanel persists a cloudflared binary path, but
@@ -68,5 +73,104 @@ func TestTunnelURLRegexParsesCloudflaredOutput(t *testing.T) {
 		if got := tunnelURLRegex.FindString(in); got != want {
 			t.Errorf("regex on %q = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestStartEphemeralTunnelPreflightMissingBinary(t *testing.T) {
+	// Isolate from system PATH and storage
+	t.Setenv("PATH", t.TempDir())
+	cfgDir := t.TempDir()
+	core.SetStorageDir(cfgDir)
+	defer core.ResetStorageDir()
+
+	err := core.SaveConfig(&core.AppConfig{
+		CloudflaredPath: filepath.Join(cfgDir, "nonexistent-cloudflared"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	statusCalled := false
+	var recordedStatus string
+	err = StartEphemeralTunnelWithRunID("proj-preflight", "run-1", context.Background(), 3000, func(status, url string, err error) {
+		statusCalled = true
+		recordedStatus = status
+	})
+
+	if err == nil {
+		t.Fatal("expected preflight error for missing cloudflared binary")
+	}
+	if !statusCalled || recordedStatus != "FAILED" {
+		t.Fatalf("expected FAILED status callback, got called=%v status=%s", statusCalled, recordedStatus)
+	}
+	st, _ := GetTunnelStatusForProject("proj-preflight")
+	if st != "FAILED" {
+		t.Fatalf("expected stored status FAILED, got %s", st)
+	}
+	if lastErr := GetTunnelLastError("proj-preflight"); lastErr == "" {
+		t.Fatal("expected non-empty last error recorded")
+	}
+}
+
+func TestStopTunnelForProjectCleansUp(t *testing.T) {
+	inst := &TunnelInstance{
+		ProjectID: "proj-stop",
+		Status:    "CONNECTED",
+		URL:       "https://test.trycloudflare.com",
+	}
+	manager.mu.Lock()
+	manager.instances["proj-stop"] = inst
+	manager.mu.Unlock()
+
+	StopTunnelForProject("proj-stop")
+	st, url := GetTunnelStatusForProject("proj-stop")
+	if st != "DISCONNECTED" || url != "" {
+		t.Fatalf("expected DISCONNECTED and empty url, got %s, %s", st, url)
+	}
+}
+
+func TestTunnelReconnectionAttempts(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("mock script execution is linux-specific")
+	}
+	tmpDir := t.TempDir()
+	bin := filepath.Join(tmpDir, "cloudflared")
+	// script that immediately fails with an error
+	script := "#!/bin/sh\nif [ \"$1\" = version ]; then echo \"cloudflared version 2024.8.3\"; exit 0; fi\necho 'mock tunnel connection error' 1>&2\nexit 1\n"
+	if err := os.WriteFile(bin, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	core.SetStorageDir(tmpDir)
+	defer core.ResetStorageDir()
+	_ = core.SaveConfig(&core.AppConfig{
+		CloudflaredPath: bin,
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+
+	var mu sync.Mutex
+	statuses := []string{}
+
+	_ = StartEphemeralTunnelWithRunID("proj-reconn", "run-reconn", ctx, 4000, func(status, url string, err error) {
+		mu.Lock()
+		statuses = append(statuses, status)
+		mu.Unlock()
+	})
+
+	<-ctx.Done()
+	StopTunnelForProject("proj-reconn")
+
+	mu.Lock()
+	defer mu.Unlock()
+	hasConnecting := false
+	for _, s := range statuses {
+		if s == "CONNECTING" {
+			hasConnecting = true
+		}
+	}
+	if !hasConnecting {
+		t.Fatalf("expected CONNECTING in statuses, got %v", statuses)
 	}
 }

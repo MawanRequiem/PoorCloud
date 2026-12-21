@@ -4,6 +4,7 @@ import (
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"localcloud/engine/core"
 	"localcloud/engine/process"
+	"localcloud/engine/scanner"
 	"localcloud/engine/tunnel"
 )
 
@@ -12,13 +13,21 @@ func (a *App) GetSystemInfo() core.SystemInfo {
 	return core.GetSystemInfo()
 }
 
-// DownloadBunPortable downloads bun portable, emits progress, returns path to binary.
-func (a *App) DownloadBunPortable(destDir string) (string, error) {
-	return process.DownloadBunPortable(a.ctx, destDir, func(percent int) {
-		wailsRuntime.EventsEmit(a.ctx, "bun-download-progress", map[string]int{
+// DownloadBunPortable downloads bun portable into the app storage directory, emits progress, returns path to binary.
+func (a *App) DownloadBunPortable(_ string) (string, error) {
+	destDir, err := core.GetStorageDir()
+	if err != nil {
+		return "", err
+	}
+	path, err := process.DownloadBunPortable(a.appContext(), destDir, func(percent int) {
+		wailsRuntime.EventsEmit(a.appContext(), "bun-download-progress", map[string]int{
 			"percent": percent,
 		})
 	})
+	if err == nil {
+		scanner.ResetRuntimeCache()
+	}
+	return path, err
 }
 
 // GetEngineStatus returns the current engine operational status.
@@ -43,9 +52,12 @@ func (a *App) IsPortBusy(port int) bool {
 // InstallCloudflared downloads the official binary into the app bin dir and
 // emits cloudflared-download-progress events along the way.
 func (a *App) InstallCloudflared() (string, error) {
-	return tunnel.InstallCloudflared(a.ctx, func(percent int) {
-		wailsRuntime.EventsEmit(a.ctx, "cloudflared-download-progress", map[string]int{
+	return tunnel.InstallCloudflared(a.appContext(), func(percent int) {
+		wailsRuntime.EventsEmit(a.appContext(), "cloudflared-download-progress", map[string]int{
 			"percent": percent,
 		})
 	})
 }
+
+// GetHostSample returns nullable desktop host telemetry.
+func (a *App) GetHostSample() core.HostSample { return core.SampleHost() }

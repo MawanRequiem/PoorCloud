@@ -1,11 +1,19 @@
 package main
 
 import (
+	"context"
+	"fmt"
+	"reflect"
+	"time"
+
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"localcloud/engine/core"
+	"localcloud/engine/keyring"
+	"localcloud/engine/operations"
 	"localcloud/engine/process"
 	"localcloud/engine/projects"
 	"localcloud/engine/scanner"
+	"localcloud/engine/tunnel"
 )
 
 func (a *App) ListProjects() []projects.ProjectState {
@@ -13,15 +21,23 @@ func (a *App) ListProjects() []projects.ProjectState {
 }
 
 func (a *App) StartProject(projectID string) error {
+	if p, err := projects.SnapshotProject(projectID); err == nil && len(p.Config.Services) > 0 {
+		return projects.StartApplication(projectID, a.applicationCallbacks())
+	}
 	return projects.StartProject(projectID,
 		func(projectID string, lines []string) {
-			wailsRuntime.EventsEmit(a.ctx, "process-log", map[string]interface{}{
+			entries := process.GetProjectLogs(projectID)
+			if len(entries) > len(lines) {
+				entries = entries[len(entries)-len(lines):]
+			}
+			wailsRuntime.EventsEmit(a.appContext(), "process-log", map[string]interface{}{
 				"projectID": projectID,
 				"lines":     lines,
+				"entries":   entries,
 			})
 		},
 		func(projectID string, ramMB int64, cpuPercent float64, timestamp int64) {
-			wailsRuntime.EventsEmit(a.ctx, "resource-usage", map[string]interface{}{
+			wailsRuntime.EventsEmit(a.appContext(), "resource-usage", map[string]interface{}{
 				"projectID":  projectID,
 				"ramMB":      ramMB,
 				"cpuPercent": cpuPercent,
@@ -29,31 +45,48 @@ func (a *App) StartProject(projectID string) error {
 			})
 		},
 		func(projectID string, memoryLimit int64) {
-			wailsRuntime.EventsEmit(a.ctx, "process-oom", map[string]interface{}{
+			p, _ := projects.SnapshotProject(projectID)
+			runID := ""
+			if p != nil {
+				runID = p.RunID
+			}
+			wailsRuntime.EventsEmit(a.appContext(), "process-oom", map[string]interface{}{
 				"projectID":   projectID,
+				"runID":       runID,
 				"memoryLimit": memoryLimit,
 			})
 		},
-		func(projectID, status, url string, err error) {
-			errMsg := ""
-			if err != nil {
-				errMsg = err.Error()
-			}
-			wailsRuntime.EventsEmit(a.ctx, "tunnel-status", map[string]interface{}{
-				"projectID": projectID,
-				"status":    status,
-				"url":       url,
-				"error":     errMsg,
-			})
-		},
+		a.tunnelStatus,
 		func(projectID, event string, data map[string]interface{}) {
 			payload := map[string]interface{}{"projectID": projectID}
 			for k, v := range data {
 				payload[k] = v
 			}
-			wailsRuntime.EventsEmit(a.ctx, event, payload)
+			switch event {
+			case "command-started":
+				event = "process-started"
+			case "command-exit":
+				event = "process-exit"
+			case "command-limits":
+				event = "process-limits"
+			}
+			wailsRuntime.EventsEmit(a.appContext(), event, payload)
 		},
 	)
+}
+
+func (a *App) GetProject(projectID string) (*projects.ProjectState, error) {
+	states := projects.ListProjects()
+	for _, s := range states {
+		if s.ProjectID == projectID {
+			return &s, nil
+		}
+	}
+	return nil, fmt.Errorf("project %s not found", projectID)
+}
+
+func (a *App) GetProjectLogs(projectID string) []process.LogLineEntry {
+	return process.GetProjectLogs(projectID)
 }
 
 func (a *App) StopProject(projectID string) error {
@@ -61,6 +94,7 @@ func (a *App) StopProject(projectID string) error {
 }
 
 func (a *App) RemoveProject(projectID string) error {
+	a.cancelFrontendSync(projectID)
 	return projects.RemoveProject(projectID)
 }
 
@@ -69,27 +103,330 @@ func (a *App) UpdateProjectConfig(projectID string, cfg process.RunConfig) error
 	return projects.UpdateProjectConfig(projectID, cfg)
 }
 
+// UpdateProjectFullConfig edits full project settings (Run, Health, Publishing, Frontend).
+// This is the authoritative way for the UI to change any project configuration section.
+func (a *App) UpdateProjectFullConfig(projectID string, cfg projects.ProjectConfig) error {
+	if err := a.preparePublishing(&cfg); err != nil {
+		return err
+	}
+	a.cancelFrontendSync(projectID)
+	return projects.UpdateProjectFullConfig(projectID, cfg)
+}
+
 func (a *App) RegisterAndStartProject(scanResult *scanner.ScanResult, cfg process.RunConfig) (string, error) {
-	projectID, err := projects.RegisterProject(scanResult, cfg)
+	pConfig := projects.ProjectConfig{
+		Run:        cfg,
+		Health:     projects.DefaultHealthConfig(),
+		Publishing: projects.DefaultPublishingConfig(),
+	}
+	return a.RegisterAndStartProjectWithConfig(scanResult, pConfig)
+}
+
+func (a *App) RegisterAndStartProjectWithConfig(scanResult *scanner.ScanResult, cfg projects.ProjectConfig) (string, error) {
+	if err := a.preparePublishing(&cfg); err != nil {
+		return "", err
+	}
+	projectID, err := projects.RegisterProjectWithConfig(scanResult, cfg)
 	if err != nil {
 		return "", err
 	}
 
-	go func() {
-		if err := a.StartProject(projectID); err != nil {
-			// Surface launch failures to the UI; otherwise the card would be
-			// stuck in "launching" with no feedback.
-			wailsRuntime.EventsEmit(a.ctx, "process-exit", map[string]interface{}{
-				"projectID": projectID,
-				"code":      -1,
-				"reason":    err.Error(),
-			})
-		}
-	}()
+	if err := a.StartProject(projectID); err != nil {
+		// Surface launch failures to the UI; otherwise the card would be
+		// stuck in "launching" with no feedback.
+		wailsRuntime.EventsEmit(a.appContext(), "process-exit", map[string]interface{}{
+			"projectID": projectID,
+			"code":      -1,
+			"reason":    err.Error(),
+		})
+	}
 
 	return projectID, nil
 }
 
 func (a *App) SaveDefaultSettings(cfg core.AppConfig) error {
 	return core.SaveConfig(&cfg)
+}
+
+func (a *App) ConnectFrontend(projectID string, cfg projects.FrontendConfig) error {
+	if err := cfg.NormalizeAndValidate(); err != nil {
+		return err
+	}
+	if p, err := projects.SnapshotProject(projectID); err == nil && reflect.DeepEqual(p.Config.Frontend, &cfg) {
+		return nil
+	}
+	a.cancelFrontendSync(projectID)
+	return projects.SetProjectFrontend(projectID, &cfg)
+}
+
+func (a *App) DisconnectFrontend(projectID string) error {
+	a.cancelFrontendSync(projectID)
+	return projects.SetProjectFrontend(projectID, nil)
+}
+
+// RemoveProjectPublishingResources explicitly deletes only Cloudflare
+// resources provisioned by this project. Stopping a project and removing its
+// local registration never perform this remote deletion implicitly.
+func (a *App) RemoveProjectPublishingResources(projectID string) error {
+	admission, err := projects.AcquireProjectAdmission(projectID, "publishing resource removal")
+	if err != nil {
+		return err
+	}
+	defer admission.Release()
+	p, err := projects.SnapshotProject(projectID)
+	if err != nil {
+		return err
+	}
+	pub := p.Config.Publishing
+	if !pub.OwnedTunnel && !pub.OwnedDNS {
+		return fmt.Errorf("this project has no Cloudflare resources owned by LocalCloud")
+	}
+	if p.ProcessStatus != "stopped" && p.ProcessStatus != "idle" {
+		return fmt.Errorf("stop the project before removing named tunnel resources")
+	}
+	if pub.OwnedTunnel && (pub.TunnelID == "" || pub.AccountID == "") {
+		return fmt.Errorf("owned tunnel metadata is incomplete; refusing remote cleanup")
+	}
+	if pub.OwnedDNS && (pub.DNSRecordID == "" || pub.ZoneID == "") {
+		return fmt.Errorf("owned DNS metadata is incomplete; refusing remote cleanup")
+	}
+	if pub.ConnectionID == "" {
+		return fmt.Errorf("Cloudflare connection is missing; reconnect it before cleanup")
+	}
+	token, err := keyring.GetSecret("provider.cloudflare", pub.ConnectionID)
+	if err != nil || token == "" {
+		// Older projects used the unscoped service name. Keep this read-only
+		// migration path while all new connections use provider.cloudflare.
+		token, err = keyring.GetSecret("cloudflare", pub.ConnectionID)
+	}
+	if err != nil || token == "" {
+		if err != nil {
+			return fmt.Errorf("Cloudflare connection unavailable: %w", err)
+		}
+		return fmt.Errorf("Cloudflare connection credential is empty")
+	}
+
+	// Ensure a connector that raced with the stop path is gone before remote
+	// deletion. The manager is keyed by project and generation-safe cleanup
+	// prevents an older worker from removing a replacement.
+	tunnel.StopTunnelForProject(projectID)
+	ctx, cancel := context.WithTimeout(a.appContext(), 30*time.Second)
+	defer cancel()
+	client := tunnel.NewCloudflareClient("", nil)
+	tunnelID, dnsID := "", ""
+	if pub.OwnedTunnel {
+		tunnelID = pub.TunnelID
+	}
+	if pub.OwnedDNS {
+		dnsID = pub.DNSRecordID
+	}
+	if err := tunnel.RemoveOwnedNamedTunnelResources(ctx, client, tunnel.NamedTunnelParams{AccountID: pub.AccountID, APIToken: token, Domain: pub.Hostname, TunnelID: pub.TunnelID, ZoneID: pub.ZoneID, DNSRecordID: pub.DNSRecordID}, pub.OwnedTunnel, pub.OwnedDNS); err != nil {
+		return err
+	}
+	if err := projects.ClearNamedTunnelResources(projectID, tunnelID, dnsID); err != nil {
+		return err
+	}
+	if pub.OwnedTunnel {
+		if err := keyring.DeleteSecret("tunnel", pub.TunnelID); err != nil {
+			return fmt.Errorf("remote resources removed but local connector credential cleanup failed: %w", err)
+		}
+	}
+	return nil
+}
+
+func (a *App) UpdateProjectSettings(projectID string, cfg projects.ProjectConfig, expectedRevision int64) error {
+	if err := a.preparePublishing(&cfg); err != nil {
+		return err
+	}
+	if err := projects.UpdateProjectSettings(projectID, cfg, expectedRevision); err != nil {
+		return err
+	}
+	a.cancelFrontendSync(projectID)
+	return nil
+}
+
+func (a *App) preparePublishing(cfg *projects.ProjectConfig) error {
+	if err := cfg.NormalizeAndValidate(); err != nil {
+		return err
+	}
+	if cfg.Publishing.Mode != projects.PublishingModeNamed {
+		return nil
+	}
+	token, err := keyring.GetSecret("provider.cloudflare", cfg.Publishing.ConnectionID)
+	if err != nil || token == "" {
+		// Read-only compatibility for projects created before provider-scoped
+		// keyring services were introduced.
+		token, err = keyring.GetSecret("cloudflare", cfg.Publishing.ConnectionID)
+	}
+	if err != nil || token == "" {
+		return fmt.Errorf("select an available Cloudflare connection")
+	}
+	ctx, cancel := context.WithTimeout(a.appContext(), 30*time.Second)
+	defer cancel()
+	account, zone, err := tunnel.NewCloudflareClient("", nil).ResolveHostname(ctx, token, cfg.Publishing.Hostname)
+	if err != nil {
+		return err
+	}
+	cfg.Publishing.AccountID = account
+	cfg.Publishing.ZoneID = zone
+	return nil
+}
+
+func (a *App) RetryPublishing(id string) error {
+	return projects.RetryPublishing(id, a.tunnelStatus)
+}
+
+// StopPublishing cancels only publication for the project, leaving services running.
+func (a *App) StopPublishing(projectID string) error {
+	return projects.StopPublishing(projectID)
+}
+
+// StartApplication launches a configured standalone service or ordered
+// frontend/backend pair and emits service-aware events.
+func (a *App) StartApplication(projectID string) error {
+	return projects.StartApplication(projectID, a.applicationCallbacks())
+}
+
+func (a *App) StopApplication(projectID string) error {
+	return projects.StopApplication(projectID)
+}
+
+func (a *App) StartService(projectID, serviceID string) error {
+	return projects.StartService(projectID, serviceID, a.applicationCallbacks())
+}
+
+func (a *App) StopService(projectID, serviceID string) error {
+	return projects.StopService(projectID, serviceID)
+}
+
+func (a *App) StartApplicationOperation(projectID string, expectedRevision int64) (*operations.OperationState, error) {
+	state, err := projects.StartApplicationOperation(projectID, expectedRevision, a.applicationCallbacks())
+	return &state, err
+}
+
+func (a *App) PublishApplicationOperation(projectID string, expectedRevision int64) (*operations.OperationState, error) {
+	state, err := projects.PublishApplicationOperation(projectID, expectedRevision, a.applicationCallbacks())
+	return &state, err
+}
+
+func (a *App) InstallConnectorOperation() (*operations.OperationState, error) {
+	state, err := projects.InstallConnectorOperation()
+	return &state, err
+}
+
+func (a *App) StartServiceOperation(projectID, serviceID string, expectedRevision int64) (*operations.OperationState, error) {
+	state, err := projects.StartServiceOperation(projectID, serviceID, expectedRevision, a.applicationCallbacks())
+	return &state, err
+}
+
+func (a *App) BuildService(projectID, serviceID string, expectedRevision int64) (*operations.OperationState, error) {
+	state, err := projects.BuildService(projectID, serviceID, expectedRevision)
+	return &state, err
+}
+
+func (a *App) StartPreview(projectID, serviceID string, expectedRevision int64) (*projects.PreviewState, error) {
+	state, err := projects.StartPreview(projectID, serviceID, expectedRevision)
+	return &state, err
+}
+
+func (a *App) StopPreview(projectID, serviceID string) error {
+	return projects.StopService(projectID, serviceID)
+}
+
+func (a *App) GetOperation(operationID string) (*operations.OperationState, error) {
+	state, err := projects.GetProjectOperation(operationID)
+	return &state, err
+}
+
+func (a *App) CancelOperation(operationID string) error {
+	return projects.CancelProjectOperation(operationID)
+}
+
+func (a *App) WriteServiceSecret(request projects.ServiceSecretWriteRequest) (*projects.ServiceSecretRecord, error) {
+	record, err := projects.SetServiceSecret(request)
+	return &record, err
+}
+
+// RegisterAndStartApplication is the application-oriented counterpart to the
+// legacy single-project registration method.
+func (a *App) RegisterAndStartApplication(scan *scanner.ApplicationScanResult, cfg projects.ProjectConfig) (string, error) {
+	var err error
+	cfg, err = projects.PrepareApplicationConfig(scan, cfg)
+	if err != nil {
+		return "", err
+	}
+	if err := a.preparePublishing(&cfg); err != nil {
+		return "", err
+	}
+	id, err := projects.RegisterApplicationWithConfig(scan, cfg)
+	if err != nil {
+		return "", err
+	}
+	if err := a.StartApplication(id); err != nil {
+		return id, err
+	}
+	return id, nil
+}
+
+func (a *App) GetServiceLogs(projectID, serviceID string) []process.LogLineEntry {
+	return process.GetServiceLogs(projectID, serviceID)
+}
+
+func (a *App) applicationCallbacks() projects.ApplicationCallbacks {
+	return projects.ApplicationCallbacks{
+		OnLog: func(projectID, serviceID string, lines []string) {
+			entries := process.GetServiceLogs(projectID, serviceID)
+			if len(entries) > len(lines) {
+				entries = entries[len(entries)-len(lines):]
+			}
+			wailsRuntime.EventsEmit(a.appContext(), "process-log", map[string]interface{}{
+				"projectID": projectID,
+				"serviceID": serviceID,
+				"lines":     lines,
+				"entries":   entries,
+			})
+		},
+		OnResource: func(projectID, serviceID string, ramMB int64, cpuPercent float64, timestamp int64) {
+			wailsRuntime.EventsEmit(a.appContext(), "service-resource-usage", map[string]interface{}{"projectID": projectID, "serviceID": serviceID, "ramMB": ramMB, "cpuPercent": cpuPercent, "timestamp": timestamp})
+			if p, err := projects.SnapshotProject(projectID); err == nil {
+				ramMB, cpuPercent = p.RamMB, p.CpuPercent
+			}
+			wailsRuntime.EventsEmit(a.appContext(), "resource-usage", map[string]interface{}{
+				"projectID":  projectID,
+				"serviceID":  serviceID,
+				"ramMB":      ramMB,
+				"cpuPercent": cpuPercent,
+				"timestamp":  timestamp,
+			})
+		},
+		OnOOM: func(projectID, serviceID string, memoryLimit int64) {
+			p, _ := projects.SnapshotProject(projectID)
+			runID := ""
+			if p != nil {
+				runID = p.RunID
+			}
+			wailsRuntime.EventsEmit(a.appContext(), "process-oom", map[string]interface{}{
+				"projectID":   projectID,
+				"serviceID":   serviceID,
+				"runID":       runID,
+				"memoryLimit": memoryLimit,
+			})
+		},
+		OnTunnelStatus: a.tunnelStatus,
+		OnLifecycle: func(projectID, serviceID, event string, data map[string]interface{}) {
+			payload := map[string]interface{}{"projectID": projectID, "serviceID": serviceID}
+			for key, value := range data {
+				payload[key] = value
+			}
+			switch event {
+			case "command-started":
+				event = "process-started"
+			case "command-exit":
+				event = "process-exit"
+			case "command-limits":
+				event = "process-limits"
+			}
+			wailsRuntime.EventsEmit(a.appContext(), event, payload)
+		},
+	}
 }

@@ -8,18 +8,92 @@ on:
     branches: [main]
 
 jobs:
-  build-linux:
+  engine-tests:
+    name: Engine Tests (Linux)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version-file: localcloud/go.mod
+
+      - name: Go Engine Tests (race detector)
+        run: |
+          cd localcloud
+          go test -race -count=1 -timeout=60s ./engine/...
+
+  frontend-checks:
+    name: Frontend Typecheck & Build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      - name: Frontend Dependencies
+        run: |
+          cd localcloud/frontend
+          npm ci
+
+      - name: Frontend Typecheck
+        run: |
+          cd localcloud/frontend
+          npm run typecheck
+
+      - name: Frontend behavior tests
+        run: |
+          cd localcloud/frontend
+          npm test
+
+      - name: Frontend Build
+        run: |
+          cd localcloud/frontend
+          npm run build
+
+      - name: Upload frontend dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: localcloud/frontend/dist
+
+  windows-cross-compile:
+    name: Windows Cross-Compile Check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: localcloud/go.mod
+
+      - name: Cross-compile process package
+        run: |
+          cd localcloud
+          GOOS=windows GOARCH=amd64 go build ./engine/process/
+
+  build-linux:
+    name: Build Linux Desktop
+    needs: [engine-tests, frontend-checks]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: localcloud/go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: localcloud/frontend/dist
 
       - name: Install system deps
         run: |
@@ -28,6 +102,11 @@ jobs:
 
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
+
+      - name: Desktop recovery tests
+        run: |
+          cd localcloud
+          go test -race -tags webkit2_41 -count=1 .
 
       - name: Build
         run: |
@@ -41,13 +120,15 @@ jobs:
           path: localcloud/build/bin/localcloud
 
   build-windows:
+    name: Build Windows Desktop
+    needs: [engine-tests, frontend-checks]
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version-file: localcloud/go.mod
 
       - uses: actions/setup-node@v4
         with:

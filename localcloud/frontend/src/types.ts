@@ -1,5 +1,11 @@
+import type { projects } from "../wailsjs/go/models";
+
 export interface ProjectState {
   projectID: string;
+  runID?: string;
+  revision: number;
+  configRevision: number;
+  deployment?: {operationID:string; deploymentID:string; url:string; status:string; error?:string};
   name: string;
   version: string;
   framework: string;
@@ -7,15 +13,29 @@ export interface ProjectState {
   tunnelURL: string;
   tunnelStatus: string;
   status: string;
+  processStatus: string;
+  healthStatus: string;
+  publishingStatus: string;
+  limitsStatus: string;
+  frontendStatus: string;
   ramMB: number;
   cpuPercent: number;
-  memoryLimitMB?: number;
-  runtime?: string;
-  scriptName?: string;
+  memoryLimitMB: number;
+  cpuCores?: number;
+  runtime: string;
+  scriptName: string;
   projectPath: string;
   devCommand: string;
   hasNode: boolean;
   hasBun: boolean;
+  needsAttention?: boolean;
+  attentionReason?: string;
+  createdAt?: any;
+  config?: projects.ProjectConfig;
+  services?: projects.ServiceState[];
+  gatewayURL?: string;
+  gatewayStatus?: string;
+  backendEndpointURL?: string;
 }
 
 export interface ScanResult {
@@ -31,6 +51,7 @@ export interface ScanResult {
 }
 
 export interface RunConfig {
+ healthStartup?: number;
   projectPath: string;
   runtime: string;
   scriptName: string;

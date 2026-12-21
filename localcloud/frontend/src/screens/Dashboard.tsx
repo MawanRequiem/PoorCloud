@@ -1,120 +1,128 @@
-import React, { useEffect, useRef } from "react";
-import { motion } from "framer-motion";
-import { Plus, Box } from "lucide-react";
-import { ProjectCard } from "../components/ProjectCard";
-import { useT } from "../i18n";
-import { animate, stagger } from "animejs";
-import type { ProjectState } from "../types";
+import { Fragment, useEffect, useState } from 'react';
+import { ChevronDown, ChevronRight, Plus, Power } from 'lucide-react';
+import { GetHostSample, GetSystemInfo } from '../../wailsjs/go/main/App';
+import type { core } from '../../wailsjs/go/models';
+import { useLang } from '../i18n';
+import type { useRecovery } from '../lib/useRecovery';
+import type { ProjectState } from '../types';
+import { ConfirmModal } from '../components/ConfirmModal';
 
-interface DashboardProps {
+interface Props {
+  recovery: ReturnType<typeof useRecovery>;
   sidebarOpen: boolean;
   projects: ProjectState[];
   onSelectProject: (projectID: string) => void;
-  onStart: (projectID: string) => void;
+  onStart: (projectID: string) => Promise<void>;
   onStop: (projectID: string) => void;
+  onStopBatch: (ids: string[]) => Promise<void>;
   onRemove: (projectID: string) => void;
-  onUpdated: () => void;
   onAddProject: () => void;
+  onLogs: (projectID: string, serviceID?: string) => void;
 }
 
-export const Dashboard: React.FC<DashboardProps> = ({
-  sidebarOpen,
-  projects,
-  onSelectProject,
-  onStart,
-  onStop,
-  onRemove,
-  onUpdated,
-  onAddProject,
-}) => {
-  const t = useT();
-  const rootRef = useRef<HTMLDivElement>(null);
-  const prevCount = useRef(0);
+const button = 'panel-button';
+const toggle = (old: ReadonlySet<string>, id: string) => { const next = new Set(old); if (!next.delete(id)) next.add(id); return next; };
+const amount = (v?: number) => Number.isFinite(v) && v! > 0 ? String(v) : '—';
 
-  // Anime.js v4: staggered entrance when a card joins the grid
-  // (keyed on count so live stat refreshes never re-trigger it).
+export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, onStart, onStop, onStopBatch, onRemove, onAddProject, onLogs }: Props) {
+  const { t, lang } = useLang();
+  const text = (en: string, id: string) => lang === 'id' ? id : en;
+  const [sample, setSample] = useState<core.HostSample>();
+  const [host, setHost] = useState<core.SystemInfo>();
+  const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState(new Set<string>());
+  const [selected, setSelected] = useState(new Set<string>());
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<{ kind: 'stop' | 'remove'; ids: string[] }>();
   useEffect(() => {
-    if (projects.length === 0 || projects.length === prevCount.current) {
-      prevCount.current = projects.length;
-      return;
-    }
-    prevCount.current = projects.length;
-    const els = rootRef.current?.querySelectorAll(".project-card");
-    if (!els?.length) return;
-    const anim = animate(els, {
-      opacity: [0, 1],
-      translateY: [16, 0],
-      delay: stagger(60),
-      duration: 420,
-      ease: "outExpo",
-    });
-  }, [projects.length]);
-
-  return (
-    <div className={`flex-1 min-h-screen bg-bg text-fg transition-[margin] duration-200 ${sidebarOpen ? "ml-[220px]" : "ml-[56px]"}`}>
-      {/* Header */}
-      <div className="flex items-center justify-between px-6 py-4 border-b border-line bg-bg/80 backdrop-blur-sm sticky top-0 z-10">
-        <div>
-          <h1 className="text-lg font-bold tracking-tight text-fg">
-            LocalCloud
-          </h1>
-          <p className="text-[10px] text-muted font-mono">
-            {t.projectsManaged(projects.length)}
-          </p>
+    let active = true;
+    GetSystemInfo().then(value => { if (active) setHost(value); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      if (!document.hidden) {
+        try { const next = await GetHostSample(); if (!stopped) setSample(next); }
+        catch { if (!stopped) setSample(undefined); }
+      }
+      if (!stopped) timer = setTimeout(poll, 1500);
+    };
+    void poll();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, []);
+  const visible = projects.filter(p => p.name?.toLowerCase().includes(query.trim().toLowerCase()) || !query.trim());
+  const picked = projects.filter(p => selected.has(p.projectID));
+  const active = (p: ProjectState) => ['running', 'partial'].includes(p.processStatus || p.status);
+  const transitioning = (p: ProjectState) => ['starting', 'launching', 'stopping'].includes(p.processStatus || p.status);
+  const runnable = picked.filter(p => !active(p) && !transitioning(p));
+  const stoppable = picked.filter(p => active(p) || (p.processStatus || p.status) === 'starting' || p.status === 'launching');
+  const run = async (operation: () => Promise<void>) => { setBusy(true); try { await operation(); } finally { setBusy(false); } };
+  const state = (status?: string) => ({ running: t.statusRunning, stopped: t.statusStopped, partial: t.statusPartial, starting: t.starting, launching: t.starting, stopping: t.stopping, failed: t.statusError, error: t.statusError } as Record<string, string>)[status || ''] ?? status ?? '—';
+  const allSelected = visible.length > 0 && visible.every(p => selected.has(p.projectID));
+  return <main className={`workspace ${sidebarOpen ? 'rail-open' : ''}`}>
+    <div className="page-frame panel-page">
+      <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div><h1 className="text-2xl font-semibold">{text('Host overview', 'Ringkasan host')}</h1><p className="mt-1 text-sm text-muted">{host ? `${host.os} / ${host.arch} · ${t.projectsManaged(projects.length)}` : t.projectsManaged(projects.length)}</p></div>
+        <div className="flex flex-wrap gap-2">
+          <button className={button} onClick={onAddProject}><Plus size={16} aria-hidden />{t.addProject}</button>
+          <button className={`${button} panel-primary`} onClick={recovery.start} disabled={recovery.busy || !recovery.selected.length} aria-busy={recovery.busy}><Power size={16} aria-hidden />{recovery.busy ? t.starting : t.bringOnline}</button>
         </div>
-        <button
-          onClick={onAddProject}
-          className="flex items-center gap-2 px-4 py-2.5 bg-accent hover:bg-accent-strong active:scale-[0.98] rounded-xl text-xs font-bold font-mono text-white transition-all cursor-pointer border border-accent/20"
-        >
-          <Plus className="w-3.5 h-3.5" aria-hidden />
-          {t.addProject}
-        </button>
-      </div>
-
-      <div className="p-6">
-        {/* Empty State */}
-        {projects.length === 0 && (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex flex-col items-center justify-center py-24 text-center"
-          >
-            <div className="w-16 h-16 rounded-xl bg-accent/10 border border-accent/20 flex items-center justify-center mb-6">
-              <Box className="w-8 h-8 text-accent" aria-hidden />
-            </div>
-            <h2 className="text-lg font-bold text-fg mb-2">
-              {t.noProjectsTitle}
-            </h2>
-            <p className="text-sm text-muted font-mono mb-6 max-w-sm">
-              {t.noProjectsBody}
-            </p>
-            <button
-              onClick={onAddProject}
-              className="px-6 py-3 bg-accent hover:bg-accent-strong active:scale-[0.98] rounded-xl text-sm font-bold font-mono text-white transition-all cursor-pointer"
-            >
-              {t.addFirstProject}
-            </button>
-          </motion.div>
-        )}
-
-        {/* Project Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
-            {projects.map((project) => (
-              <ProjectCard
-                key={project.projectID}
-                project={project}
-                onStart={onStart}
-                onStop={onStop}
-                onRemove={onRemove}
-                onUpdated={onUpdated}
-                onSelect={onSelectProject}
-              />
-            ))}
+      </header>
+      <dl className="panel-capacity" aria-label={text('Host capacity', 'Kapasitas host')}>
+        <div><dt>{text('Logical CPUs', 'CPU logis')}</dt><dd>{amount(host?.cpuCores)}</dd><small className="text-muted">{typeof sample?.cpuPercent === 'number' ? `${sample.cpuPercent.toFixed(1)}% ${text('in use', 'terpakai')}` : text('CPU load unavailable', 'Beban CPU tidak tersedia')}</small></div>
+        <div><dt>{text('Detected RAM', 'RAM terdeteksi')}</dt><dd>{host?.totalRamMB ? `${host.totalRamMB} MB` : '—'}</dd><small className="text-muted">{typeof sample?.memoryAvailableMB === 'number' ? `${sample.memoryAvailableMB} MB ${text('available', 'tersedia')}` : text('Available RAM unknown', 'RAM tersedia tidak diketahui')}</small></div>
+        <div><dt>{text('Managed projects running', 'Proyek berjalan')}</dt><dd>{projects.filter(active).length} / {projects.length}</dd></div>
+      </dl>
+      <section aria-labelledby="project-table-heading">
+        <div className="my-3 flex flex-wrap items-center justify-between gap-2"><h2 id="project-table-heading" className="text-base font-semibold">{t.projectsLabel}</h2>
+          <input type="search" className="panel-input" value={query} onChange={e => setQuery(e.target.value)} placeholder={text('Filter projects…', 'Saring proyek…')} aria-label={text('Filter projects', 'Saring proyek')} />
         </div>
-
-      </div>
+        {!!picked.length && <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+          <span>{text(`${picked.length} selected`, `${picked.length} dipilih`)}</span>
+          <button className={button} disabled={busy || !runnable.length} onClick={() => void run(async () => { for (const p of runnable) await onStart(p.projectID); })}>{t.startAction}</button>
+          <button className={button} disabled={busy || !stoppable.length} onClick={() => setPending({ kind: 'stop', ids: stoppable.map(p => p.projectID) })}>{t.stopAction}</button>
+          <button className={button} onClick={() => setSelected(new Set())}>{t.clear}</button>
+        </div>}
+        <div className="panel-table-scroll" tabIndex={0} role="region" aria-label={t.projectsLabel}>
+          <table className="panel-table">
+            <thead><tr><th><input type="checkbox" aria-label={text('Select visible projects', 'Pilih proyek yang terlihat')} checked={allSelected} disabled={!visible.length} onChange={e => setSelected(old => { const next = new Set(old); for (const p of visible) e.target.checked ? next.add(p.projectID) : next.delete(p.projectID); return next; })} /></th><th>{text('Project / service', 'Proyek / layanan')}</th><th>{text('Status', 'Status')}</th><th>CPU</th><th>RAM</th><th>{text('Port / access', 'Port / akses')}</th><th>{t.recoveryLabel}</th><th>{text('Actions', 'Tindakan')}</th></tr></thead>
+            <tbody>{visible.map(p => {
+              const id = p.projectID, name = p.name || t.untitled, isOpen = expanded.has(id), status = p.processStatus || p.status, feedback = recovery.feedback[id];
+              const limits = p.config?.services;
+              const limit = limits?.length ? limits.reduce((sum, s) => sum + s.memoryMB, 0) : p.memoryLimitMB;
+              const cores = limits?.length ? limits.reduce((sum, s) => sum + s.cpuCores, 0) : p.cpuCores;
+              const running = active(p);
+              return <Fragment key={id}>
+                <tr><td><input type="checkbox" checked={selected.has(id)} aria-label={text(`Select ${name} for batch actions`, `Pilih ${name} untuk tindakan massal`)} onChange={() => setSelected(old => toggle(old, id))} /></td>
+                  <th scope="row"><div className="flex items-center gap-1">{!!p.services?.length && <button className="panel-icon" aria-label={text(`${isOpen ? 'Collapse' : 'Expand'} ${name}`, `${isOpen ? 'Tutup' : 'Buka'} ${name}`)} aria-expanded={isOpen} onClick={() => setExpanded(old => toggle(old, id))}>{isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>}<button className="panel-link" onClick={() => onSelectProject(id)}>{name}</button></div>{feedback && <p className={`text-xs ${feedback.error ? 'text-bad-fg' : 'text-muted'}`} role="status">{feedback.message || t.recoveryRequested}</p>}{p.needsAttention && <p className="text-xs text-warn-fg">{p.attentionReason || t.projectNeedsAttention}</p>}</th>
+                  <td className={status === 'partial' ? 'text-warn-fg' : ['failed', 'error'].includes(status) ? 'text-bad-fg' : running ? 'text-ok-fg' : 'text-muted'}>{state(status)}{running && p.healthStatus === 'unhealthy' && <small className="block text-bad-fg">{t.serverNoResponse}</small>}</td>
+                  <td className="font-mono">{running && p.cpuPercent > 0 ? `${p.cpuPercent.toFixed(1)}%` : '—'}<small className="block text-muted">{amount(cores)} {text('core cap', 'batas inti')}</small></td>
+                  <td className="font-mono">{running ? amount(p.ramMB) : '—'} / {amount(limit)} MB</td>
+                  <td><span className="font-mono">{amount(p.port)}</span><small className="block text-muted">{p.tunnelStatus === 'CONNECTED' ? t.tunnelConnected : p.config?.publishing?.mode === 'off' ? t.localOnly : p.tunnelStatus === 'FAILED' ? t.tunnelFailed : p.tunnelStatus ? p.tunnelStatus.toLowerCase() : '—'}</small></td>
+                  <td><input type="checkbox" checked={recovery.selected.includes(id)} onChange={() => recovery.toggle(id)} aria-label={t.selectRecovery(name)} /></td>
+                  <td><div className="flex flex-wrap gap-1"><button className={button} disabled={busy || transitioning(p)} onClick={() => running ? onStop(id) : void onStart(id)}>{running ? t.stopAction : t.startAction}</button><button className={button} onClick={() => onLogs(id)}>{text('Logs', 'Log')}</button><button className="panel-icon" aria-label={`${t.removeProject}: ${name}`} title={t.removeProject} onClick={() => setPending({ kind: 'remove', ids: [id] })}>×</button></div></td>
+                </tr>
+                {isOpen && p.services?.map(s => {
+                  const cfg = limits?.find(c => c.serviceID === s.serviceID);
+                  return <tr key={s.serviceID} className="panel-service"><td /><th scope="row"><span className="pl-6">{s.role}</span>{s.error && <small className="block text-bad-fg">{s.error}</small>}</th><td>{state(s.status)}<small className="block text-muted">{s.health}</small></td><td className="font-mono">{amount(cfg?.cpuCores)} {text('cap', 'batas')}</td><td className="font-mono">{amount(cfg?.memoryMB)} MB {text('cap', 'batas')}</td><td className="font-mono">{amount(s.port)}</td><td /><td><button className={button} aria-label={`${s.role} ${text('logs', 'log')}`} onClick={() => onLogs(id, s.serviceID)}>{text('Logs', 'Log')}</button></td></tr>;
+                })}
+              </Fragment>;
+            })}</tbody>
+          </table>
+          {!visible.length && <p className="p-4 text-muted">{projects.length ? text('No matching projects.', 'Tidak ada proyek yang cocok.') : t.noProjectsTitle}</p>}
+        </div>
+      </section>
+      <section aria-label={t.recoveryLabel} className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
+        <span>{text(`${recovery.selected.length} saved for recovery`, `${recovery.selected.length} disimpan untuk pemulihan`)}</span>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={!!recovery.login} disabled={recovery.login === undefined} onChange={e => recovery.toggleLogin(e.target.checked)} />{t.loginRecovery}</label>
+        {recovery.error && <p role="alert" className="basis-full text-bad-fg">{recovery.error}</p>}
+      </section>
+      <ConfirmModal open={!!pending} title={pending?.kind === 'remove' ? t.removeProject : t.stopAction}
+        body={pending ? `${pending.kind === 'remove' ? text('Remove the project from PoorCloud?', 'Hapus proyek dari PoorCloud?') : t.confirmStopBody} ${projects.filter(p => pending.ids.includes(p.projectID)).map(p => p.name).join(', ')}` : ''}
+        confirmLabel={pending?.kind === 'remove' ? t.removeProject : t.stopAction} onClose={() => setPending(undefined)}
+        onConfirm={() => { if (pending?.kind === 'remove') onRemove(pending.ids[0]); else if (pending) void run(() => onStopBatch(pending.ids)); setPending(undefined); }} />
     </div>
-  );
-};
-
-export default Dashboard;
+  </main>;
+}

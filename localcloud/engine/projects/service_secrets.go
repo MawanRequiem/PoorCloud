@@ -1,0 +1,196 @@
+package projects
+
+import (
+	"fmt"
+	"maps"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/google/uuid"
+	"localcloud/engine/keyring"
+)
+
+type ServiceSecretWriteRequest struct {
+	ProjectID   string              `json:"projectID"`
+	ServiceID   string              `json:"serviceID"`
+	EnvKey      string              `json:"envKey"`
+	Value       string              `json:"value"`
+	StorageMode keyring.StorageMode `json:"storageMode"`
+}
+
+type ServiceSecretRecord struct {
+	ProjectID   string              `json:"projectID"`
+	ServiceID   string              `json:"serviceID"`
+	EnvKey      string              `json:"envKey"`
+	ReferenceID string              `json:"referenceID"`
+	StorageMode keyring.StorageMode `json:"storageMode"`
+}
+
+func serviceSecretNamespace(projectID, serviceID string) string {
+	return "localcloud-project-" + projectID + "-service-" + serviceID
+}
+
+func SetServiceSecret(request ServiceSecretWriteRequest) (ServiceSecretRecord, error) {
+	if request.ProjectID == "" || request.ServiceID == "" {
+		return ServiceSecretRecord{}, fmt.Errorf("project and service IDs are required")
+	}
+	if err := validateServiceEnvironmentKey(request.EnvKey); err != nil {
+		return ServiceSecretRecord{}, fmt.Errorf("invalid secret environment key: %w", err)
+	}
+	if request.Value == "" {
+		return ServiceSecretRecord{}, fmt.Errorf("secret value cannot be empty")
+	}
+	switch request.StorageMode {
+	case keyring.StorageModeSecure, keyring.StorageModeSession:
+	default:
+		return ServiceSecretRecord{}, fmt.Errorf("invalid secret storage mode %q", request.StorageMode)
+	}
+
+	token, err := AcquireProjectAdmission(request.ProjectID, "secret edit")
+	if err != nil {
+		return ServiceSecretRecord{}, err
+	}
+	defer token.Release()
+
+	registry.mu.RLock()
+	project := registry.projects[request.ProjectID]
+	if project == nil {
+		registry.mu.RUnlock()
+		return ServiceSecretRecord{}, fmt.Errorf("project %s not found", request.ProjectID)
+	}
+	if err := projectCanEditServiceLocked(project, request.ServiceID); err != nil {
+		registry.mu.RUnlock()
+		return ServiceSecretRecord{}, err
+	}
+	registry.mu.RUnlock()
+
+	namespace := serviceSecretNamespace(request.ProjectID, request.ServiceID)
+	referenceID := uuid.NewString()
+	var storageMode keyring.StorageMode
+	if request.StorageMode == keyring.StorageModeSession {
+		storageMode = keyring.StorageModeSession
+		err = keyring.StoreSessionSecret(namespace, referenceID, request.Value)
+	} else {
+		storageMode, err = keyring.StoreSecret(namespace, referenceID, request.Value)
+	}
+	if err != nil {
+		return ServiceSecretRecord{}, fmt.Errorf("store service secret: %w", err)
+	}
+
+	var previousReference string
+	changeErr := changeProject(request.ProjectID, func(project *Project) error {
+		for index := range project.Config.Services {
+			service := &project.Config.Services[index]
+			if service.ServiceID != request.ServiceID {
+				continue
+			}
+			if service.SecretRefs == nil {
+				service.SecretRefs = make(map[string]string)
+			}
+			previousReference = service.SecretRefs[request.EnvKey]
+			service.SecretRefs[request.EnvKey] = referenceID
+			return nil
+		}
+		return fmt.Errorf("service %s not found", request.ServiceID)
+	})
+	if changeErr != nil {
+		_ = keyring.DeleteSecret(namespace, referenceID)
+		return ServiceSecretRecord{}, changeErr
+	}
+	if previousReference != "" && previousReference != referenceID {
+		_ = keyring.DeleteSecret(namespace, previousReference)
+	}
+	return ServiceSecretRecord{
+		ProjectID: request.ProjectID, ServiceID: request.ServiceID, EnvKey: request.EnvKey,
+		ReferenceID: referenceID, StorageMode: storageMode,
+	}, nil
+}
+
+func projectCanEditServiceLocked(project *Project, serviceID string) error {
+	if project.startupDone != nil || project.stopDone != nil {
+		return fmt.Errorf("wait for the active lifecycle operation before changing service secrets")
+	}
+	if run := project.serviceRuns[serviceID]; run != nil && (run.status == "running" || run.status == "starting" || run.stopping) {
+		return fmt.Errorf("stop service %s before changing its secrets", serviceID)
+	}
+	return nil
+}
+
+type ResolvedServiceSecrets struct {
+	Env          map[string]string
+	RedactValues []string
+}
+
+func ResolveServiceSecrets(projectID string, service ServiceConfig) (ResolvedServiceSecrets, error) {
+	result := ResolvedServiceSecrets{Env: make(map[string]string, len(service.SecretRefs))}
+	if len(service.SecretRefs) == 0 {
+		return result, nil
+	}
+	namespace := serviceSecretNamespace(projectID, service.ServiceID)
+	keys := make([]string, 0, len(service.SecretRefs))
+	for envKey := range service.SecretRefs {
+		keys = append(keys, envKey)
+	}
+	sort.Strings(keys)
+	for _, envKey := range keys {
+		if err := validateServiceEnvironmentKey(envKey); err != nil {
+			return ResolvedServiceSecrets{}, fmt.Errorf("service %s secret %s: %w", service.ServiceID, envKey, err)
+		}
+		reference := service.SecretRefs[envKey]
+		if _, err := uuid.Parse(reference); err != nil {
+			return ResolvedServiceSecrets{}, fmt.Errorf("service %s secret %s has an invalid reference", service.ServiceID, envKey)
+		}
+		value, _, err := keyring.GetSecretWithMode(namespace, reference)
+		if err != nil {
+			return ResolvedServiceSecrets{}, fmt.Errorf("resolve service %s secret %s: %w", service.ServiceID, envKey, err)
+		}
+		result.Env[envKey] = value
+		result.RedactValues = append(result.RedactValues, value)
+	}
+	return result, nil
+}
+
+func serviceEnvironment(projectID string, service ServiceConfig, includeSecrets bool) (map[string]string, []string, error) {
+	env := maps.Clone(service.EnvBindings)
+	if env == nil {
+		env = make(map[string]string)
+	}
+	if !includeSecrets {
+		removeKeys := make([]string, 0, len(service.SecretRefs))
+		for envKey := range service.SecretRefs {
+			removeKeys = append(removeKeys, envKey)
+		}
+		sort.Strings(removeKeys)
+		return env, removeKeys, nil
+	}
+	secrets, err := ResolveServiceSecrets(projectID, service)
+	if err != nil {
+		return nil, nil, err
+	}
+	maps.Copy(env, secrets.Env)
+	return env, secrets.RedactValues, nil
+}
+
+func authorizeServiceRoot(config ProjectConfig, service ServiceConfig) error {
+	authorized := append([]string(nil), config.AuthorizedRoots...)
+	if config.Run.ProjectPath != "" {
+		authorized = append(authorized, config.Run.ProjectPath)
+	}
+	for _, root := range authorized {
+		if pathEqualOrWithin(root, service.RootDir) {
+			return nil
+		}
+	}
+	return fmt.Errorf("service %s root is not authorized; select its folder explicitly", service.ServiceID)
+}
+
+func pathEqualOrWithin(root, candidate string) bool {
+	root = strings.TrimSpace(root)
+	candidate = strings.TrimSpace(candidate)
+	if root == "" || candidate == "" {
+		return false
+	}
+	relative, err := filepath.Rel(root, candidate)
+	return err == nil && (relative == "." || filepath.IsLocal(relative))
+}

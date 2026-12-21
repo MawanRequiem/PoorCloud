@@ -61,21 +61,19 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({ type, limit, proje
   }, [type, projectID]);
 
   const isRAM = type === "ram";
-  const strokeColor = isRAM ? "#6366f1" : "#10b981";
-  const gradientId = `gradient-${type}-${projectID || "global"}`;
-  const latest = data.length > 0 ? data[data.length - 1].value.toFixed(1) : "0";
+  const latest = data.length > 0 ? data[data.length - 1].value.toFixed(1) : "—";
 
   return (
     <div
-      className="flex-1 min-w-[280px] bg-surface/60 border border-line rounded-xl p-4 flex flex-col"
+      className="flex-1 min-w-0 bg-surface border border-line rounded-2xl p-4 flex flex-col"
       role="img"
       aria-label={`${title}: ${latest} ${isRAM ? "MB" : "%"}, ${limitLabel}`}
     >
-      <div className="flex justify-between items-baseline mb-2">
-        <h3 className="text-xs font-bold text-muted uppercase tracking-wider font-mono">
+      <div className="flex flex-wrap gap-2 justify-between items-baseline mb-2">
+        <h3 className="text-sm font-medium text-muted">
           {title}
         </h3>
-        <span className="text-[10px] font-semibold text-faint font-mono">
+        <span className="text-lg font-semibold text-fg tabular-nums">
           {latest} {isRAM ? "MB" : "%"}
         </span>
       </div>
@@ -84,58 +82,51 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({ type, limit, proje
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart
             data={data}
-            margin={{ top: 10, right: 10, left: -25, bottom: 0 }}
+            margin={{ top: 20, right: 10, left: -12, bottom: 0 }}
           >
-            <defs>
-              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor={strokeColor} stopOpacity={0.4} />
-                <stop offset="95%" stopColor={strokeColor} stopOpacity={0} />
-              </linearGradient>
-            </defs>
-
             <XAxis
               dataKey="time"
               tickLine={false}
               axisLine={false}
-              tick={{ fontSize: 9, fill: "#6b7280", fontFamily: "monospace" }}
+              tick={{ fontSize: 11, fill: "var(--faint)", fontFamily: "monospace" }}
             />
             <YAxis
               tickLine={false}
               axisLine={false}
               domain={[0, (dataMax: number) => Math.max(limit * 1.2, dataMax, 10)]}
-              tick={{ fontSize: 9, fill: "#6b7280", fontFamily: "monospace" }}
+              tick={{ fontSize: 11, fill: "var(--faint)", fontFamily: "monospace" }}
             />
             <Tooltip
               contentStyle={{
-                backgroundColor: "#030712",
-                border: "1px solid #1f2937",
+                backgroundColor: "var(--raised)",
+                border: "1px solid var(--line)",
                 borderRadius: "8px",
                 fontSize: "11px",
                 fontFamily: "monospace",
-                color: "#f3f4f6",
+                color: "var(--fg)",
               }}
-              labelStyle={{ color: "#9ca3af" }}
+              labelStyle={{ color: "var(--muted)" }}
             />
 
             <Area
               type="monotone"
               dataKey="value"
-              stroke={strokeColor}
+              stroke="var(--accent)"
               strokeWidth={2}
-              fill={`url(#${gradientId})`}
+              fill="var(--accent)" fillOpacity={0.1}
               isAnimationActive={false}
             />
 
             {limit > 0 && (
               <ReferenceLine
                 y={limit}
-                stroke="#ef4444"
+                stroke="var(--bad-fg)"
                 strokeWidth={1.5}
                 strokeDasharray="4 4"
                 label={{
                   value: limitLabel,
-                  fill: "#f87171",
-                  fontSize: 8,
+                  fill: "var(--bad-fg)",
+                  fontSize: 11,
                   position: "top",
                   fontFamily: "monospace",
                 }}

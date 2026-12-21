@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	kernel32              = syscall.NewLazyDLL("kernel32.dll")
+	kernel32               = syscall.NewLazyDLL("kernel32.dll")
 	procGlobalMemoryStatus = kernel32.NewProc("GlobalMemoryStatusEx")
 )
 
@@ -32,5 +32,5 @@ func callGlobalMemoryStatusEx() int64 {
 	if ret != 0 {
 		return int64(mem.TotalPhys / 1024 / 1024)
 	}
-	return 4096
+	return 0
 }

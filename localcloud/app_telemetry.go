@@ -1,75 +1,149 @@
 package main
 
 import (
-	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
 	"localcloud/engine/core"
 	"localcloud/engine/keyring"
-	"localcloud/engine/tunnel"
-	"localcloud/engine/vercel"
+	"localcloud/engine/projects"
 )
 
-// StartEphemeralTunnel starts the free Cloudflare tunnel and emits status to frontend
-func (a *App) StartEphemeralTunnel(localPort int) error {
-	return tunnel.StartTunnel(a.ctx, localPort, func(status, url string, err error) {
-		errMsg := ""
-		if err != nil {
-			errMsg = err.Error()
-		}
-		wailsRuntime.EventsEmit(a.ctx, "tunnel-status", map[string]string{
-			"status": status,
-			"url":    url,
-			"error":  errMsg,
-		})
-	})
+type DisconnectReport struct {
+	ConnectionID     string   `json:"connectionID"`
+	AffectedProjects []string `json:"affectedProjects"`
 }
 
-// StartPermanentTunnel starts a named Cloudflare tunnel with custom CNAME
-func (a *App) StartPermanentTunnel(localPort int, domain, accountID, apiToken, tunnelName string) error {
-	cfg := tunnel.TunnelConfig{
-		LocalPort:  localPort,
-		Domain:     domain,
-		AccountID:  accountID,
-		APIToken:   apiToken,
-		TunnelName: tunnelName,
+// ConnectProvider stores a provider API token safely, generates an opaque connection ID,
+// and records connection metadata in app configuration.
+func (a *App) ConnectProvider(provider, token, persistence string) (*core.ProviderConnection, error) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider != "cloudflare" && provider != "vercel" {
+		return nil, fmt.Errorf("unsupported provider: %s (must be 'cloudflare' or 'vercel')", provider)
 	}
-	return tunnel.StartPermanentTunnel(a.ctx, cfg, func(status, url string, err error) {
-		errMsg := ""
-		if err != nil {
-			errMsg = err.Error()
+
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return nil, fmt.Errorf("token cannot be empty")
+	}
+	if len(token) > 4096 {
+		return nil, fmt.Errorf("token exceeds the maximum supported length")
+	}
+
+	connID := fmt.Sprintf("conn_%s", uuid.New().String()[:8])
+	serviceName := "provider." + provider
+
+	var mode keyring.StorageMode
+	var err error
+	if persistence == "session" {
+		err = keyring.StoreSessionSecret(serviceName, connID, token)
+		mode = keyring.StorageModeSession
+	} else {
+		mode, err = keyring.StoreSecret(serviceName, connID, token)
+		if err == nil && mode != keyring.StorageModeSecure {
+			_ = keyring.DeleteSecret(serviceName, connID)
+			return nil, fmt.Errorf("secure storage is unavailable; unlock your OS keyring or choose session-only storage in Settings")
 		}
-		wailsRuntime.EventsEmit(a.ctx, "tunnel-status", map[string]string{
-			"status": status,
-			"url":    url,
-			"error":  errMsg,
-		})
-	})
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to store credential: %w", err)
+	}
+
+	cfg, err := core.LoadConfig()
+	if err != nil {
+		// Do not silently create an empty config — this could replace corrupted data.
+		// Clean up the newly stored credential since we can't record its metadata.
+		_ = keyring.DeleteSecret(serviceName, connID)
+		return nil, fmt.Errorf("failed to load configuration: %w", err)
+	}
+
+	conn := core.ProviderConnection{
+		ConnectionID: connID,
+		Provider:     provider,
+		DisplayName:  fmt.Sprintf("%s (%s)", strings.Title(provider), mode),
+		StorageMode:  string(mode),
+		CreatedAt:    time.Now().Unix(),
+		LastValidAt:  0, // Not validated yet — requires a real provider check
+	}
+
+	cfg.Connections = append(cfg.Connections, conn)
+	if err := core.SaveConfig(cfg); err != nil {
+		// Clean up the newly stored credential so no orphan secret remains
+		_ = keyring.DeleteSecret(serviceName, connID)
+		return nil, fmt.Errorf("failed to save connection metadata: %w", err)
+	}
+
+	return &conn, nil
 }
 
-// StopTunnel stops any running tunnel
-func (a *App) StopTunnel() {
-	tunnel.StopTunnel()
-	tunnel.StopPermanentTunnel()
+// DisconnectProvider removes a provider token and metadata, and reports any projects affected.
+func (a *App) DisconnectProvider(connectionID string) (*DisconnectReport, error) {
+	connectionID = strings.TrimSpace(connectionID)
+	if connectionID == "" {
+		return nil, fmt.Errorf("connectionID cannot be empty")
+	}
+
+	cfg, err := core.LoadConfig()
+	if err != nil {
+		return nil, err
+	}
+
+	var foundProvider string
+	found := false
+	filteredConns := make([]core.ProviderConnection, 0, len(cfg.Connections))
+	for _, c := range cfg.Connections {
+		if c.ConnectionID == connectionID {
+			foundProvider = c.Provider
+			found = true
+		} else {
+			filteredConns = append(filteredConns, c)
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("provider connection %s not found", connectionID)
+	}
+
+	if foundProvider != "" {
+		if err := keyring.DeleteSecret("provider."+foundProvider, connectionID); err != nil {
+			return nil, fmt.Errorf("failed to delete credential from secure storage: %w", err)
+		}
+	}
+
+	// Identify affected projects
+	var affected []string
+	for _, p := range projects.ListProjects() {
+		isAffected := false
+		if p.Config.Publishing.ConnectionID == connectionID {
+			isAffected = true
+		}
+		if p.Config.Frontend != nil && p.Config.Frontend.ConnectionID == connectionID {
+			isAffected = true
+		}
+		if isAffected {
+			affected = append(affected, p.Name)
+		}
+	}
+
+	cfg.Connections = filteredConns
+	if err := core.SaveConfig(cfg); err != nil {
+		return nil, fmt.Errorf("failed to update config after disconnecting: %w", err)
+	}
+
+	return &DisconnectReport{
+		ConnectionID:     connectionID,
+		AffectedProjects: affected,
+	}, nil
 }
 
-// SyncVercel wraps vercel.SyncVercelEnv
-func (a *App) SyncVercel(token, projectId, teamId, envKey, value string) error {
-	return vercel.SyncVercelEnv(a.ctx, token, projectId, teamId, envKey, value)
-}
-
-// StoreCredential saves a token in the secure OS keyring
-func (a *App) StoreCredential(service, key, value string) error {
-	return keyring.StoreSecret(service, key, value)
-}
-
-// HasCredential checks if a credential exists in the keyring
-func (a *App) HasCredential(service, key string) bool {
-	_, err := keyring.GetSecret(service, key)
-	return err == nil
-}
-
-// DeleteCredential removes a token from the secure OS keyring
-func (a *App) DeleteCredential(service, key string) error {
-	return keyring.DeleteSecret(service, key)
+// ListConnections returns all stored provider connection metadata.
+func (a *App) ListConnections() []core.ProviderConnection {
+	cfg, err := core.LoadConfig()
+	if err != nil || cfg == nil {
+		return nil
+	}
+	return cfg.Connections
 }
 
 // LoadConfig reads the persisted JSON configuration
