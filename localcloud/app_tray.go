@@ -60,8 +60,9 @@ func (a *App) shutdown() {
 			a.tray.cancel()
 		}
 		a.cancelWork()
-		if err := a.stopAllProjects(); err != nil {
-			_ = core.RecordNotification("", "", "shutdown", err.Error())
+		a.tray.shutdownErr = a.stopAllProjects()
+		if a.tray.shutdownErr != nil {
+			_ = core.RecordNotification("", "", "shutdown", a.tray.shutdownErr.Error())
 		}
 		process.CleanupZombies()
 	})

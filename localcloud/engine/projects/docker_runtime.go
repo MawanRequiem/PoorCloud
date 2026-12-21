@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -121,7 +122,11 @@ type dockerRunInspection struct {
 	Path   string
 	Args   []string
 	Config struct{ Labels map[string]string }
-	State  struct {
+	Mounts []struct {
+		Type, Name, Destination, Driver string
+		RW                              bool
+	}
+	State struct {
 		Running   bool
 		OOMKilled bool
 	}
@@ -179,6 +184,19 @@ func verifyDockerRun(state dockerRunInspection, prepared dockerPrepared, cfg Ser
 		len(ports) != 1 || len(bindings) != 1 || bindings[0].HostIP != "127.0.0.1" || bindings[0].HostPort != strconv.Itoa(cfg.Port) {
 		return fmt.Errorf("Docker inspection does not match reviewed image, command, limits or loopback port")
 	}
+	if len(state.Mounts) != len(prepared.Volumes) {
+		return fmt.Errorf("Docker inspection contains unexpected volume mounts")
+	}
+	for _, mount := range prepared.Volumes {
+		if !slices.ContainsFunc(state.Mounts, func(actual struct {
+			Type, Name, Destination, Driver string
+			RW                              bool
+		}) bool {
+			return actual.Type == "volume" && actual.Driver == "local" && actual.Name == mount.Source && actual.Destination == mount.Target && actual.RW == !mount.ReadOnly
+		}) {
+			return fmt.Errorf("Docker inspection does not match reviewed volume mount")
+		}
+	}
 	return nil
 }
 
@@ -221,12 +239,64 @@ func dockerRunArgs(d *dockerRun, cfg ServiceConfig, prepared dockerPrepared, env
 	for key, value := range d.labels() {
 		args = append(args, "--label", key+"="+value)
 	}
+	for _, mount := range prepared.Volumes {
+		spec := "type=volume,source=" + mount.Source + ",target=" + mount.Target
+		if mount.ReadOnly {
+			spec += ",readonly"
+		}
+		args = append(args, "--mount", spec)
+	}
 	argv := append(slices.Clone(prepared.Entrypoint), prepared.Command...)
 	if len(argv) > 0 {
 		args = append(args, "--entrypoint", argv[0], "--", prepared.Image)
 		args = append(args, argv[1:]...)
 	}
 	return args
+}
+
+func ownedDockerVolumeName(projectID string, paths []string, source string) string {
+	hash := sha256.Sum256([]byte(projectID + "\x00" + strings.Join(paths, "\x00") + "\x00" + source))
+	return fmt.Sprintf("poorcloud-volume-%x", hash[:])
+}
+
+// Each Compose volume gets a stable project-local name. Only matching local
+// volumes may be reused; stop and project removal never remove them.
+func (run dockerRunner) prepareOwnedVolumes(ctx context.Context, d *dockerRun, volumes []DockerVolumeMount, paths []string) error {
+	for i := range volumes {
+		mount := &volumes[i]
+		name := ownedDockerVolumeName(d.ProjectID, paths, mount.Source)
+		labels := map[string]string{"io.poorcloud.project": d.ProjectID, "io.poorcloud.volume": name}
+		daemon, err := run.daemonIdentity(ctx, d.Endpoint)
+		if err != nil || daemon != d.Daemon {
+			return fmt.Errorf("Docker daemon changed before volume preparation")
+		}
+		out, err := run(ctx, "--host", d.Endpoint, "volume", "ls", "--quiet", "--filter", "name=^"+name+"$")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(string(out)) == "" {
+			args := []string{"--host", d.Endpoint, "volume", "create", "--driver", "local"}
+			for key, value := range labels {
+				args = append(args, "--label", key+"="+value)
+			}
+			if _, err := run(ctx, append(args, "--", name)...); err != nil {
+				return err
+			}
+		}
+		data, err := run(ctx, "--host", d.Endpoint, "volume", "inspect", "--", name)
+		if err != nil {
+			return err
+		}
+		var found []struct {
+			Name, Driver, Scope string
+			Labels, Options     map[string]string
+		}
+		if json.Unmarshal(data, &found) != nil || len(found) != 1 || found[0].Name != name || found[0].Driver != "local" || found[0].Scope != "local" || len(found[0].Options) != 0 || found[0].Labels["io.poorcloud.project"] != d.ProjectID || found[0].Labels["io.poorcloud.volume"] != name {
+			return fmt.Errorf("Docker volume ownership or driver mismatch; resource not modified")
+		}
+		mount.Source = name
+	}
+	return nil
 }
 
 func startDockerRun(ctx context.Context, projectID string, run *managedService, config ProjectConfig, endpoint ServiceEndpointResolution) (*dockerRun, error) {
@@ -301,6 +371,9 @@ func startDockerRun(ctx context.Context, projectID string, run *managedService, 
 			return d, fmt.Errorf("%v; Docker cleanup unverified, see Infrastructure", cause)
 		}
 		return nil, cause
+	}
+	if err := dockerRunner(dockerCommand).prepareOwnedVolumes(ctx, d, prepared.Volumes, cfg.Docker.AuthorizedComposePaths); err != nil {
+		return cleanup(err)
 	}
 	data, err := dockerCommand(ctx, dockerRunArgs(d, cfg, prepared, file.Name())...)
 	if err != nil {

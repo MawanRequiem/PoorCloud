@@ -10,6 +10,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	wailsWindows "github.com/wailsapp/wails/v2/pkg/options/windows"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"localcloud/engine/core"
 	"localcloud/engine/projects"
 )
 
@@ -61,7 +62,10 @@ func main() {
 			close(ready)
 			// Restore projects registered in a previous run as stopped.
 			if err := projects.LoadPersisted(); err != nil {
-				println("[projects] load:", err.Error())
+				_, _ = wailsRuntime.MessageDialog(ctx, wailsRuntime.MessageDialogOptions{
+					Type: wailsRuntime.ErrorDialog, Title: "Project configuration unavailable",
+					Message: err.Error() + "\nProjects are read-only. Quit before restoring a compatible projects.json backup; do not downgrade the app without restoring a matching schema.",
+				})
 			}
 			app.startTray(ctx)
 		},
@@ -85,5 +89,14 @@ func main() {
 
 	if err != nil {
 		println("Error:", err.Error())
+		return
+	}
+	app.tray.mu.Lock()
+	path, asset := app.tray.updatePath, app.tray.updateAsset
+	app.tray.mu.Unlock()
+	if path != "" {
+		if err := launchVerifiedUpdate(path, asset); err != nil {
+			_ = core.RecordNotification("", "", "update", "Could not open verified update: "+err.Error())
+		}
 	}
 }

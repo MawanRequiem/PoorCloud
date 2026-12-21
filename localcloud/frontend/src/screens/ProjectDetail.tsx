@@ -23,6 +23,7 @@ import { ResourceChart } from "../components/ResourceChart";
 import { StatusDot } from "../components/StatusDot";
 import { FrontendConnection } from "../components/FrontendConnection";
 import { PublicationControls } from "../components/PublicationControls";
+import { RuntimeSelection, runtimeChoice, useRuntimeInventory } from "../components/RuntimeSelection";
 import { BrowserOpenURL } from "../../wailsjs/runtime/runtime";
 import {
   UpdateProjectSettings,
@@ -94,6 +95,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
 }) => {
   const t = useT();
   const [activeTab, setActiveTab] = useState<DetailTab>("overview");
+  const runtimeInventory = useRuntimeInventory(activeTab === 'settings' && !!project.config?.services?.length);
   const [copied, setCopied] = useState(false);
   const [showQR, setShowQR] = useState(false);
   const [showFrontendModal, setShowFrontendModal] = useState(false);
@@ -210,6 +212,9 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [environmentDraft, setEnvironmentDraft] = useState(() => formatEnvironment(project.config?.environment));
   const [serviceEnvironments, setServiceEnvironments] = useState<Record<string,{inherit:boolean;values:string}>>({});
   const [deploymentModes, setDeploymentModes] = useState<Record<string,string>>({});
+  const [runtimeSelections, setRuntimeSelections] = useState<Record<string,projects.RuntimeSelectionConfig>>({});
+  const singleService = project.config?.services?.length === 1 ? project.config.services[0] : undefined;
+  const legacyRuntimeEditable = !hasServicePair && (!singleService || ['node','bun'].includes(singleService.runtime)) && singleService?.runtimeKind !== 'docker';
   const [environmentReview, setEnvironmentReview] = useState<{serviceID:string; rows:{key:string; sources:string[]}[]}>();
   const [environmentReviewError, setEnvironmentReviewError] = useState('');
   async function reviewEnvironment(service: projects.ServiceConfig) {
@@ -335,6 +340,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     setEnvironmentDraft(formatEnvironment(project.config?.environment));
     setServiceEnvironments({});
     setDeploymentModes({});
+    setRuntimeSelections({});
   }, [project.projectID, project.configRevision]);
 
   const isSettingsDirty =
@@ -351,7 +357,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     draftHealthStartup !== (project.config?.health?.startupSeconds || 45) ||
     JSON.stringify(draftActions) !== JSON.stringify(project.config?.urlActions ?? []) ||
     environmentDraft !== formatEnvironment(project.config?.environment) || Object.keys(serviceEnvironments).length > 0 ||
-    Object.keys(deploymentModes).length > 0;
+    Object.keys(deploymentModes).length > 0 || Object.keys(runtimeSelections).length > 0;
 
   useUnsavedNavigation(isSettingsDirty);
   draftDirty.current = isSettingsDirty;
@@ -373,6 +379,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     setEnvironmentDraft(formatEnvironment(project.config?.environment));
     setServiceEnvironments({});
     setDeploymentModes({});
+    setRuntimeSelections({});
     setSettingsError(null);
   };
 
@@ -423,8 +430,10 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
         services: project.config?.services?.map(service=>{
           const mode = deploymentModes[service.serviceID];
           const edited = serviceEnvironments[service.serviceID];
-          if (mode === undefined && !edited) return service;
+          const runtimeSelection = runtimeSelections[service.serviceID];
+          if (mode === undefined && !edited && !runtimeSelection) return service;
           const next = {...service};
+          if (runtimeSelection) next.runtimeSelection = runtimeSelection;
           if (mode !== undefined) next.previewKind = mode;
           if (edited) {
             next.envBindings = parseEnvironment(edited.values);
@@ -804,7 +813,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 <div>
                   <label htmlFor="project-Script" className="block text-xs font-medium text-muted">Dev Script</label>
                   <select id="project-Script"
-                    disabled={settingsLocked || hasServicePair}
+                    disabled={settingsLocked || !legacyRuntimeEditable}
                     value={draftScript}
                     onChange={(e) => setDraftScript(e.target.value)}
                     className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50"
@@ -822,13 +831,22 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 <div>
                   <label htmlFor="project-Runtime" className="block text-xs font-medium text-muted">Runtime</label>
                   <select id="project-Runtime"
-                    disabled={settingsLocked || hasServicePair}
+                    disabled={settingsLocked || !legacyRuntimeEditable}
                     value={draftRuntime}
-                    onChange={(e) => setDraftRuntime(e.target.value)}
+                    onChange={(e) => {
+                      setDraftRuntime(e.target.value);
+                      if (singleService) setRuntimeSelections(old => {
+                        const next = {...old};
+                        if (singleService.runtimeSelection?.source === 'managed') next[singleService.serviceID] = {source:'system'};
+                        else delete next[singleService.serviceID];
+                        return next;
+                      });
+                    }}
                     className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50"
                   >
                     <option value="node">Node.js</option>
                     <option value="bun">Bun</option>
+                    {!['node','bun'].includes(draftRuntime) && <option value={draftRuntime}>{draftRuntime}</option>}
                   </select>
                 </div>
                 <div>
@@ -932,6 +950,25 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                     {(productionMode || current === 'command') && <option value="command">Production server</option>}
                   </select>
                 </label>;
+              })}
+            </section>}
+
+            {project.config?.services?.some(service => service.runtimeKind !== 'docker' && service.runtime && service.runtime !== 'custom') && <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Service runtimes</h3><button type="button" className="panel-button" onClick={runtimeInventory.refresh}>Refresh runtimes</button></div>
+              <p className="text-muted">Select an installed version for each service. Changes apply to the next build or launch.</p>
+              {project.config.services.map(service => {
+                const draft = runtimeSelections[service.serviceID];
+                const selection = {...service,runtime:singleService && legacyRuntimeEditable ? draftRuntime : service.runtime,runtimeSelection:draft ?? service.runtimeSelection};
+                return <div key={service.serviceID}>
+                  <RuntimeSelection service={selection} inventory={runtimeInventory} disabled={settingsLocked || settingsSaving} onChange={value => setRuntimeSelections(old => {
+                    const next = {...old};
+                    const previous = service.runtimeSelection;
+                    if (value.source === (previous?.source ?? 'system') && value.catalogID === previous?.catalogID) delete next[service.serviceID];
+                    else next[service.serviceID] = value;
+                    return next;
+                  })}/>
+                  {draft && <p className="text-muted">Will use: {runtimeChoice(selection,runtimeInventory).label}</p>}
+                </div>;
               })}
             </section>}
 
@@ -1082,7 +1119,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 finally { setSettingsSaving(false); }
               }}>Review saved Docker configuration</button>
               {currentDockerReview && <div className="space-y-2" aria-live="polite">
-                {currentDockerReview.rows.map(row=><div key={row.serviceID}><p>{row.serviceID}</p><p className="break-all font-mono">{row.image}</p><p className="break-all font-mono">{JSON.stringify(row.argv)}</p></div>)}
+                {currentDockerReview.rows.map(row=><div key={row.serviceID}><p>{row.serviceID}</p><p className="break-all font-mono">{row.image}</p><p className="break-all font-mono">{JSON.stringify(row.argv)}</p>{row.volumes?.map(volume=><p key={volume.target} className="break-all text-muted">Named volume {volume.source} to {volume.target} ({volume.readOnly?'read-only':'read/write'})</p>)}</div>)}
+                <p className="text-muted">Named volume data is preserved on stop and project removal.</p>
                 <button type="button" className="panel-button panel-primary" disabled={settingsLocked||settingsSaving||isSettingsDirty} onClick={async()=>{
                   setSettingsError(null); setSettingsSaving(true);
                   try {

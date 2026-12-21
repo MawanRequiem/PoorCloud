@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"localcloud/engine/core"
 	"localcloud/engine/process"
@@ -16,6 +18,42 @@ func (a *App) GetSystemInfo() core.SystemInfo {
 func (a *App) CheckUpdates() (core.UpdateState, error) { return core.CheckUpdates(a.appContext()) }
 func (a *App) DownloadUpdate(version, name string) (string, error) {
 	return core.DownloadUpdate(a.appContext(), version, name)
+}
+
+// InstallDownloadedUpdate requires native confirmation before stopping workloads.
+func (a *App) InstallDownloadedUpdate(version, name string) error {
+	if a.ctx == nil || a.tray.quitting.Load() || !a.tray.quitDialog.CompareAndSwap(false, true) {
+		return fmt.Errorf("desktop is unavailable or already closing")
+	}
+	defer a.tray.quitDialog.Store(false)
+	path, asset, err := core.VerifyDownloadedUpdate(a.appContext(), version, name)
+	if err != nil {
+		return err
+	}
+	answer, err := wailsRuntime.MessageDialog(a.appContext(), wailsRuntime.MessageDialogOptions{
+		Type: wailsRuntime.QuestionDialog, Title: "Install verified update?",
+		Message: "PoorCloud will quit and stop its local workloads before opening " + name + ". Continue?", Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No",
+	})
+	if err != nil {
+		return err
+	}
+	if answer != "Yes" {
+		return fmt.Errorf("installation cancelled")
+	}
+	if !a.tray.quitting.CompareAndSwap(false, true) {
+		return fmt.Errorf("desktop is already closing")
+	}
+	a.shutdown()
+	if a.tray.shutdownErr == nil {
+		a.tray.mu.Lock()
+		a.tray.updatePath, a.tray.updateAsset = path, asset
+		a.tray.mu.Unlock()
+	} else {
+		_, _ = wailsRuntime.MessageDialog(a.appContext(), wailsRuntime.MessageDialogOptions{Type: wailsRuntime.ErrorDialog, Title: "Update not launched", Message: "Workload cleanup was not confirmed. The verified download is retained. " + a.tray.shutdownErr.Error()})
+	}
+	a.tray.quitReady.Store(true)
+	wailsRuntime.Quit(a.appContext())
+	return nil
 }
 
 func (a *App) GetServiceHistory(projectID, serviceID string) ([]core.ServiceDayRollup, error) {

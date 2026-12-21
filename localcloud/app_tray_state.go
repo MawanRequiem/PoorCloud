@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+
+	"localcloud/engine/core"
 )
 
 const (
@@ -17,16 +19,19 @@ const (
 var trayActions = []string{"Open", "Bring online", "Stop all projects", "Settings", "Quit"}
 
 type desktopTray struct {
-	mu         sync.Mutex
-	available  bool
-	hidden     bool
-	quitting   atomic.Bool
-	quitReady  atomic.Bool
-	quitDialog atomic.Bool
-	shutdown   sync.Once
-	cancel     context.CancelFunc
-	workMu     sync.Mutex
-	workCancel context.CancelFunc
+	mu          sync.Mutex
+	available   bool
+	hidden      bool
+	quitting    atomic.Bool
+	quitReady   atomic.Bool
+	quitDialog  atomic.Bool
+	shutdown    sync.Once
+	shutdownErr error
+	updatePath  string
+	updateAsset core.ReleaseAsset
+	cancel      context.CancelFunc
+	workMu      sync.Mutex
+	workCancel  context.CancelFunc
 }
 
 func (t *desktopTray) cancelWork() {

@@ -138,8 +138,44 @@ func DownloadUpdate(ctx context.Context, version, name string) (string, error) {
 	return "", fmt.Errorf("asset not in signed release")
 }
 
+// VerifyDownloadedUpdate binds installation to the signed metadata checked before consent.
+func VerifyDownloadedUpdate(ctx context.Context, version, name string) (string, ReleaseAsset, error) {
+	state, err := CheckUpdates(ctx)
+	if err != nil {
+		return "", ReleaseAsset{}, err
+	}
+	return reviewedUpdateFile(state, version, name)
+}
+
+func reviewedUpdateFile(state UpdateState, version, name string) (string, ReleaseAsset, error) {
+	if state.PackageManaged {
+		return "", ReleaseAsset{}, fmt.Errorf("update through your Linux package manager")
+	}
+	if state.Manifest == nil || state.Manifest.Version != version || !newerRelease(version, state.Installed) {
+		return "", ReleaseAsset{}, fmt.Errorf("release changed; review again")
+	}
+	if runtime.GOOS == "windows" && !strings.HasSuffix(name, "-installer.exe") || runtime.GOOS == "linux" && !strings.HasSuffix(name, ".AppImage") || runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		return "", ReleaseAsset{}, fmt.Errorf("select a compatible installer; portable archives must be extracted manually")
+	}
+	for _, asset := range state.Manifest.Assets {
+		if asset.Name != name {
+			continue
+		}
+		dir, err := GetStorageDir()
+		if err != nil {
+			return "", ReleaseAsset{}, err
+		}
+		file := filepath.Join(dir, "updates", version, name)
+		if err := asset.VerifyFile(file); err != nil {
+			return "", ReleaseAsset{}, err
+		}
+		return file, asset, nil
+	}
+	return "", ReleaseAsset{}, fmt.Errorf("asset not in signed release")
+}
+
 func publishReleaseAsset(staged, target string, asset ReleaseAsset) error {
-	if err := verifyReleaseAsset(staged, asset); err != nil {
+	if err := asset.VerifyFile(staged); err != nil {
 		return err
 	}
 	if runtime.GOOS == "linux" && strings.HasSuffix(asset.Name, ".AppImage") {
@@ -198,7 +234,9 @@ func verifyReleaseManifest(public ed25519.PublicKey, body, signature []byte) (Re
 	}
 	return manifest, nil
 }
-func verifyReleaseAsset(path string, asset ReleaseAsset) error {
+
+// VerifyFile checks a local file against trusted release metadata.
+func (asset ReleaseAsset) VerifyFile(path string) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err

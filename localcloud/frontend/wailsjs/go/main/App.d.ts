@@ -40,6 +40,8 @@ export function CreateVaultSecret(arg1:string,arg2:string,arg3:keyring.StorageMo
 
 export function DeployFrontend(arg1:string,arg2:string):Promise<vercel.SyncResult>;
 
+export function DiscardDockerReview(arg1:string):Promise<void>;
+
 export function DisconnectFrontend(arg1:string):Promise<void>;
 
 export function DisconnectProvider(arg1:string):Promise<main.DisconnectReport>;
@@ -47,6 +49,8 @@ export function DisconnectProvider(arg1:string):Promise<main.DisconnectReport>;
 export function DismissDeploymentTombstone(arg1:string):Promise<void>;
 
 export function DockerContainerAction(arg1:projects.DockerObject,arg2:string):Promise<void>;
+
+export function DockerResourceAction(arg1:projects.DockerObject,arg2:string):Promise<void>;
 
 export function DownloadBunPortable(arg1:string):Promise<string>;
 
@@ -75,6 +79,8 @@ export function GetSystemInfo():Promise<core.SystemInfo>;
 export function InstallCloudflared():Promise<string>;
 
 export function InstallConnectorOperation():Promise<operations.OperationState>;
+
+export function InstallDownloadedUpdate(arg1:string,arg2:string):Promise<void>;
 
 export function InstallRuntime(arg1:string):Promise<operations.OperationState>;
 
@@ -109,6 +115,8 @@ export function MarkNotificationsRead():Promise<void>;
 export function PickComposeImport():Promise<string>;
 
 export function PickDirectory():Promise<string>;
+
+export function PickDockerBuild(arg1:string):Promise<projects.DockerActionReview>;
 
 export function PickEnvironmentImport():Promise<Record<string, string>>;
 
@@ -148,6 +156,10 @@ export function RetryPublishing(arg1:string):Promise<void>;
 
 export function ReviewComposeImport(arg1:string,arg2:Array<projects.ServiceConfig>):Promise<Array<projects.DockerReview>>;
 
+export function ReviewDockerCreate(arg1:string,arg2:string):Promise<projects.DockerActionReview>;
+
+export function ReviewDockerPull(arg1:string):Promise<projects.DockerActionReview>;
+
 export function ReviewProjectDocker(arg1:string,arg2:number):Promise<Array<projects.DockerReview>>;
 
 export function RevokeVaultSecret(arg1:string,arg2:projects.VaultConsumer):Promise<void>;
@@ -177,6 +189,8 @@ export function SetLoginEnabled(arg1:boolean):Promise<void>;
 export function StartApplication(arg1:string):Promise<void>;
 
 export function StartApplicationOperation(arg1:string,arg2:number):Promise<operations.OperationState>;
+
+export function StartDockerOperation(arg1:string):Promise<operations.OperationState>;
 
 export function StartPreview(arg1:string,arg2:string,arg3:number):Promise<projects.PreviewState>;
 

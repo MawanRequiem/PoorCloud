@@ -29,15 +29,16 @@ import {
   InstallConnectorOperation,
   GetOperation,
   CancelOperation,
-  DownloadBunPortable,
   CheckUpdates,
   DownloadUpdate,
+  InstallDownloadedUpdate,
 } from "../../wailsjs/go/main/App";
 import { BrowserOpenURL } from "../../wailsjs/runtime/runtime";
 import { useLang, useT } from "../i18n";
 import { useTheme, type Theme } from "../theme";
 import type { core } from "../../wailsjs/go/models";
 import type { ProjectState } from "../types";
+import { RuntimeInventory } from "../components/RuntimeInventory";
 
 interface SettingsProps {
   sidebarOpen: boolean;
@@ -46,7 +47,7 @@ interface SettingsProps {
   discoveredUpdate?: core.UpdateState;
 }
 
-type TabKey = "general" | "defaults" | "connections" | "diagnostics";
+type TabKey = "general" | "defaults" | "connections" | "runtimes" | "diagnostics";
 
 const defaultHostProtection: core.HostProtection = {
   mode: "warn", cpuHeadroom: 0, memoryHeadroomMB: 0, cpuWarningPercent: 0, memoryWarningPercent: 0,
@@ -105,6 +106,14 @@ export const Settings: React.FC<SettingsProps> = ({
   const releaseNotesURL = updateState?.manifest ? `${REPO_URL}/releases/tag/${encodeURIComponent(updateState.manifest.version)}` : undefined;
   const [updateBusy,setUpdateBusy] = useState(false);
   const [updateMessage,setUpdateMessage] = useState("");
+  const [downloadedUpdate,setDownloadedUpdate] = useState<{version:string;name:string}>();
+  const installUpdate = async () => {
+    if (!downloadedUpdate) return;
+    setUpdateBusy(true);
+    try { await InstallDownloadedUpdate(downloadedUpdate.version,downloadedUpdate.name); }
+    catch(err) { setUpdateMessage(String(err)); }
+    finally { setUpdateBusy(false); }
+  };
   const checkUpdates = async () => {
     setUpdateBusy(true);setUpdateMessage("");
     try{setManualUpdate(await CheckUpdates());}catch(err){setManualUpdate(null);setUpdateMessage(String(err));}finally{setUpdateBusy(false);}
@@ -112,7 +121,9 @@ export const Settings: React.FC<SettingsProps> = ({
   const downloadUpdate = async (name:string) => {
     if(!updateState?.manifest)return;
     setUpdateBusy(true);setUpdateMessage("");
-    try{const path=await DownloadUpdate(updateState.manifest.version,name);setUpdateMessage(`Verified download: ${path}. Quit PoorCloud before installing manually.`);}catch(err){setUpdateMessage(String(err));}finally{setUpdateBusy(false);}
+    const version=updateState.manifest.version;
+    setDownloadedUpdate(undefined);
+    try{const path=await DownloadUpdate(version,name);setDownloadedUpdate({version,name});setUpdateMessage(`Verified download: ${path}. Installation requires confirmation. Portable archives must be extracted manually.`);}catch(err){setUpdateMessage(String(err));}finally{setUpdateBusy(false);}
   };
   const [savedProtection, setSavedProtection] = useState<core.HostProtection>();
   const [protection, setProtection] = useState(defaultHostProtection);
@@ -327,7 +338,6 @@ export const Settings: React.FC<SettingsProps> = ({
   const [cloudflaredDraftPath, setCloudflaredDraftPath] = useState("");
   const [installingCf, setInstallingCf] = useState(false);
   const [connectorOperation, setConnectorOperation] = useState(() => sessionStorage.getItem("poorcloud.connector-install") || "");
-  const [installingBun, setInstallingBun] = useState(false);
   const [toolMsg, setToolMsg] = useState<{ text: string; ok: boolean } | null>(null);
 
   const loadDiagnostics = async () => {
@@ -435,19 +445,6 @@ export const Settings: React.FC<SettingsProps> = ({
     return () => { disposed = true; clearTimeout(timer); };
   }, [connectorOperation]);
 
-  const handleInstallBun = async () => {
-    setInstallingBun(true);
-    setToolMsg(null);
-    try {
-      await DownloadBunPortable("");
-      setToolMsg({ text: "Bun portable successfully downloaded.", ok: true });
-      await loadDiagnostics();
-    } catch (err: any) {
-      setToolMsg({ text: err?.message || String(err), ok: false });
-    } finally {
-      setInstallingBun(false);
-    }
-  };
 
   const isDirty = isGeneralDirty || isDefaultsDirty || protectionDirty || globalEnvironment !== savedEnvironment;
 
@@ -466,6 +463,7 @@ export const Settings: React.FC<SettingsProps> = ({
     { key: "general", name: t.settingsGeneral, icon: Monitor, dirty: isGeneralDirty },
     { key: "defaults", name: t.settingsDefaults, icon: Layers, dirty: isDefaultsDirty || protectionDirty },
     { key: "connections", name: t.settingsConnections, icon: Key, dirty: false },
+    { key: "runtimes", name: text("Runtimes", "Runtime"), icon: Cpu, dirty: false },
     { key: "diagnostics", name: t.settingsDiagnostics, icon: Terminal, dirty: false },
   ] as const;
 
@@ -501,6 +499,7 @@ export const Settings: React.FC<SettingsProps> = ({
             ))}
           </nav>
           <div className="min-w-0 space-y-4">
+        {activeTab === "runtimes" && <RuntimeInventory projects={projects} />}
         {/* TAB 1: GENERAL */}
         {activeTab === "general" && (
           <div className="space-y-4">
@@ -1024,24 +1023,7 @@ export const Settings: React.FC<SettingsProps> = ({
               </div>
             </div>
 
-            {/* Bun Portable Tool */}
-            <div className="rounded-2xl border border-line bg-surface p-5 space-y-3 text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <span className="font-semibold text-fg">Bun Portable Runtime</span>
-                  <p className="text-xs text-muted">Fast JavaScript runtime fallback for systems without Node</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleInstallBun}
-                  disabled={installingBun}
-                  className="flex items-center gap-1.5 rounded-lg border border-accent/30 bg-accent/10 px-3 h-10 text-[13px] text-accent hover:bg-accent/20 font-semibold"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {installingBun ? "Downloading…" : "Download Bun Portable"}
-                </button>
-              </div>
-            </div>
+            <button type="button" className="panel-button" onClick={() => setActiveTab("runtimes")}>Manage runtime versions</button>
 
             <section className="rounded-xl border border-line bg-surface p-5 space-y-3">
               <h3 className="font-semibold">Signed updates</h3>
@@ -1051,6 +1033,7 @@ export const Settings: React.FC<SettingsProps> = ({
               }}/>Check for signed updates at startup</label>
               <button type="button" className="panel-button" disabled={updateBusy} onClick={()=>void checkUpdates()}>{updateBusy?'Checking…':'Check for updates'}</button>
               {updateState&&<div className="space-y-2"><p>Installed: {updateState.installed}</p>{updateState.manifest?<p>Verified release: {updateState.manifest.version}</p>:<p>No newer signed release available.</p>}{updateState.packageManaged?<p className="text-muted">Install updates through your Linux package manager.</p>:updateState.manifest?.assets.filter(asset=>sysInfo?.os==='windows'?asset.name.endsWith('.exe')||asset.name.endsWith('.zip'):asset.name.endsWith('.AppImage')).map(asset=><button type="button" key={asset.name} className="panel-button mr-2" disabled={updateBusy} onClick={()=>void downloadUpdate(asset.name)}>Download {asset.name}</button>)}</div>}
+              {!updateState?.packageManaged && downloadedUpdate?.version === updateState?.manifest?.version && downloadedUpdate && (downloadedUpdate.name.endsWith('-installer.exe') || downloadedUpdate.name.endsWith('.AppImage')) && <button type="button" className="panel-button" disabled={updateBusy} onClick={()=>void installUpdate()}>Install verified update</button>}
               {releaseNotesURL && <a className="text-accent underline" href={releaseNotesURL} onClick={e => { e.preventDefault(); BrowserOpenURL(releaseNotesURL); }}>Read release notes</a>}
               {updateMessage&&<p className="text-muted break-all" role="status">{updateMessage}</p>}
             </section>

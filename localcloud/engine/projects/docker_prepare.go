@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -26,14 +27,22 @@ type dockerPrepared struct {
 	Endpoint, Daemon, Image, Fingerprint string
 	Command, Entrypoint                  []string
 	Environment                          map[string]string
+	Volumes                              []DockerVolumeMount `json:",omitempty"`
+}
+
+type DockerVolumeMount struct {
+	Source   string `json:"source"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"readOnly"`
 }
 
 // DockerReview exposes launch identity and argv, not environment values.
 type DockerReview struct {
-	ServiceID   string   `json:"serviceID"`
-	Image       string   `json:"image"`
-	Argv        []string `json:"argv"`
-	Fingerprint string   `json:"fingerprint"`
+	ServiceID   string              `json:"serviceID"`
+	Image       string              `json:"image"`
+	Argv        []string            `json:"argv"`
+	Fingerprint string              `json:"fingerprint"`
+	Volumes     []DockerVolumeMount `json:"volumes,omitempty"`
 }
 
 func ReviewDockerService(ctx context.Context, cfg ServiceConfig, project ProjectConfig) (DockerReview, error) {
@@ -46,7 +55,7 @@ func ReviewDockerService(ctx context.Context, cfg ServiceConfig, project Project
 	if err != nil {
 		return DockerReview{}, err
 	}
-	return DockerReview{ServiceID: cfg.ServiceID, Image: prepared.Image, Argv: append(slices.Clone(prepared.Entrypoint), prepared.Command...), Fingerprint: prepared.Fingerprint}, nil
+	return DockerReview{ServiceID: cfg.ServiceID, Image: prepared.Image, Argv: append(slices.Clone(prepared.Entrypoint), prepared.Command...), Fingerprint: prepared.Fingerprint, Volumes: prepared.Volumes}, nil
 }
 
 func prepareDockerService(ctx context.Context, cfg ServiceConfig, projectConfig ProjectConfig) (dockerPrepared, error) {
@@ -276,6 +285,17 @@ func composeSource(data []byte, cfg ServiceConfig, bindings map[string]string) (
 	for key, value := range model {
 		switch key {
 		case "services":
+		case "volumes":
+			volumes, ok := value.(map[string]any)
+			if !ok || len(volumes) > 32 {
+				return nil, errors.New("invalid Compose volumes")
+			}
+			for name, raw := range volumes {
+				fields, ok := raw.(map[string]any)
+				if !composeServiceName.MatchString(name) || raw != nil && (!ok || len(fields) != 0) {
+					return nil, errors.New("Compose volumes must be app-owned local volumes without options")
+				}
+			}
 		case "version":
 			if _, ok := value.(string); !ok {
 				return nil, errors.New("invalid Compose version")
@@ -305,6 +325,18 @@ func composeSource(data []byte, cfg ServiceConfig, bindings map[string]string) (
 					return nil, errors.New("invalid Compose image reference")
 				}
 			case "ports", "command", "entrypoint":
+			case "volumes":
+				mounts, ok := value.([]any)
+				if !ok || len(mounts) > 32 {
+					return nil, errors.New("invalid Compose volumes")
+				}
+				for _, raw := range mounts {
+					text, ok := raw.(string)
+					parts := strings.Split(text, ":")
+					if !ok || len(parts) < 2 || len(parts) > 3 || !validDockerVolumeMount(parts[0], parts[1]) || len(parts) == 3 && parts[2] != "ro" && parts[2] != "rw" {
+						return nil, errors.New("Compose volumes require named volume:container-path[:ro|rw]; host mounts are not supported")
+					}
+				}
 			case "environment":
 				env, err := composePublicEnvironment(value, cfg)
 				if err != nil {
@@ -352,7 +384,7 @@ func composeReviewModel(data []byte, cfg ServiceConfig, project ProjectConfig) (
 			if json.Unmarshal(value, &name) != nil || name != "poorcloud-review" {
 				return "", nil, nil, nil, errors.New("unexpected normalized Compose project name")
 			}
-		case "services":
+		case "services", "volumes":
 		case "networks":
 			var networks map[string]map[string]json.RawMessage
 			if json.Unmarshal(value, &networks) != nil || len(networks) != 1 || networks["default"] == nil {
@@ -417,6 +449,9 @@ func composeReviewModel(data []byte, cfg ServiceConfig, project ProjectConfig) (
 				}
 			case "ports":
 				valid = composeReviewPorts(value, declared)
+			case "volumes":
+				_, err := normalizedDockerVolumes(model["volumes"], value)
+				valid = err == nil
 			case "networks":
 				var network map[string]json.RawMessage
 				valid = json.Unmarshal(value, &network) == nil && len(network) == 1 && string(network["default"]) == "null"
@@ -439,6 +474,53 @@ func composeReviewModel(data []byte, cfg ServiceConfig, project ProjectConfig) (
 		}
 	}
 	return image, command, entrypoint, environment, nil
+}
+
+func validDockerVolumeMount(source, target string) bool {
+	return composeServiceName.MatchString(source) && strings.HasPrefix(target, "/") && target != "/" && path.Clean(target) == target && len(target) <= 512 && !strings.ContainsAny(target, ",:\\\"\x00\r\n")
+}
+
+func normalizedDockerVolumes(definitions, mounts json.RawMessage) ([]DockerVolumeMount, error) {
+	var declared map[string]map[string]json.RawMessage
+	if definitions != nil && (json.Unmarshal(definitions, &declared) != nil || len(declared) > 32) {
+		return nil, errors.New("invalid normalized Docker volumes")
+	}
+	for name, fields := range declared {
+		if !composeServiceName.MatchString(name) || len(fields) != 1 || string(fields["name"]) != `"poorcloud-review_`+name+`"` {
+			return nil, errors.New("external or customized Docker volumes are unsupported")
+		}
+	}
+	var raw []map[string]json.RawMessage
+	if mounts != nil && (json.Unmarshal(mounts, &raw) != nil || len(raw) > 32) {
+		return nil, errors.New("invalid normalized volume mounts")
+	}
+	var result []DockerVolumeMount
+	seen := map[string]bool{}
+	for _, fields := range raw {
+		var m DockerVolumeMount
+		if string(fields["type"]) != `"volume"` || json.Unmarshal(fields["source"], &m.Source) != nil || json.Unmarshal(fields["target"], &m.Target) != nil || declared[m.Source] == nil || !validDockerVolumeMount(m.Source, m.Target) || seen[m.Target] {
+			return nil, errors.New("invalid named volume mount")
+		}
+		for key, value := range fields {
+			switch key {
+			case "type", "source", "target":
+			case "read_only":
+				if json.Unmarshal(value, &m.ReadOnly) != nil {
+					return nil, errors.New("invalid volume access mode")
+				}
+			case "volume":
+				if string(value) != "{}" {
+					return nil, errors.New("volume options unsupported")
+				}
+			default:
+				return nil, errors.New("unsupported volume mount option")
+			}
+		}
+		seen[m.Target] = true
+		result = append(result, m)
+	}
+	slices.SortFunc(result, func(a, b DockerVolumeMount) int { return strings.Compare(a.Target, b.Target) })
+	return result, nil
 }
 
 func composeReviewPorts(value json.RawMessage, declared *ServiceConfig) bool {
@@ -577,6 +659,7 @@ func (run dockerRunner) prepareService(ctx context.Context, cfg ServiceConfig, p
 	if err != nil {
 		return result, fmt.Errorf("Compose normalization failed: %w", err)
 	}
+	normalizedData := data
 	image, command, entrypoint, environment, err := composeReviewModel(data, cfg, project)
 	if err != nil {
 		return result, err
@@ -596,8 +679,22 @@ func (run dockerRunner) prepareService(ctx context.Context, cfg ServiceConfig, p
 		return result, errors.New("Docker image inspect did not return an immutable local image identity")
 	}
 	inspected := images[0].Config
-	if len(inspected.Volumes) != 0 {
-		return result, errors.New("image declares a volume; explicit Docker persistence is not supported by image-only preparation")
+	var normalized struct {
+		Volumes  json.RawMessage
+		Services map[string]struct{ Volumes json.RawMessage }
+	}
+	// The prior policy parser has already validated the normalized service keys.
+	if err := json.Unmarshal(normalizedData, &normalized); err != nil {
+		return result, err
+	}
+	result.Volumes, err = normalizedDockerVolumes(normalized.Volumes, normalized.Services[cfg.Docker.SelectedService].Volumes)
+	if err != nil {
+		return result, err
+	}
+	for target := range inspected.Volumes {
+		if !slices.ContainsFunc(result.Volumes, func(m DockerVolumeMount) bool { return m.Target == target }) {
+			return result, errors.New("image declares a volume without an explicit named Compose volume")
+		}
 	}
 	if command == nil && entrypoint == nil {
 		command = inspected.Cmd

@@ -1218,7 +1218,18 @@ func preserveServiceSettings(previous ProjectConfig, next *ProjectConfig) error 
 		next.VercelDelivery = cloneProjectConfig(previous).VercelDelivery
 	}
 	if !reflect.DeepEqual(next.Services, previous.Services) {
-		return nil
+		// Runtime source selection is independent of the legacy run fields.
+		if len(next.Services) != 1 || len(previous.Services) != 1 {
+			return nil
+		}
+		comparison := next.Services[0]
+		comparison.RuntimeSelection = previous.Services[0].RuntimeSelection
+		comparison.PreviewKind = previous.Services[0].PreviewKind
+		comparison.EnvBindings = previous.Services[0].EnvBindings
+		comparison.InheritEnvironment = previous.Services[0].InheritEnvironment
+		if !reflect.DeepEqual(comparison, previous.Services[0]) {
+			return nil
+		}
 	}
 	if len(next.Services) > 1 {
 		if next.Run != previous.Run {
@@ -1254,7 +1265,11 @@ func preserveServiceSettings(previous ProjectConfig, next *ProjectConfig) error 
 			executable = "bun"
 		}
 		service.Runtime = ServiceRuntime(next.Run.Runtime)
-		service.DevCommand = scannerCommand(scanner.PackageServiceCommand(executable, next.Run.Framework, next.Run.ScriptName))
+		if service.Recipe != nil && service.Recipe.ID == "node-package" {
+			service.Recipe.DevScript = next.Run.ScriptName
+		} else {
+			service.DevCommand = scannerCommand(scanner.PackageServiceCommand(executable, next.Run.Framework, next.Run.ScriptName))
+		}
 	}
 	return nil
 }

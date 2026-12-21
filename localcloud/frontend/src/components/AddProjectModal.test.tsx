@@ -1,19 +1,26 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { SaveApplication, SaveComposeImport, StartApplication } from '../../wailsjs/go/main/App';
+import { ListRuntimeCandidates, ListRuntimeCatalog, SaveApplication, SaveComposeImport, ScanApplication, StartApplication } from '../../wailsjs/go/main/App';
 import { LangProvider } from '../i18n';
+import { runtimes, scanner } from '../../wailsjs/go/models';
 import { AddProjectModal } from './AddProjectModal';
 
 vi.mock('../../wailsjs/runtime/runtime', () => ({OnFileDrop: vi.fn(), OnFileDropOff: vi.fn()}));
 vi.mock('../../wailsjs/go/main/App', () => ({
   PickDirectory: vi.fn(async () => '/workspace'),
   PickComposeImport: vi.fn(async () => '/workspace/compose.yaml'),
-  ReviewComposeImport: vi.fn(async () => [{serviceID:'web',image:'sha256:fixture',argv:['node','server.js'],fingerprint:'reviewed'}]),
+  ReviewComposeImport: vi.fn(async () => [{serviceID:'web',image:'sha256:fixture',argv:['node','server.js'],fingerprint:'reviewed',volumes:[{source:'state',target:'/data',readOnly:false}]}]),
   SaveComposeImport: vi.fn(async () => 'docker-project'),
   ScanApplication: vi.fn(async () => ({name:'API',rootDir:'/workspace',services:[{
     serviceID:'api',rootDir:'/workspace',role:'backend',runtime:'node',port:8080,
     recipe:{id:'node-package',devScript:'dev'}, devCommand:{executable:'npm',args:['run','dev']},
   }]})),
+  ListRuntimeCandidates: vi.fn(async () => [{product:'node',version:'22.0.0',source:'system',path:'/usr/bin/node'}]),
+  ListRuntimeCatalog: vi.fn(async () => [
+    {catalogEntry:{id:'node-20',product:'node',version:'20.18.0'},available:true,installed:true},
+    {catalogEntry:{id:'go-1',product:'go',version:'1.23.1'},available:true,installed:true},
+    {catalogEntry:{id:'node-not-installed',product:'node',version:'22.0.0'},available:true,installed:false},
+  ]),
   SaveApplication: vi.fn(async () => 'p'),
   StartApplication: vi.fn(),
 }));
@@ -30,14 +37,40 @@ it('reviews manifest recipes without submitting a conflicting command or launchi
   try {
     render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
     fireEvent.click(screen.getByRole('button',{name:'Browse folders'}));
-    fireEvent.click(await screen.findByRole('button',{name:'Review configuration'}));
+    const runtime = await screen.findByLabelText('api runtime version');
+    await screen.findByRole('option',{name:'Managed Node.js 20.18.0'});
+    expect(screen.queryByRole('option',{name:/Managed Go/})).toBeNull();
+    expect((screen.getByRole('option',{name:/Managed Node.js 22.0.0/}) as HTMLOptionElement).disabled).toBe(true);
+    fireEvent.change(runtime,{target:{value:'node-20'}});
+    fireEvent.click(screen.getByRole('button',{name:'Review configuration'}));
     expect(screen.getByText('api: node-package dev')).toBeTruthy();
+    expect(screen.getByText('Runtime: Managed Node.js 20.18.0')).toBeTruthy();
     fireEvent.click(screen.getByRole('button',{name:'Save only'}));
-    await waitFor(()=>expect(SaveApplication).toHaveBeenCalledWith('/workspace',expect.objectContaining({services:[expect.objectContaining({recipe:expect.objectContaining({id:'node-package'}),devCommand:undefined})]})));
+    await waitFor(()=>expect(SaveApplication).toHaveBeenCalledWith('/workspace',expect.objectContaining({services:[expect.objectContaining({recipe:expect.objectContaining({id:'node-package'}),devCommand:undefined,runtimeSelection:expect.objectContaining({source:'managed',catalogID:'node-20'})})]})));
     expect(StartApplication).not.toHaveBeenCalled();
   } finally {
     if (original) Object.defineProperty(prototype, 'showModal', original);
     else Reflect.deleteProperty(prototype, 'showModal');
+  }
+});
+
+it('does not approve hosted PHP launch on a host without FrankenPHP support', async () => {
+  vi.mocked(ScanApplication).mockResolvedValueOnce(scanner.ApplicationScanResult.createFrom({name:'PHP',rootDir:'/workspace',services:[{serviceID:'web',rootDir:'/workspace',role:'web',runtime:'php',port:8080,recipe:{id:'php',phpDocumentRoot:'.',phpEntryPoint:'index.php'}}]}));
+  vi.mocked(ListRuntimeCandidates).mockResolvedValueOnce([runtimes.SystemCandidate.createFrom({product:'php',version:'8.5.11',path:'C:/php.exe'}),runtimes.SystemCandidate.createFrom({product:'frankenphp',version:'1.12.7',path:'C:/frankenphp.exe',probeOutput:'FrankenPHP v1.12.7 PHP 8.5.11 Caddy v2.11.7 fixture'})]);
+  vi.mocked(ListRuntimeCatalog).mockResolvedValueOnce([runtimes.RuntimeStatus.createFrom({catalogEntry:{id:'php-linux',product:'frankenphp',version:'1.12.7'},available:false,installed:false})]);
+  const previous = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype,'showModal');
+  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value(this:HTMLDialogElement){this.open=true;}});
+  try {
+    render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
+    fireEvent.click(screen.getByRole('button',{name:'Browse folders'}));
+    await screen.findByRole('option',{name:'System FrankenPHP (not detected or unsupported)'});
+    fireEvent.click(screen.getByRole('button',{name:'Review configuration'}));
+    expect((screen.getByRole('button',{name:'Approve private launch'}) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button',{name:'Save only'}) as HTMLButtonElement).disabled).toBe(false);
+    expect(StartApplication).not.toHaveBeenCalled();
+  } finally {
+    if(previous)Object.defineProperty(HTMLDialogElement.prototype,'showModal',previous);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype,'showModal');
   }
 });
 
@@ -50,6 +83,8 @@ it('saves a reviewed Compose service without launching', async () => {
     fireEvent.change(await screen.findByLabelText('Compose service'),{target:{value:'web'}});
     fireEvent.click(screen.getByRole('button',{name:'Review configuration'}));
     expect(await screen.findByText('["node","server.js"]')).toBeTruthy();
+    expect(screen.getByText('Named volume state to /data (read/write)')).toBeTruthy();
+    expect(screen.getByText('Named volume data is preserved on stop and project removal.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button',{name:'Save only'}));
     await waitFor(()=>expect(SaveComposeImport).toHaveBeenCalledWith('/workspace/compose.yaml', [expect.objectContaining({
       runtimeKind:'docker', docker:expect.objectContaining({selectedService:'web',reviewFingerprint:'reviewed'}),

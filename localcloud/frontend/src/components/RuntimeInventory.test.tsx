@@ -1,0 +1,47 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { CancelOperation, GetOperation, InstallRuntime, RemoveManagedRuntime } from '../../wailsjs/go/main/App';
+import { operations } from '../../wailsjs/go/models';
+import { LangProvider } from '../i18n';
+import type { ProjectState } from '../types';
+import { RuntimeInventory } from './RuntimeInventory';
+
+vi.mock('../../wailsjs/go/main/App',()=>({
+  ListRuntimeCandidates:vi.fn(async()=>[]),
+  ListRuntimeCatalog:vi.fn(async()=>[
+    {catalogEntry:{id:'node-active',product:'node',version:'22.0.0',os:'linux',arch:'amd64'},available:true,installed:true,inUse:true,diskSizeBytes:1048576},
+    {catalogEntry:{id:'node-old',product:'node',version:'20.18.0',os:'linux',arch:'amd64'},available:true,installed:true,inUse:false,diskSizeBytes:1048576},
+    {catalogEntry:{id:'go-1',product:'go',version:'1.23.1',os:'linux',arch:'amd64'},available:true,installed:false,inUse:false,diskSizeBytes:0},
+  ]),
+  RemoveManagedRuntime:vi.fn().mockResolvedValue(undefined),
+  InstallRuntime:vi.fn(), GetOperation:vi.fn(), CancelOperation:vi.fn().mockResolvedValue(undefined),
+}));
+
+beforeEach(()=>{sessionStorage.clear();vi.clearAllMocks();localStorage.setItem('lc-lang','en');});
+
+it('blocks leased removal and requires explicit consent for a stopped project reference',async()=>{
+  const project = {name:'Fixture',config:{services:[{serviceID:'web',runtimeSelection:{source:'managed',catalogID:'node-old'}}]}} as ProjectState;
+  render(<LangProvider><RuntimeInventory projects={[project]}/></LangProvider>);
+  expect((await screen.findByRole('button',{name:'Remove Node.js 22.0.0'}) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button',{name:'Remove Node.js 20.18.0'}));
+  const dialog = screen.getByRole('alertdialog');
+  expect(within(dialog).getByText(/Saved projects reference this version: Fixture \/ web/)).toBeTruthy();
+  expect(RemoveManagedRuntime).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole('button',{name:'Remove version'}));
+  await waitFor(()=>expect(RemoveManagedRuntime).toHaveBeenCalledWith('node-old'));
+});
+
+it('requires installation consent and recovers a cancellable operation after remount',async()=>{
+  const running = operations.OperationState.createFrom({id:'op1',runtimeCatalogID:'go-1',phase:'installing',status:'running'});
+  vi.mocked(InstallRuntime).mockResolvedValue(running);
+  vi.mocked(GetOperation).mockResolvedValue(running);
+  const view = render(<LangProvider><RuntimeInventory projects={[]}/></LangProvider>);
+  fireEvent.click(await screen.findByRole('button',{name:'Install Go 1.23.1'}));
+  expect(InstallRuntime).not.toHaveBeenCalled();
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button',{name:'Install version'}));
+  await waitFor(()=>expect(GetOperation).toHaveBeenCalledWith('op1'));
+  view.unmount();
+  render(<LangProvider><RuntimeInventory projects={[]}/></LangProvider>);
+  fireEvent.click(screen.getByRole('button',{name:'Cancel installation'}));
+  await waitFor(()=>expect(CancelOperation).toHaveBeenCalledWith('op1'));
+});

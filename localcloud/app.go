@@ -20,18 +20,20 @@ import (
 
 // App struct
 type App struct {
-	ctx            context.Context
-	cancelWork     context.CancelFunc
-	syncMu         sync.Mutex
-	hostDialogMu   sync.Mutex
-	recoveryMu     sync.Mutex
-	recoveryCancel context.CancelFunc
-	syncs          map[string]*frontendSync
-	importRootMu   sync.Mutex
-	importRoot     string
-	importCompose  string
-	nativeAlerts   atomic.Bool
-	tray           desktopTray
+	ctx                context.Context
+	cancelWork         context.CancelFunc
+	syncMu             sync.Mutex
+	hostDialogMu       sync.Mutex
+	recoveryMu         sync.Mutex
+	recoveryCancel     context.CancelFunc
+	syncs              map[string]*frontendSync
+	importRootMu       sync.Mutex
+	importRoot         string
+	importCompose      string
+	dockerActionMu     sync.Mutex
+	dockerActionReview *projects.DockerActionReview
+	nativeAlerts       atomic.Bool
+	tray               desktopTray
 }
 
 // NewApp creates a new App application struct

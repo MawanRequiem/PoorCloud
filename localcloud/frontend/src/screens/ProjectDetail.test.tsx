@@ -14,6 +14,8 @@ vi.mock('../../wailsjs/go/main/App',()=>({
  LoadConfig:vi.fn(async () => ({environment:{app_mode:'global'}})),
  UpdateProjectSettings:vi.fn().mockResolvedValue(undefined),RemoveProject:vi.fn(),
  ScanProject:vi.fn().mockResolvedValue({scripts:{dev:'vite'}}),ListConnections:vi.fn().mockResolvedValue([]),
+ ListRuntimeCandidates:vi.fn(async()=>[{product:'node',version:'22.0.0',path:'/usr/bin/node',source:'system'}]),
+ ListRuntimeCatalog:vi.fn(async()=>[{catalogEntry:{id:'node-20',product:'node',version:'20.18.0'},available:true,installed:true}]),
 }));
 vi.mock('../../wailsjs/runtime/runtime',()=>({BrowserOpenURL:vi.fn()}));
 vi.mock('../components/ResourceChart',()=>({ResourceChart:()=>null}));
@@ -54,7 +56,7 @@ it('preserves service topology and backend delivery settings when saving',async(
 });
 
 it('saves a production mode change without changing the sibling or publishing target', async () => {
- const frontend = {serviceID:'web',role:'frontend',runtime:'node',port:5173,buildCommand:{executable:'npm',args:['run','build']},previewCommand:{executable:'npm',args:['run','start']}};
+ const frontend = {serviceID:'web',role:'frontend',runtime:'node',runtimeSelection:{source:'managed',catalogID:'node-20'},port:5173,buildCommand:{executable:'npm',args:['run','build']},previewCommand:{executable:'npm',args:['run','start']}};
  const backend = {serviceID:'api',role:'backend',runtime:'go',port:8080};
  const config = {...project.config,services:[backend,frontend],publishing:{mode:'off',target:'api'}};
  render(<View p={{...project,config} as unknown as ProjectState}/>);
@@ -63,6 +65,21 @@ it('saves a production mode change without changing the sibling or publishing ta
  fireEvent.click(screen.getByRole('button',{name:'Save Project Settings'}));
  await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalledWith('p1',expect.objectContaining({
    services:[backend,{...frontend,previewKind:'command'}],publishing:expect.objectContaining({target:'api'}),
+ }),1));
+});
+
+it('saves an explicit runtime version together with single-service run changes', async () => {
+ const service = {serviceID:'web',role:'web',runtime:'node',runtimeKind:'native',port:5173,runtimeSelection:{source:'system'}};
+ const config = {...project.config,services:[service]};
+ render(<View p={{...project,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ await screen.findByRole('option',{name:'Managed Node.js 20.18.0'});
+ fireEvent.change(screen.getByLabelText('web runtime version'),{target:{value:'node-20'}});
+ expect(screen.getByText('Will use: Managed Node.js 20.18.0')).toBeTruthy();
+ fireEvent.change(screen.getByLabelText('Port'),{target:{value:'5180'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save Project Settings'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalledWith('p1',expect.objectContaining({
+   run:expect.objectContaining({port:5180}), services:[{...service,runtimeSelection:{source:'managed',catalogID:'node-20'}}],
  }),1));
 });
 

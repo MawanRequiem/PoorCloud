@@ -136,6 +136,64 @@ func TestDockerOwnedServiceLifecycleNative(t *testing.T) {
 	}
 }
 
+func TestDockerOwnedVolumeSurvivesRemovalNative(t *testing.T) {
+	image := os.Getenv("POORCLOUD_TEST_DOCKER")
+	if image == "" {
+		t.Skip("requires local Node image")
+	}
+	r04Reset(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "compose.yaml")
+	port := r04FreePort(t)
+	command := `const fs=require('fs'),p='/tmp/poorcloud-fixture-count';const count=fs.existsSync(p)?Number(fs.readFileSync(p))+1:1;fs.writeFileSync(p,String(count));require('http').createServer((req,res)=>res.end(String(count))).listen(8080,'0.0.0.0')`
+	source := fmt.Sprintf("services:\n  web:\n    image: %q\n    entrypoint: ['node']\n    command: ['-e', %q]\n    volumes: ['data:/tmp']\nvolumes: {data: {}}\n", image, command)
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := r03Service(root, ServiceRuntimeCustom, ServiceRoleWeb, port)
+	cfg.RuntimeKind = RuntimeKindDocker
+	cfg.Docker = &DockerServiceConfig{AuthorizedComposePaths: []string{path}, SelectedService: "web", DeclaredContainerPort: 8080}
+	cfg.Health = HealthConfig{Path: "/", ExpectedStatus: 200, StartupSeconds: 5}
+	cfg.MemoryMB, cfg.CPUCores = 128, 0.5
+	id := r04Register(t, ProjectConfig{Run: processRunConfig(root), Services: []ServiceConfig{cfg}})
+	endpoint, err := dockerRunner(dockerCommand).endpoint(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	volume := ownedDockerVolumeName(id, []string{path}, "data")
+	t.Cleanup(func() {
+		_ = StopApplication(id)
+		_, _ = dockerCommand(context.Background(), "--host", endpoint, "volume", "rm", "--", volume)
+	})
+	for _, want := range []string{"1", "2"} {
+		if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+			t.Fatal(err)
+		}
+		registry.mu.RLock()
+		d := registry.projects[id].serviceRuns[cfg.ServiceID].docker
+		registry.mu.RUnlock()
+		state, err := d.inspect(t.Context())
+		if err != nil || len(state.Mounts) != 1 {
+			t.Fatalf("volume inspection: %+v %v", state.Mounts, err)
+		}
+		if endpoint != d.Endpoint || volume != state.Mounts[0].Name {
+			t.Fatal("unexpected owned volume identity")
+		}
+		if got := r04Get(t, serviceURL(cfg), http.StatusOK); got != want {
+			t.Fatalf("persisted count=%q want %q", got, want)
+		}
+		if err := StopApplication(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RemoveProject(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dockerCommand(t.Context(), "--host", endpoint, "volume", "inspect", "--", volume); err != nil {
+		t.Fatalf("project removal lost volume: %v", err)
+	}
+}
+
 func TestDockerOwnedPairGatewayNative(t *testing.T) {
 	image := os.Getenv("POORCLOUD_TEST_DOCKER")
 	if image == "" {

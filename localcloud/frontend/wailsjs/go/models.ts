@@ -814,6 +814,34 @@ export namespace projects {
 		    return a;
 		}
 	}
+	export class DockerActionReview {
+	    id: string;
+	    kind: string;
+	    image?: string;
+	    context?: string;
+	    dockerfile?: string;
+	    dockerfileSHA256?: string;
+	    daemon: string;
+	    previousImage?: string;
+	    name?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DockerActionReview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.kind = source["kind"];
+	        this.image = source["image"];
+	        this.context = source["context"];
+	        this.dockerfile = source["dockerfile"];
+	        this.dockerfileSHA256 = source["dockerfileSHA256"];
+	        this.daemon = source["daemon"];
+	        this.previousImage = source["previousImage"];
+	        this.name = source["name"];
+	    }
+	}
 	export class DockerLink {
 	    daemon: string;
 	    containerID: string;
@@ -856,11 +884,28 @@ export namespace projects {
 	        this.owned = source["owned"];
 	    }
 	}
+	export class DockerVolumeMount {
+	    source: string;
+	    target: string;
+	    readOnly: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new DockerVolumeMount(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.source = source["source"];
+	        this.target = source["target"];
+	        this.readOnly = source["readOnly"];
+	    }
+	}
 	export class DockerReview {
 	    serviceID: string;
 	    image: string;
 	    argv: string[];
 	    fingerprint: string;
+	    volumes?: DockerVolumeMount[];
 	
 	    static createFrom(source: any = {}) {
 	        return new DockerReview(source);
@@ -872,7 +917,26 @@ export namespace projects {
 	        this.image = source["image"];
 	        this.argv = source["argv"];
 	        this.fingerprint = source["fingerprint"];
+	        this.volumes = this.convertValues(source["volumes"], DockerVolumeMount);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class DockerServiceConfig {
 	    authorizedComposePaths: string[];
@@ -894,6 +958,7 @@ export namespace projects {
 	        this.reviewFingerprint = source["reviewFingerprint"];
 	    }
 	}
+	
 	
 	export class FrontendConfig {
 	    connectionID: string;

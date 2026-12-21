@@ -33,6 +33,8 @@ func TestDockerPrepareRejectsUnsafeSourcesBeforeCLI(t *testing.T) {
 		{"services: {web: {image: local, environment: {API: '${PROVIDER_TOKEN}'}}}", "interpolation"},
 		{"services: {web: {image: local}, hidden: {image: local, privileged: true}}", "privileged"},
 		{"services: {web: {image: local, volumes: ['/var/run/docker.sock:/sock']}}", "volumes"},
+		{"services: {web: {image: local, volumes: ['data:/data']}}\nvolumes: {data: {external: true}}", "volumes"},
+		{"services: {web: {image: local, volumes: ['data:/data']}}\nvolumes: {data: {driver_opts: {device: /}}}", "volumes"},
 		{"services: {web: {image: local, network_mode: host}}", "network_mode"},
 		{"services: {web: {image: local, depends_on: [db]}, db: {image: local}}", "depends_on"},
 		{"services: {web: {image: local, profiles: [hidden]}}", "profiles"},
@@ -230,6 +232,36 @@ func TestDockerPrepareRejectsSymlinkEscape(t *testing.T) {
 	})
 	if _, err := run.prepareService(t.Context(), cfg, project); err == nil || !strings.Contains(err.Error(), "authorized") {
 		t.Fatalf("symlink escape: %v", err)
+	}
+}
+
+func TestDockerPrepareReviewsNamedVolume(t *testing.T) {
+	cfg, project := dockerPrepareFixture(t, "services: {web: {image: local, volumes: ['data:/data:ro']}}\nvolumes: {data: {}}")
+	run := dockerRunner(func(_ context.Context, args ...string) ([]byte, error) {
+		if args[0] == "context" {
+			return []byte("unix:///var/run/docker.sock"), nil
+		}
+		switch args[2] {
+		case "info":
+			return []byte("local-daemon"), nil
+		case "compose":
+			if args[3] == "version" {
+				return []byte("2.40.0"), nil
+			}
+			return []byte(`{"services":{"web":{"image":"local","volumes":[{"type":"volume","source":"data","target":"/data","read_only":true,"volume":{}}]}},"volumes":{"data":{"name":"poorcloud-review_data"}}}`), nil
+		case "image":
+			return []byte(`[{"Id":"sha256:` + strings.Repeat("a", 64) + `","Config":{"Cmd":["node"],"Volumes":{"/data":{}}}}]`), nil
+		default:
+			t.Fatalf("unexpected command: %v", args)
+			return nil, nil
+		}
+	})
+	prepared, err := run.prepareService(t.Context(), cfg, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prepared.Volumes) != 1 || prepared.Volumes[0].Source != "data" || prepared.Volumes[0].Target != "/data" || !prepared.Volumes[0].ReadOnly {
+		t.Fatalf("unexpected review: %+v", prepared)
 	}
 }
 

@@ -50,6 +50,43 @@ func TestPublishReleaseAssetPreservesExecutableMode(t *testing.T) {
 	}
 }
 
+func TestReviewedUpdateFileRejectsTamperingAndWrongPlatform(t *testing.T) {
+	SetStorageDir(t.TempDir())
+	t.Cleanup(ResetStorageDir)
+	name := "localcloud-amd64-installer.exe"
+	if runtime.GOOS == "linux" {
+		name = "poorcloud-v1.2.3-x86_64.AppImage"
+		t.Setenv("APPIMAGE", "/tmp/current.AppImage")
+	}
+	data := []byte("verified fixture")
+	sum := sha256.Sum256(data)
+	state := UpdateState{Installed: "v1.0.0", Manifest: &ReleaseManifest{Version: "v1.2.3", Assets: []ReleaseAsset{{Name: name, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data))}}}}
+	dir, _ := GetStorageDir()
+	path := filepath.Join(dir, "updates", "v1.2.3", name)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, asset, err := reviewedUpdateFile(state, "v1.2.3", name); err != nil || got != path || asset != state.Manifest.Assets[0] {
+		t.Fatalf("verified file: %q %v", got, err)
+	}
+	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := reviewedUpdateFile(state, "v1.2.3", name); err == nil {
+		t.Fatal("modified update accepted")
+	}
+	if _, _, err := reviewedUpdateFile(state, "v1.2.2", name); err == nil {
+		t.Fatal("stale release accepted")
+	}
+	state.PackageManaged = true
+	if _, _, err := reviewedUpdateFile(state, "v1.2.3", name); err == nil {
+		t.Fatal("package-managed update accepted")
+	}
+}
+
 func TestSignedUpdateManifestAndArtifact(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -72,13 +109,13 @@ func TestSignedUpdateManifestAndArtifact(t *testing.T) {
 	if err := os.WriteFile(file, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyReleaseAsset(file, manifest.Assets[0]); err != nil {
+	if err := manifest.Assets[0].VerifyFile(file); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(file, []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyReleaseAsset(file, manifest.Assets[0]); err == nil {
+	if err := manifest.Assets[0].VerifyFile(file); err == nil {
 		t.Fatal("tampered archive accepted")
 	}
 }

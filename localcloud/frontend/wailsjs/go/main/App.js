@@ -62,6 +62,10 @@ export function DeployFrontend(arg1, arg2) {
   return window['go']['main']['App']['DeployFrontend'](arg1, arg2);
 }
 
+export function DiscardDockerReview(arg1) {
+  return window['go']['main']['App']['DiscardDockerReview'](arg1);
+}
+
 export function DisconnectFrontend(arg1) {
   return window['go']['main']['App']['DisconnectFrontend'](arg1);
 }
@@ -76,6 +80,10 @@ export function DismissDeploymentTombstone(arg1) {
 
 export function DockerContainerAction(arg1, arg2) {
   return window['go']['main']['App']['DockerContainerAction'](arg1, arg2);
+}
+
+export function DockerResourceAction(arg1, arg2) {
+  return window['go']['main']['App']['DockerResourceAction'](arg1, arg2);
 }
 
 export function DownloadBunPortable(arg1) {
@@ -132,6 +140,10 @@ export function InstallCloudflared() {
 
 export function InstallConnectorOperation() {
   return window['go']['main']['App']['InstallConnectorOperation']();
+}
+
+export function InstallDownloadedUpdate(arg1, arg2) {
+  return window['go']['main']['App']['InstallDownloadedUpdate'](arg1, arg2);
 }
 
 export function InstallRuntime(arg1) {
@@ -200,6 +212,10 @@ export function PickComposeImport() {
 
 export function PickDirectory() {
   return window['go']['main']['App']['PickDirectory']();
+}
+
+export function PickDockerBuild(arg1) {
+  return window['go']['main']['App']['PickDockerBuild'](arg1);
 }
 
 export function PickEnvironmentImport() {
@@ -278,6 +294,14 @@ export function ReviewComposeImport(arg1, arg2) {
   return window['go']['main']['App']['ReviewComposeImport'](arg1, arg2);
 }
 
+export function ReviewDockerCreate(arg1, arg2) {
+  return window['go']['main']['App']['ReviewDockerCreate'](arg1, arg2);
+}
+
+export function ReviewDockerPull(arg1) {
+  return window['go']['main']['App']['ReviewDockerPull'](arg1);
+}
+
 export function ReviewProjectDocker(arg1, arg2) {
   return window['go']['main']['App']['ReviewProjectDocker'](arg1, arg2);
 }
@@ -336,6 +360,10 @@ export function StartApplication(arg1) {
 
 export function StartApplicationOperation(arg1, arg2) {
   return window['go']['main']['App']['StartApplicationOperation'](arg1, arg2);
+}
+
+export function StartDockerOperation(arg1) {
+  return window['go']['main']['App']['StartDockerOperation'](arg1);
 }
 
 export function StartPreview(arg1, arg2, arg3) {

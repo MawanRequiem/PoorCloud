@@ -46,6 +46,31 @@ func TestLegacySettingsPreserveSingleServiceAndApplyLimits(t *testing.T) {
 	}
 }
 
+func TestManagedRuntimeSelectionPreservesLegacyEdits(t *testing.T) {
+	root := t.TempDir()
+	ResetForTesting(t.TempDir())
+	cfg := ProjectConfig{Run: testConfig(5311, 512), Health: DefaultHealthConfig(), Publishing: DefaultPublishingConfig()}
+	cfg.Run.ProjectPath, cfg.Run.Framework = root, "vite"
+	cfg.Services = []ServiceConfig{{ServiceID: "web", Role: ServiceRoleWeb, RootDir: root, Runtime: ServiceRuntimeNode, Port: 5311, MemoryMB: 512, CPUCores: 1, Health: cfg.Health, DevCommand: scannerCommand(scanner.PackageServiceCommand("npm", "vite", "dev"))}}
+	id, err := RegisterProjectWithConfig(&scanner.ScanResult{Name: "runtime settings", ProjectPath: root, Framework: "vite"}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer RemoveProject(id)
+	p, _ := SnapshotProject(id)
+	next := cloneProjectConfig(p.Config)
+	next.Services[0].RuntimeSelection = &RuntimeSelectionConfig{Source: RuntimeSourceManaged, CatalogID: "node-20.18.0-windows-x64"}
+	next.Run.Port, next.Run.MemoryMB, next.Run.ScriptName = 5312, 768, "start"
+	if err := UpdateProjectSettings(id, next, p.ConfigRevision); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := SnapshotProject(id)
+	svc := saved.Config.Services[0]
+	if svc.Port != 5312 || svc.MemoryMB != 768 || !reflect.DeepEqual(svc.RuntimeSelection, next.Services[0].RuntimeSelection) || !reflect.DeepEqual(svc.DevCommand, scannerCommand(scanner.PackageServiceCommand("npm", "vite", "start"))) {
+		t.Fatalf("combined edits lost: %+v", svc)
+	}
+}
+
 func TestLiveCPUApplyPreservesOwnerAndRollsBackOnSaveFailure(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("requires Windows Job Objects")
