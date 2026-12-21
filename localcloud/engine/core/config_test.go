@@ -81,6 +81,27 @@ func TestConfigStorageInjectionAndAtomicSave(t *testing.T) {
 	}
 }
 
+func TestConfigDowngradePreservesNewerSchema(t *testing.T) {
+	dir := t.TempDir()
+	SetStorageDir(dir)
+	t.Cleanup(ResetStorageDir)
+	path := filepath.Join(dir, "config.json")
+	original := []byte(`{"schemaVersion":2,"revision":3,"futureSetting":"keep"}`)
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("newer config accepted")
+	}
+	if err := SaveConfig(&AppConfig{Revision: 3}); err == nil {
+		t.Fatal("newer config overwritten")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != string(original) {
+		t.Fatalf("configuration changed: %s %v", data, err)
+	}
+}
+
 func TestRecoveryRetryLimitPersistsAndRejectsInvalidValues(t *testing.T) {
 	SetStorageDir(t.TempDir())
 	t.Cleanup(ResetStorageDir)

@@ -228,7 +228,7 @@ func (r *ProjectRegistry) LoadPersisted() (loadErr error) {
 
 	// Legacy format detection: starts with '[' (plain JSON array)
 	if trimmed[0] == '[' {
-		return r.migrateLegacyProjects(path, trimmed)
+		return r.migrateLegacyProjects(path, data)
 	}
 
 	if trimmed[0] != '{' {
@@ -259,54 +259,26 @@ func (r *ProjectRegistry) LoadPersisted() (loadErr error) {
 
 	// Section 2.3: migrate old schemas once. Write a non-overwriting backup
 	// before any upgrade; future/corrupt files are never rewritten.
-	if envelope.SchemaVersion == 1 {
-		if _, err := createMigrationBackup(path, trimmed, 1); err != nil {
-			return fmt.Errorf("[migrate v1→v3] failed to write backup: %w", err)
-		}
-		for i := range envelope.Projects {
-			entry := &envelope.Projects[i]
-			if len(entry.Config.Services) == 0 && entry.Scan != nil {
-				if entry.Config.Run.Framework == "" {
-					entry.Config.Run.Framework = entry.Scan.Framework
-				}
-				svc := legacyWebService(entry.ProjectID, entry.Config)
-				entry.Config.Services = []ServiceConfig{svc}
-				entry.Services = []PersistedServiceEntry{{
-					ServiceID: svc.ServiceID,
-					Config:    svc,
-					CreatedAt: entry.CreatedAt,
-				}}
-			}
+	migrating := envelope.SchemaVersion < CurrentSchemaVersion
+	if migrating {
+		if _, err := createMigrationBackup(path, data, envelope.SchemaVersion); err != nil {
+			return fmt.Errorf("migration backup failed: %w", err)
 		}
 		if err := migrateEnvelopeToCurrent(&envelope); err != nil {
-			return fmt.Errorf("[migrate v1→v3]: %w", err)
-		}
-		migratedData, marshalErr := json.MarshalIndent(envelope, "", "  ")
-		if marshalErr != nil {
-			return fmt.Errorf("[migrate v1→v3] marshal: %w", marshalErr)
-		}
-		if writeErr := atomicWriteFile(path, migratedData); writeErr != nil {
-			return fmt.Errorf("[migrate v1→v3] write: %w", writeErr)
-		}
-	} else if envelope.SchemaVersion == 2 {
-		if _, err := createMigrationBackup(path, trimmed, 2); err != nil {
-			return fmt.Errorf("[migrate v2→v3] failed to write backup: %w", err)
-		}
-		if err := migrateEnvelopeToCurrent(&envelope); err != nil {
-			return fmt.Errorf("[migrate v2→v3]: %w", err)
-		}
-		migratedData, marshalErr := json.MarshalIndent(envelope, "", "  ")
-		if marshalErr != nil {
-			return fmt.Errorf("[migrate v2→v3] marshal: %w", marshalErr)
-		}
-		if writeErr := atomicWriteFile(path, migratedData); writeErr != nil {
-			return fmt.Errorf("[migrate v2→v3] write: %w", writeErr)
+			return fmt.Errorf("migration failed: %w", err)
 		}
 	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.revision = envelope.Revision
+	loaded := make(map[string]*Project)
+	defer func() {
+		if loadErr != nil {
+			for _, p := range loaded {
+				p.Cancel()
+			}
+		}
+	}()
 
 	seenIDs := make(map[string]bool)
 	for _, entry := range envelope.Projects {
@@ -381,8 +353,21 @@ func (r *ProjectRegistry) LoadPersisted() (loadErr error) {
 			p.CreatedAt = time.Now()
 		}
 
-		r.projects[entry.ProjectID] = p
+		loaded[entry.ProjectID] = p
 	}
+	if migrating {
+		migrated, err := json.MarshalIndent(envelope, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := atomicWriteFile(path, migrated); err != nil {
+			return fmt.Errorf("migration write failed: %w", err)
+		}
+	}
+	for id, p := range loaded {
+		r.projects[id] = p
+	}
+	r.revision = envelope.Revision
 
 	return nil
 }
@@ -402,6 +387,16 @@ func (r *ProjectRegistry) migrateLegacyProjects(path string, data []byte) error 
 	}
 
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	loaded := make(map[string]*Project)
+	published := false
+	defer func() {
+		if !published {
+			for _, p := range loaded {
+				p.Cancel()
+			}
+		}
+	}()
 
 	seenIDs := make(map[string]bool)
 	for _, leg := range legacyList {
@@ -429,10 +424,7 @@ func (r *ProjectRegistry) migrateLegacyProjects(path string, data []byte) error 
 		needsAttention := false
 		var reason string
 		if err := migrateProjectConfigToV3(&pConfig); err != nil {
-			needsAttention = true
-			if reason == "" {
-				reason = fmt.Sprintf("Config migration warning: %v", err)
-			}
+			return fmt.Errorf("legacy project %s migration failed: %w", leg.ProjectID, err)
 		}
 
 		if err := core.ValidatePath(leg.Config.ProjectPath); err != nil {
@@ -440,15 +432,8 @@ func (r *ProjectRegistry) migrateLegacyProjects(path string, data []byte) error 
 			reason = fmt.Sprintf("Project path invalid: %v", err)
 		}
 
-		if err := pConfig.NormalizeAndValidate(); err != nil {
-			needsAttention = true
-			if reason == "" {
-				reason = fmt.Sprintf("Config validation warning: %v", err)
-			}
-		}
-
 		ctx, cancel := context.WithCancel(context.Background())
-		r.projects[leg.ProjectID] = &Project{
+		loaded[leg.ProjectID] = &Project{
 			ProjectID:        leg.ProjectID,
 			ScanResult:       leg.Scan,
 			Config:           pConfig,
@@ -468,16 +453,23 @@ func (r *ProjectRegistry) migrateLegacyProjects(path string, data []byte) error 
 		}
 	}
 
-	r.revision = 1
-
-	// Save the newly migrated projects in envelope format — synchronous to
-	// guarantee the migration is persisted before any subsequent operations.
-	// Must unlock before calling savePersisted to avoid recursive lock.
-	r.mu.Unlock()
-	if err := r.savePersisted(); err != nil {
+	// No newly migrated settings become visible before their durable write.
+	envelope := ProjectsEnvelope{SchemaVersion: CurrentSchemaVersion, Revision: 2}
+	for _, p := range loaded {
+		envelope.Projects = append(envelope.Projects, PersistedProjectEntry{ProjectID: p.ProjectID, Scan: p.ScanResult, Config: p.Config, CreatedAt: p.CreatedAt, NeedsAttention: p.NeedsAttention, AttentionReason: p.AttentionReason, ConfigRevision: 1})
+	}
+	migrated, err := json.MarshalIndent(envelope, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := atomicWriteFile(path, migrated); err != nil {
 		return fmt.Errorf("[migrate] failed to persist migrated projects: %w", err)
 	}
-
+	for id, p := range loaded {
+		r.projects[id] = p
+	}
+	r.revision = envelope.Revision
+	published = true
 	return nil
 }
 

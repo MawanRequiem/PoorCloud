@@ -166,6 +166,35 @@ func TestPersistFutureSchemaAndBackupFailurePreserveSourceBytes(t *testing.T) {
 	}
 }
 
+func TestFailedProjectLoadDoesNotExposePartialRegistry(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	valid := v2Service("web", ServiceRoleWeb, dir, 3101)
+	invalid := valid
+	invalid.Port = -1
+	entries := []PersistedProjectEntry{
+		{ProjectID: "valid", Scan: testScan("valid"), Config: ProjectConfig{Services: []ServiceConfig{valid}}},
+		{ProjectID: "invalid", Scan: testScan("invalid"), Config: ProjectConfig{Services: []ServiceConfig{invalid}}},
+	}
+	data, err := json.Marshal(ProjectsEnvelope{SchemaVersion: CurrentSchemaVersion, Projects: entries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "projects.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := LoadPersisted(); err == nil {
+		t.Fatal("invalid project accepted")
+	}
+	if len(ListProjects()) != 0 {
+		t.Fatal("partial projects exposed to login recovery")
+	}
+	if !reflect.DeepEqual(mustRead(t, path), data) {
+		t.Fatal("failed load changed source")
+	}
+}
+
 func TestPrepareApplicationConfigRejectsForgedRootAndPersistsExplicitSelection(t *testing.T) {
 	workspace := t.TempDir()
 	outside := t.TempDir()

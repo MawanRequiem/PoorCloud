@@ -39,10 +39,10 @@ func TestPersistLegacyMigration(t *testing.T) {
       "name": "LegacyApp",
       "version": "1.0.0",
       "framework": "vite",
-      "projectPath": "` + projectDir + `"
+      "projectPath": "` + filepath.ToSlash(projectDir) + `"
     },
     "config": {
-      "projectPath": "` + projectDir + `",
+      "projectPath": "` + filepath.ToSlash(projectDir) + `",
       "runtime": "node",
       "scriptName": "dev",
       "port": 3001,
@@ -187,18 +187,18 @@ func TestPersistDuplicateIDsDeduplicated(t *testing.T) {
   "projects": [
     {
       "projectID": "same-uuid",
-      "scan": { "name": "FirstInstance", "projectPath": "` + projectDir + `" },
+      "scan": { "name": "FirstInstance", "projectPath": "` + filepath.ToSlash(projectDir) + `" },
       "config": {
-        "run": { "projectPath": "` + projectDir + `", "runtime": "node", "scriptName": "dev", "port": 3000, "memoryMB": 256, "cpuCores": 1 },
+        "run": { "projectPath": "` + filepath.ToSlash(projectDir) + `", "runtime": "node", "scriptName": "dev", "port": 3000, "memoryMB": 256, "cpuCores": 1 },
         "health": { "path": "/", "expectedStatus": 200, "startupSeconds": 45 },
         "publishing": { "mode": "off" }
       }
     },
     {
       "projectID": "same-uuid",
-      "scan": { "name": "DuplicateInstance", "projectPath": "` + projectDir + `" },
+      "scan": { "name": "DuplicateInstance", "projectPath": "` + filepath.ToSlash(projectDir) + `" },
       "config": {
-        "run": { "projectPath": "` + projectDir + `", "runtime": "node", "scriptName": "dev", "port": 3001, "memoryMB": 256, "cpuCores": 1 },
+        "run": { "projectPath": "` + filepath.ToSlash(projectDir) + `", "runtime": "node", "scriptName": "dev", "port": 3001, "memoryMB": 256, "cpuCores": 1 },
         "health": { "path": "/", "expectedStatus": 200, "startupSeconds": 45 },
         "publishing": { "mode": "off" }
       }
@@ -289,9 +289,9 @@ func TestPersistMissingPathNeedsAttention(t *testing.T) {
   "projects": [
     {
       "projectID": "missing-folder-proj",
-      "scan": { "name": "MissingFolderApp", "projectPath": "` + nonexistentPath + `" },
+      "scan": { "name": "MissingFolderApp", "projectPath": "` + filepath.ToSlash(nonexistentPath) + `" },
       "config": {
-        "run": { "projectPath": "` + nonexistentPath + `", "runtime": "node", "scriptName": "dev", "port": 3000, "memoryMB": 256, "cpuCores": 1 },
+        "run": { "projectPath": "` + filepath.ToSlash(nonexistentPath) + `", "runtime": "node", "scriptName": "dev", "port": 3000, "memoryMB": 256, "cpuCores": 1 },
         "health": { "path": "/", "expectedStatus": 200, "startupSeconds": 45 },
         "publishing": { "mode": "off" }
       }

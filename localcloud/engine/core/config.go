@@ -12,6 +12,7 @@ import (
 )
 
 const maxConfigFileSize = 2 * 1024 * 1024
+const currentConfigSchema = 1
 
 type RunConfigSave struct {
 	ScriptName      string  `json:"scriptName"`
@@ -181,6 +182,9 @@ func LoadConfig() (*AppConfig, error) {
 		return nil, err
 	}
 
+	if cfg.SchemaVersion < 0 || cfg.SchemaVersion > currentConfigSchema {
+		return nil, fmt.Errorf("unsupported configuration schema %d (current version %d); do not downgrade", cfg.SchemaVersion, currentConfigSchema)
+	}
 	return &cfg, nil
 }
 
@@ -233,7 +237,7 @@ func SaveConfig(cfg *AppConfig) error {
 		}
 	}
 	candidate.Revision = current.Revision + 1
-	candidate.SchemaVersion = 1
+	candidate.SchemaVersion = currentConfigSchema
 	if err := writeConfig(&candidate); err != nil {
 		return err
 	}
