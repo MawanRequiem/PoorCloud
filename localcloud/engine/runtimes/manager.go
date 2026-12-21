@@ -280,6 +280,9 @@ func (m *Manager) validateInstallation(ctx context.Context, entry *CatalogEntry,
 
 	cmd := exec.CommandContext(probeCtx, execPath, entry.ProbeArgv...)
 	cmd.Env = scrubbedEnvironment()
+	if entry.Product == "go" {
+		cmd.Env = append(cmd.Env, "GOTOOLCHAIN=local", "GOENV=off")
+	}
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stdout

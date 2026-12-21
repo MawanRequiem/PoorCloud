@@ -101,6 +101,78 @@ func TestR09ManagedNodeNative(t *testing.T) {
 	}
 }
 
+// Exercise the selected runtime through the real service owner, not just its version probe.
+func TestR09ManagedRuntimeNative(t *testing.T) {
+	if os.Getenv("POORCLOUD_TEST_MANAGED_RUNTIMES") != "1" {
+		t.Skip("set POORCLOUD_TEST_MANAGED_RUNTIMES=1 to download verified runtime fixtures")
+	}
+	arch := runtime.GOARCH
+	if arch == "amd64" {
+		arch = "x64"
+	}
+	for _, fixture := range []struct {
+		product               ServiceRuntime
+		version, file, source string
+		args                  []string
+	}{
+		{ServiceRuntimeBun, "1.1.29", "server.js", `Bun.serve({hostname:"127.0.0.1",port:Number(process.env.PORT),fetch:()=>new Response(Bun.version)})`, []string{"server.js"}},
+		{ServiceRuntimePython, "3.12.7", "server.py", `import http.server, os, platform
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(platform.python_version().encode())
+http.server.HTTPServer(('127.0.0.1', int(os.environ['PORT'])), Handler).serve_forever()`, []string{"server.py"}},
+		{ServiceRuntimeGo, "1.23.1", "main.go", `package main
+import("net"; "net/http"; "os"; "runtime"; "strings")
+func main(){http.HandleFunc("/",func(w http.ResponseWriter,r *http.Request){w.Write([]byte(strings.TrimPrefix(runtime.Version(),"go")))});if err:=http.ListenAndServe(net.JoinHostPort("127.0.0.1",os.Getenv("PORT")),nil);err!=nil{panic(err)}}`, []string{"run", "main.go"}},
+	} {
+		t.Run(string(fixture.product), func(t *testing.T) {
+			catalogID := string(fixture.product) + "-" + fixture.version + "-" + runtime.GOOS + "-" + arch
+			entry, err := runtimes.LookupCatalog(catalogID)
+			if err != nil || !entry.IsSupportedOnHost() {
+				t.Fatalf("required runtime %s unavailable: %v", catalogID, err)
+			}
+			storage := r04Reset(t)
+			manager, err := runtimes.NewManager(filepath.Join(storage, "runtimes"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			runtimes.SetDefaultManagerForTesting(manager)
+			t.Cleanup(func() { runtimes.SetDefaultManagerForTesting(nil) })
+			if _, err := manager.InstallRuntime(t.Context(), catalogID); err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+			writeManifest(t, root, fixture.file, fixture.source)
+			service := r03Service(root, fixture.product, ServiceRoleWeb, r03FreePort(t))
+			service.DevCommand = &StructuredCommand{Executable: string(fixture.product), Args: fixture.args}
+			service.RuntimeSelection = &RuntimeSelectionConfig{Source: RuntimeSourceManaged, CatalogID: catalogID}
+			service.Health.StartupSeconds = 45
+			if fixture.product == ServiceRuntimeGo {
+				writeManifest(t, root, "go.mod", "module fixture.test/service\n\ngo 1.23\n")
+				service.EnvBindings = map[string]string{"GOOS": runtime.GOOS, "GOARCH": runtime.GOARCH, "CGO_ENABLED": "0", "GOCACHE": filepath.Join(storage, "go-cache")}
+			}
+			id := r04Register(t, ProjectConfig{Run: processRunConfig(root), Services: []ServiceConfig{service}})
+			if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+				t.Fatal(err)
+			}
+			if got := r04Get(t, serviceURL(service), http.StatusOK); got != fixture.version {
+				t.Fatalf("runtime version = %q, want %q", got, fixture.version)
+			}
+			if err := manager.RemoveManagedRuntime(catalogID); err == nil {
+				t.Fatal("removed runtime with active owner")
+			}
+			if err := StopApplication(id); err != nil {
+				t.Fatal(err)
+			}
+			if err := manager.RemoveManagedRuntime(catalogID); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestR09ManagedRuntimeResolutionAndLease(t *testing.T) {
 	tempStorage := t.TempDir()
 	mgr, err := runtimes.NewManager(filepath.Join(tempStorage, "runtimes"))

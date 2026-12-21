@@ -52,6 +52,12 @@ jobs:
           POORCLOUD_TEST_MANAGED_NODE: '1'
         run: go test -race -count=1 -timeout=60s ./engine/projects -run '^TestR09ManagedNodeNative$'
 
+      - name: Verify managed Bun, Python and Go launch
+        working-directory: localcloud
+        env:
+          POORCLOUD_TEST_MANAGED_RUNTIMES: '1'
+        run: go test -race -count=1 -timeout=300s ./engine/projects -run '^TestR09ManagedRuntimeNative$'
+
   frontend-checks:
     name: Frontend Typecheck & Build
     runs-on: ubuntu-24.04
@@ -260,6 +266,12 @@ jobs:
         env:
           POORCLOUD_TEST_MANAGED_NODE: '1'
         run: go test -count=1 -timeout=60s ./engine/projects -run '^TestR09ManagedNodeNative$'
+
+      - name: Verify managed Bun, Python and Go launch
+        working-directory: localcloud
+        env:
+          POORCLOUD_TEST_MANAGED_RUNTIMES: '1'
+        run: go test -count=1 -timeout=300s ./engine/projects -run '^TestR09ManagedRuntimeNative$'
 
       - name: Install NSIS
         run: choco install nsis -y

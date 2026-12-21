@@ -341,7 +341,7 @@ var StaticCatalog = []CatalogEntry{
 		MaxFileCount:           6000,
 		ExpectedSHA256:         "fa8ac308a7cd1774d599ad9a29f1e374fbdc11453b12a8c50cc4afdb5c4bfd1a",
 		RelativeExecutable:     "python.exe",
-		RelativePackageExec:    "Scripts/pip.exe",
+		// This distribution ships pip as a module (python -m pip), not pip.exe.
 		ProbeArgv:              []string{"--version"},
 		ExpectedVersionPattern: `Python 3\.12\.7`,
 		VerifiedDate:           "2026-09-13",
