@@ -34,6 +34,12 @@ jobs:
           docker pull "$POORCLOUD_TEST_DOCKER"
           go test -race -count=1 -timeout=120s ./engine/projects -run '^TestDocker(Native(ReadOnlyInventory|LinkedContainerLifecycle|ExplicitBuild)|Owned(ServiceLifecycle|PairGateway|VolumeSurvivesRemoval)Native)$'
 
+      - name: Verify managed Node launch
+        working-directory: localcloud
+        env:
+          POORCLOUD_TEST_MANAGED_NODE: '1'
+        run: go test -race -count=1 -timeout=60s ./engine/projects -run '^TestR09ManagedNodeNative$'
+
   frontend-checks:
     name: Frontend Typecheck & Build
     runs-on: ubuntu-24.04
@@ -236,6 +242,12 @@ jobs:
 
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
+
+      - name: Verify managed Node launch
+        working-directory: localcloud
+        env:
+          POORCLOUD_TEST_MANAGED_NODE: '1'
+        run: go test -count=1 -timeout=60s ./engine/projects -run '^TestR09ManagedNodeNative$'
 
       - name: Install NSIS
         run: choco install nsis -y
