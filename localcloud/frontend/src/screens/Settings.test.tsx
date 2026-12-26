@@ -84,11 +84,11 @@ it('shows discovered signed updates without downloading until approved', async (
 it('saves host protection independently of per-service defaults', async () => {
  render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={()=>{}} /></LangProvider></ThemeProvider>);
  fireEvent.click(screen.getByRole('button', {name:/defaults/i}));
- fireEvent.change(await screen.findByLabelText('Allocation policy'), {target:{value:'strict'}});
- fireEvent.change(screen.getByLabelText('RAM headroom (MB)'), {target:{value:'512'}});
- fireEvent.click(screen.getByRole('button', {name:'Save host protection'}));
+ fireEvent.change(await screen.findByLabelText('If projects exceed available CPU or RAM'), {target:{value:'strict'}});
+ fireEvent.change(screen.getByLabelText('RAM excluded from project limits (MB)'), {target:{value:'512'}});
+ fireEvent.click(screen.getByRole('button', {name:'Save resource limits'}));
  await waitFor(() => expect(SaveConfig).toHaveBeenCalledWith({revision:1, hostProtection:{mode:'strict',cpuHeadroom:0,memoryHeadroomMB:512,cpuWarningPercent:0,memoryWarningPercent:0}}));
- await waitFor(() => expect((screen.getByRole('button', {name:'Save host protection'}) as HTMLButtonElement).disabled).toBe(true));
+ await waitFor(() => expect((screen.getByRole('button', {name:'Save resource limits'}) as HTMLButtonElement).disabled).toBe(true));
 });
 
 it('saves a new baseline and discards to that baseline',async()=>{

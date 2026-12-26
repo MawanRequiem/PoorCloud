@@ -642,20 +642,20 @@ export const Settings: React.FC<SettingsProps> = ({
             )}
 
             <form className="space-y-3 rounded-xl border border-line bg-surface p-5" onSubmit={e => { e.preventDefault(); void saveProtection(); }}>
-              <h3 className="font-semibold">{text("Host protection", "Perlindungan host")}</h3>
-              <p className="text-muted">{text("Headroom reduces the budget for configured limits. It does not reserve CPU or RAM. Set warning thresholds to 0 to turn off live usage warnings.", "Cadangan mengurangi anggaran batas terkonfigurasi, tanpa mencadangkan CPU atau RAM. Atur ambang ke 0 untuk mematikan peringatan penggunaan.")}</p>
+              <h3 className="font-semibold">{text("Resource limits", "Batas sumber daya")}</h3>
+              <p className="text-muted">{text("Subtract these amounts from the CPU and RAM available to projects. This does not reserve resources. Set a warning to 0 to turn it off.", "Nilai ini mengurangi jatah CPU dan RAM untuk proyek, bukan mencadangkannya. Isi 0 untuk mematikan peringatan.")}</p>
               <fieldset disabled={!savedProtection || !!configReadError || protectionSaving} className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-1 sm:col-span-2">
-                  {text("Allocation policy", "Kebijakan alokasi")}
+                  {text("If projects exceed available CPU or RAM", "Jika proyek melebihi CPU atau RAM yang tersedia")}
                   <select className="panel-input" value={protection.mode} onChange={e => setProtection({ ...protection, mode: e.target.value })}>
-                    <option value="warn">{text("Warn on overcommit", "Peringatkan saat melebihi anggaran")}</option>
-                    <option value="strict">{text("Block overcommit", "Blokir saat melebihi anggaran")}</option>
-                    <option value="unrestricted">{text("Unrestricted", "Tanpa pembatasan host")}</option>
+                    <option value="warn">{text("Warn me", "Beri peringatan")}</option>
+                    <option value="strict">{text("Block the change", "Blokir perubahan")}</option>
+                    <option value="unrestricted">{text("Allow without warning", "Izinkan tanpa peringatan")}</option>
                   </select>
                 </label>
                 {([
-                  ["cpuHeadroom", text("CPU headroom (cores)", "Cadangan CPU (inti)"), "any", undefined],
-                  ["memoryHeadroomMB", text("RAM headroom (MB)", "Cadangan RAM (MB)"), 1, undefined],
+                  ["cpuHeadroom", text("CPU excluded from project limits (cores)", "CPU di luar batas proyek (inti)"), "any", undefined],
+                  ["memoryHeadroomMB", text("RAM excluded from project limits (MB)", "RAM di luar batas proyek (MB)"), 1, undefined],
                   ["cpuWarningPercent", text("CPU warning (%)", "Peringatan CPU (%)"), 1, 100],
                   ["memoryWarningPercent", text("RAM warning (%)", "Peringatan RAM (%)"), 1, 100],
                 ] as const).map(([key, label, step, max]) => <label key={key} className="grid gap-1">
@@ -666,7 +666,7 @@ export const Settings: React.FC<SettingsProps> = ({
               {protectionError && <p role="alert" className="text-bad-fg">{protectionError}</p>}
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="panel-button" disabled={!protectionDirty || protectionSaving} onClick={() => { if (savedProtection) setProtection(savedProtection); setProtectionError(""); }}>{t.discardChanges}</button>
-                <button type="submit" className="panel-button panel-primary" disabled={!protectionDirty || protectionSaving || !!configReadError}>{protectionSaving ? t.saving : text("Save host protection", "Simpan perlindungan host")}</button>
+                <button type="submit" className="panel-button panel-primary" disabled={!protectionDirty || protectionSaving || !!configReadError}>{protectionSaving ? t.saving : text("Save resource limits", "Simpan batas sumber daya")}</button>
               </div>
             </form>
 

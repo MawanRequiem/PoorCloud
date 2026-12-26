@@ -34,7 +34,7 @@ it('retains dirty settings through runtime and external configuration refreshes'
  expect(input.value).toBe('5180');
  view.rerender(<View p={{...project,revision:3,configRevision:2,port:5190}}/>);
  expect(input.value).toBe('5180');
- fireEvent.click(screen.getByRole('button',{name:'Save Project Settings'}));
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
  await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalled());
  expect(vi.mocked(UpdateProjectSettings).mock.calls[0][2]).toBe(1);
 });
@@ -44,9 +44,10 @@ it('preserves service topology and backend delivery settings when saving',async(
  render(<View p={{...project,config} as unknown as ProjectState}/>);
  fireEvent.click(screen.getByRole('button',{name:'Settings'}));
  expect((screen.getAllByRole('spinbutton')[0] as HTMLInputElement).disabled).toBe(true);
- const publishing=screen.getByDisplayValue('Off (Local Only - 127.0.0.1)');
+ const publishing=screen.getByRole('combobox',{name:'Access type'}) as HTMLSelectElement;
+ expect(publishing.value).toBe('off');
  fireEvent.change(publishing,{target:{value:'temporary'}});
- fireEvent.click(screen.getByRole('button',{name:'Save Project Settings'}));
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
  await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalled());
  const saved=vi.mocked(UpdateProjectSettings).mock.calls[0][1];
  expect(saved.services).toEqual(config.services);
@@ -62,7 +63,7 @@ it('saves a production mode change without changing the sibling or publishing ta
  render(<View p={{...project,config} as unknown as ProjectState}/>);
  fireEvent.click(screen.getByRole('button',{name:'Settings'}));
  fireEvent.change(screen.getByLabelText('web deployment mode'),{target:{value:'command'}});
- fireEvent.click(screen.getByRole('button',{name:'Save Project Settings'}));
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
  await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalledWith('p1',expect.objectContaining({
    services:[backend,{...frontend,previewKind:'command'}],publishing:expect.objectContaining({target:'api'}),
  }),1));
@@ -77,7 +78,7 @@ it('saves an explicit runtime version together with single-service run changes',
  fireEvent.change(screen.getByLabelText('web runtime version'),{target:{value:'node-20'}});
  expect(screen.getByText('Will use: Managed Node.js 20.18.0')).toBeTruthy();
  fireEvent.change(screen.getByLabelText('Port'),{target:{value:'5180'}});
- fireEvent.click(screen.getByRole('button',{name:'Save Project Settings'}));
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
  await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalledWith('p1',expect.objectContaining({
    run:expect.objectContaining({port:5180}), services:[{...service,runtimeSelection:{source:'managed',catalogID:'node-20'}}],
  }),1));
@@ -91,7 +92,7 @@ it('applies only the live CPU change without restarting for a RAM change', async
  fireEvent.change(screen.getByLabelText('CPU cores'),{target:{value:'0.5'}});
  fireEvent.change(screen.getByLabelText('RAM (MB)'),{target:{value:'1024'}});
  fireEvent.click(screen.getByRole('button',{name:'Review changes'}));
- fireEvent.click(await screen.findByRole('button',{name:'Apply live changes'}));
+ fireEvent.click(await screen.findByRole('button',{name:'Apply without restarting'}));
  await waitFor(() => expect(ApplyLiveLimits).toHaveBeenCalledWith({projectID:'p1',serviceID:'web',serviceRunID:'service-run',applicationRunID:'app-run',configRevision:1,cpuCores:0.5,memoryMB:512}));
  expect(RestartWithLimits).not.toHaveBeenCalled();
 });
@@ -118,7 +119,7 @@ it('locks settings while a paired application is partially running',()=>{
  render(<View p={{...project,status:'error',processStatus:'partial'}}/>);
  fireEvent.click(screen.getByRole('button',{name:'Settings'}));
  expect((screen.getAllByRole('spinbutton')[0] as HTMLInputElement).disabled).toBe(true);
- expect(screen.getByRole('button',{name:'Stop and Edit'})).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Stop to edit'})).toBeTruthy();
 });
 
 
@@ -127,5 +128,5 @@ it('retries only the failed frontend in a partial application',async()=>{
  render(<View p={{...project,status:'error',processStatus:'partial',services} as ProjectState}/>);
  fireEvent.click(screen.getByRole('button',{name:'Start frontend'}));
  await waitFor(()=>expect(StartService).toHaveBeenCalledWith('p1','frontend'));
- expect(screen.getByRole('button',{name:'STOP'})).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Stop'})).toBeTruthy();
 });

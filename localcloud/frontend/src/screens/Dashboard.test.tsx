@@ -73,11 +73,11 @@ it('starts saved members, reports failures and receives per-project updates', as
   vi.mocked(BringOnline).mockResolvedValue({a:'', b:'Port busy'});
   vi.mocked(LoadConfig).mockResolvedValue(core.AppConfig.createFrom({recovery:{delaySeconds:0, projects:[{projectID:'a',priority:'critical'},{projectID:'b',priority:'normal'}]}}));
   render(view);
-  await screen.findByText('2 enrolled for recovery');
-  fireEvent.click(screen.getByRole('checkbox', {name:/desktop login/i}));
+  await screen.findByText('2 startup projects');
+  fireEvent.click(screen.getByRole('checkbox', {name:/sign in/i}));
   await waitFor(() => expect(SetLoginEnabled).toHaveBeenCalledWith(true));
   expect(BringOnline).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', {name:/Bring online/}));
+  fireEvent.click(screen.getByRole('button', {name:/Start saved group/}));
   expect(await screen.findByText(/Port busy/)).toBeTruthy();
   expect(BringOnline).toHaveBeenCalledWith(['a','b']);
   act(() => events.get('recovery-status')!({projectID:'a',message:'Tunnel verified',error:false}));
@@ -86,7 +86,7 @@ it('starts saved members, reports failures and receives per-project updates', as
 
 it('saves login membership without changing the manual selection', async () => {
   render(view);
-  const priority = await screen.findByRole('combobox', {name:'Login priority for API'});
+  const priority = await screen.findByRole('combobox', {name:'Startup priority for API'});
   await waitFor(() => expect((priority as HTMLSelectElement).disabled).toBe(false));
   fireEvent.change(priority, {target:{value:'critical'}});
   await waitFor(() => expect(SaveConfig).toHaveBeenCalledWith(expect.objectContaining({recovery:{delaySeconds:0,projects:[{projectID:'a',priority:'critical'}]}})));
@@ -97,10 +97,10 @@ it('can disable automatic retries without changing login membership', async () =
   const projects = [{projectID:'a',priority:'critical'}];
   vi.mocked(LoadConfig).mockResolvedValue(core.AppConfig.createFrom({recovery:{delaySeconds:12,projects}}));
   render(view);
-  const limit = await screen.findByRole('spinbutton', {name:'Retries per service (0 disables)'});
+  const limit = await screen.findByRole('spinbutton', {name:'Retries per service (0 = off)'});
   expect((limit as HTMLInputElement).value).toBe('3');
   fireEvent.change(limit, {target:{value:'0'}});
-  fireEvent.click(screen.getByRole('button', {name:'Save recovery settings'}));
+  fireEvent.click(screen.getByRole('button', {name:'Save startup settings'}));
   await waitFor(() => expect(SaveConfig).toHaveBeenCalledWith(expect.objectContaining({recovery:expect.objectContaining({delaySeconds:12,projects,retryLimit:0})})));
 });
 
@@ -142,7 +142,7 @@ it('expands service rows without changing the saved recovery list', async () => 
   expect(screen.getByText('8000')).toBeTruthy();
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select API for batch actions' }));
   expect(SaveConfig).not.toHaveBeenCalled();
-  expect((screen.getByRole('combobox', {name:'Login priority for API'}) as HTMLSelectElement).value).toBe('');
+  expect((screen.getByRole('combobox', {name:'Startup priority for API'}) as HTMLSelectElement).value).toBe('');
 });
 
 it('keeps service logs pinned when navigating back to the host', async () => {

@@ -42,7 +42,7 @@ it('reviews manifest recipes without submitting a conflicting command or launchi
     expect(screen.queryByRole('option',{name:/Managed Go/})).toBeNull();
     expect((screen.getByRole('option',{name:/Managed Node.js 22.0.0/}) as HTMLOptionElement).disabled).toBe(true);
     fireEvent.change(runtime,{target:{value:'node-20'}});
-    fireEvent.click(screen.getByRole('button',{name:'Review configuration'}));
+    fireEvent.click(screen.getByRole('button',{name:'Review settings'}));
     expect(screen.getByText('api: node-package dev')).toBeTruthy();
     expect(screen.getByText('Runtime: Managed Node.js 20.18.0')).toBeTruthy();
     fireEvent.click(screen.getByRole('button',{name:'Save only'}));
@@ -64,8 +64,8 @@ it('does not approve hosted PHP launch on a host without FrankenPHP support', as
     render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
     fireEvent.click(screen.getByRole('button',{name:'Browse folders'}));
     await screen.findByRole('option',{name:'System FrankenPHP (not detected or unsupported)'});
-    fireEvent.click(screen.getByRole('button',{name:'Review configuration'}));
-    expect((screen.getByRole('button',{name:'Approve private launch'}) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button',{name:'Review settings'}));
+    expect((screen.getByRole('button',{name:'Start locally'}) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button',{name:'Save only'}) as HTMLButtonElement).disabled).toBe(false);
     expect(StartApplication).not.toHaveBeenCalled();
   } finally {
@@ -81,13 +81,13 @@ it('saves a reviewed Compose service without launching', async () => {
     render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
     fireEvent.click(screen.getByRole('button',{name:'Import Docker Compose'}));
     fireEvent.change(await screen.findByLabelText('Compose service'),{target:{value:'web'}});
-    fireEvent.change(screen.getByLabelText('Writable host paths (one per line)'),{target:{value:'uploads'}});
-    fireEvent.click(screen.getByRole('button',{name:'Review configuration'}));
+    fireEvent.change(screen.getByLabelText('Folders or files the container can change (one per line)'),{target:{value:'uploads'}});
+    fireEvent.click(screen.getByRole('button',{name:'Review settings'}));
     expect(await screen.findByText('["node","server.js"]')).toBeTruthy();
     expect(screen.getByText('Named volume state to /data (read/write)')).toBeTruthy();
     expect(screen.getByText('Host path /workspace/config to /config (read-only)')).toBeTruthy();
     expect(screen.getByText('Host path /workspace/uploads to /uploads (read/write)')).toBeTruthy();
-    expect(screen.getByText('Named volume data is preserved on stop and project removal.')).toBeTruthy();
+    expect(screen.getByText('Stopping or removing this project keeps the data in named volumes.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button',{name:'Save only'}));
     await waitFor(()=>expect(SaveComposeImport).toHaveBeenCalledWith('/workspace/compose.yaml', [expect.objectContaining({
       runtimeKind:'docker', docker:expect.objectContaining({selectedService:'web',reviewFingerprint:'reviewed',writableMountSubpaths:['uploads']}),
@@ -106,14 +106,14 @@ it('reviews custom build and production argv before launching', async () => {
     render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
     fireEvent.click(screen.getByRole('button',{name:'Browse folders'}));
     fireEvent.click(await screen.findByRole('button',{name:'Use custom command'}));
-    fireEvent.change(screen.getByLabelText('Deployment'),{target:{value:'command'}});
+    fireEvent.change(screen.getByLabelText('Run mode'),{target:{value:'command'}});
     fireEvent.change(screen.getByLabelText('Build executable'),{target:{value:'compiler'}});
     fireEvent.change(screen.getByRole('group',{name:'Build command'}).querySelector('textarea')!,{target:{value:'--out\npath with spaces'}});
     fireEvent.change(screen.getByLabelText('Production executable'),{target:{value:'server'}});
-    fireEvent.click(screen.getByRole('button',{name:'Review configuration'}));
+    fireEvent.click(screen.getByRole('button',{name:'Review settings'}));
     expect(screen.getByText('api: ["compiler","--out","path with spaces"] / ["server"]')).toBeTruthy();
     expect(StartApplication).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button',{name:'Approve build and private launch'}));
+    fireEvent.click(screen.getByRole('button',{name:'Build and start locally'}));
     await waitFor(()=>expect(StartApplication).toHaveBeenCalledWith('p'));
     expect(SaveApplication).toHaveBeenCalledWith('/workspace',expect.objectContaining({services:[expect.objectContaining({previewKind:'command',buildCommand:expect.objectContaining({executable:'compiler',args:['--out','path with spaces']}),previewCommand:expect.objectContaining({executable:'server'}),devCommand:undefined})]}));
   } finally {

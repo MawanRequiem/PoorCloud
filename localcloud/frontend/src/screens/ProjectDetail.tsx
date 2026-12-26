@@ -51,7 +51,7 @@ import {
   ReviewProjectDocker,
   SaveProjectDockerReview,
 } from "../../wailsjs/go/main/App";
-import { useT } from "../i18n";
+import { useLang } from "../i18n";
 import type { ProjectState } from "../types";
 import type { core, projects } from "../../wailsjs/go/models";
 
@@ -93,7 +93,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   onStop,
   onUpdated,
 }) => {
-  const t = useT();
+  const { lang, t } = useLang();
+  const text = (en: string, id: string) => lang === "id" ? id : en;
   const [activeTab, setActiveTab] = useState<DetailTab>("overview");
   const runtimeInventory = useRuntimeInventory(activeTab === 'settings' && !!project.config?.services?.length);
   const [copied, setCopied] = useState(false);
@@ -462,7 +463,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
 
   const handleBack = () => {
     if (isSettingsDirty) {
-      if (!confirm("You have unsaved changes in Project Settings. Discard changes and leave?")) {
+      if (!confirm(text("Leave without saving your changes?", "Keluar tanpa menyimpan perubahan?"))) {
         return;
       }
     }
@@ -472,7 +473,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const handleRemoveProject = async () => {
     if (
       !confirm(
-        `Remove project "${project.name}" from LocalCloud? Local files on disk will NOT be deleted.`
+        text(`Remove "${project.name}" from PoorCloud? Your files will stay on this computer.`, `Hapus "${project.name}" dari PoorCloud? Berkas di komputer ini tetap ada.`)
       )
     ) {
       return;
@@ -490,7 +491,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   );
 
   const handleCleanupPublishing = async () => {
-    if (!confirm("Delete the Cloudflare tunnel and DNS records created by LocalCloud for this project? This cannot be undone.")) {
+    if (!confirm(text("Delete the Cloudflare tunnel and DNS records PoorCloud created for this project? You can’t undo this.", "Hapus tunnel Cloudflare dan data DNS yang dibuat PoorCloud untuk proyek ini? Tindakan ini tidak bisa dibatalkan."))) {
       return;
     }
     setCleanupError(null);
@@ -532,12 +533,12 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
           {isStarting || isStopping ? (
             <button disabled className={action}><LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />{processLabel}</button>
           ) : isRunning || isPartial ? (
-            <button onClick={() => onStop(project.projectID)} aria-label="STOP" className="inline-flex h-10 items-center gap-2 rounded-lg border border-bad/30 bg-bad/10 px-4 font-semibold text-bad-fg transition-colors hover:bg-bad/20">
-              <Square className="size-3 fill-current" aria-hidden /> Stop
+            <button onClick={() => onStop(project.projectID)} className="inline-flex h-10 items-center gap-2 rounded-lg border border-bad/30 bg-bad/10 px-4 font-semibold text-bad-fg transition-colors hover:bg-bad/20">
+              <Square className="size-3 fill-current" aria-hidden /> {t.stopAction}
             </button>
           ) : (
             <button onClick={() => onStart(project.projectID)} className="inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 font-semibold text-on-accent transition-colors hover:bg-accent-strong">
-              <Play className="size-3 fill-current" aria-hidden /> {publishing && publishing !== "off" && !project.config?.services?.length ? "Start & publish" : "Start locally"}
+              <Play className="size-3 fill-current" aria-hidden /> {publishing && publishing !== "off" && !project.config?.services?.length ? text("Start and publish", "Jalankan dan publikasikan") : text("Start locally", "Jalankan lokal")}
             </button>
           )}
         </header>
@@ -646,7 +647,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                   <div className="flex flex-wrap gap-2">
                     <button type="button" className={action} disabled={limitBusy} onClick={() => { setLimitDraft(undefined); setLimitImpact(undefined); setServiceError(""); }}>Cancel</button>
                     {!limitImpact && <button type="submit" className={action} disabled={limitBusy}>Review changes</button>}
-                    {(limitImpact?.cpu === "live" || limitImpact?.memory === "live") && <button type="button" className={action} disabled={limitBusy} onClick={() => void applyLimits(false)}>Apply live changes</button>}
+                    {(limitImpact?.cpu === "live" || limitImpact?.memory === "live") && <button type="button" className={action} disabled={limitBusy} onClick={() => void applyLimits(false)}>{text("Apply without restarting", "Terapkan tanpa memulai ulang")}</button>}
                     {limitImpact && (limitImpact.cpu !== "unchanged" || limitImpact.memory !== "unchanged") && <button type="button" className={action} disabled={limitBusy} onClick={() => void applyLimits(true)}>Apply and restart {limitDraft.serviceID}</button>}
                   </div>
                 </form>}
@@ -655,7 +656,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
 
             <ProjectActivity key={project.projectID} projectID={project.projectID} />
             {!!project.config?.services?.length && <section className="rounded-xl border border-line bg-surface p-4 space-y-3">
-              <h3 className="font-semibold">Manual Git deployment</h3>
+              <h3 className="font-semibold">{text("Deploy from Git", "Deploy dari Git")}</h3>
               <form className="grid gap-2 sm:grid-cols-3" onSubmit={e=>{e.preventDefault();void reviewGit();}}>
                 <fieldset disabled={gitBusy} className="grid gap-1"><legend>Services to deploy</legend>{project.config.services.map(service=><label key={service.serviceID} className="flex items-center gap-2"><input type="checkbox" checked={gitServices.includes(service.serviceID)} onChange={e=>{setGitReview(undefined);setGitServices(old=>e.target.checked?[...old,service.serviceID]:old.filter(id=>id!==service.serviceID));}}/>{service.serviceID}</label>)}</fieldset>
                 <label className="grid gap-1">Remote<input className="panel-input" required disabled={gitBusy} value={gitRemote} onChange={e=>{setGitReview(undefined);setGitRemote(e.target.value);}}/></label>
@@ -667,7 +668,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 <p className="font-mono break-all">{gitReview.current} → {gitReview.incoming}</p>
                 {gitReview.changeSummary && <pre tabIndex={0} aria-label="Incoming file changes" className="max-h-48 overflow-auto rounded border border-line p-2 text-xs">{gitReview.changeSummary}</pre>}
                 {!!gitReview.dependencyInstalls?.length && <p className="text-muted break-words">Dependency installs with lifecycle scripts disabled: {gitReview.dependencyInstalls.join('; ')}.</p>}
-                <p className="text-warn-fg">Only a clean fast-forward checkout will be updated. Shared files and development watchers may affect other services. Build and restart order: {gitReview.serviceIDs.join(', ')}.</p>
+                <p className="text-warn-fg">{text("Update only if Git can fast-forward without changing local work. Shared files can affect other services. Build and restart order:", "Perbarui hanya jika Git bisa melakukan fast-forward tanpa mengubah pekerjaan lokal. Berkas bersama dapat memengaruhi layanan lain. Urutan build dan mulai ulang:")} {gitReview.serviceIDs.join(', ')}.</p>
                 <button type="button" className="panel-button panel-primary" disabled={gitBusy} onClick={()=>void deployGit()}>{gitReview.current===gitReview.incoming?'Deploy checked-out revision':'Approve pull and deploy'}</button>
               </div>}
               {gitMessage&&<p role="status" className="break-words">{gitMessage}</p>}
@@ -695,19 +696,19 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 <div className="flex min-w-0 items-start gap-3">
                   <Monitor aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />
                   <div>
-                    <h2 className="font-semibold">Local site</h2>
+                    <h2 className="font-semibold">{text("Local site", "Situs lokal")}</h2>
                     <p className="mt-1 font-mono text-xs text-muted">{localURL}</p>
                   </div>
                 </div>
                 {(isRunning || project.gatewayURL) && <a href={localURL} onClick={event => {event.preventDefault(); BrowserOpenURL(localURL);}} className={action}>
-                  Open local site <ExternalLink className="size-4" aria-hidden />
+                  {text("Open local site", "Buka situs lokal")} <ExternalLink className="size-4" aria-hidden />
                 </a>}
               </div>
               <PublicationControls key={project.projectID} project={project} onUpdated={onUpdated} />
               {!publishing || publishing === "off" ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-                  <div className="flex items-center gap-3"><Globe className="size-4 text-muted" aria-hidden />No public tunnel</div>
-                  <button onClick={() => setActiveTab("settings")} className={action}>Configure Publishing</button>
+                  <div className="flex items-center gap-3"><Globe className="size-4 text-muted" aria-hidden />{text("No public tunnel", "Tidak ada tunnel publik")}</div>
+                  <button onClick={() => setActiveTab("settings")} className={action}>{text("Set up public access", "Atur akses publik")}</button>
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-3 py-4">
@@ -788,7 +789,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                   onClick={() => onStop(project.projectID)}
                   className="rounded-lg bg-bad/20 border border-bad/30 px-3 py-1.5 text-bad-fg hover:bg-bad/30 font-bold"
                 >
-                  Stop and Edit
+                  {text("Stop to edit", "Hentikan untuk mengedit")}
                 </button>
               </div>
             )}
@@ -801,8 +802,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
 
             {/* Section 1: Run Settings */}
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
-              <h3 className="text-base font-semibold text-fg">Run Configuration</h3>
-              {hasServicePair && <p className="text-muted">Each service keeps its own deployment mode. Project-level run settings do not override a pair.</p>}
+              <h3 className="text-base font-semibold text-fg">{text("Run settings", "Pengaturan proses")}</h3>
+              {hasServicePair && <p className="text-muted">{text("Set the run mode for each service below.", "Atur mode tiap layanan di bawah.")}</p>}
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
@@ -816,7 +817,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                   />
                 </div>
                 <div>
-                  <label htmlFor="project-Script" className="block text-xs font-medium text-muted">Dev Script</label>
+                  <label htmlFor="project-Script" className="block text-xs font-medium text-muted">{text("Development script", "Skrip pengembangan")}</label>
                   <select id="project-Script"
                     disabled={settingsLocked || !legacyRuntimeEditable}
                     value={draftScript}
@@ -856,7 +857,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 </div>
                 <div>
                   <label htmlFor="project-Mem" className="block text-xs font-medium text-muted">
-                    Memory Limit (MB)
+                    {text("RAM limit (MB)", "Batas RAM (MB)")}
                   </label>
                   <input id="project-Mem"
                     type="number"
@@ -870,7 +871,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
 
               <div>
                 <label htmlFor="project-CPU" className="block text-xs font-medium text-muted">
-                  CPU Cores Allocation ({draftCPU} cores)
+                  {text("CPU limit (cores)", "Batas CPU (inti)")}: {draftCPU}
                 </label>
                 <input id="project-CPU"
                   type="range"
@@ -888,14 +889,14 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
 
             {/* Section 2: Local Health Check */}
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
-              <h3 className="text-base font-semibold text-fg">Local Health Check</h3>
+              <h3 className="text-base font-semibold text-fg">{text("Local health check", "Pemeriksaan lokal")}</h3>
               <p className="text-xs text-muted">
-                Configure health probe parameters to verify your local dev server before establishing tunnels and routing traffic.
+                {text("Check that the local server responds before opening a tunnel.", "Periksa respons server lokal sebelum membuka tunnel.")}
               </p>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label htmlFor="project-HealthPath" className="block text-xs font-medium text-muted">Probe Path</label>
+                  <label htmlFor="project-HealthPath" className="block text-xs font-medium text-muted">{text("Path to check", "Jalur yang diperiksa")}</label>
                   <input id="project-HealthPath"
                     type="text"
                     disabled={settingsLocked || hasServicePair}
@@ -906,7 +907,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                   />
                 </div>
                 <div>
-                  <label htmlFor="project-HealthStatus" className="block text-xs font-medium text-muted">Expected HTTP Status</label>
+                  <label htmlFor="project-HealthStatus" className="block text-xs font-medium text-muted">{text("Expected HTTP status", "Status HTTP yang diharapkan")}</label>
                   <input id="project-HealthStatus"
                     type="number"
                     disabled={settingsLocked || hasServicePair}
@@ -917,7 +918,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                   />
                 </div>
                 <div>
-                  <label htmlFor="project-HealthStartup" className="block text-xs font-medium text-muted">Startup Grace (Seconds)</label>
+                  <label htmlFor="project-HealthStartup" className="block text-xs font-medium text-muted">{text("Startup time allowed (seconds)", "Batas waktu mulai (detik)")}</label>
                   <input id="project-HealthStartup"
                     type="number"
                     min={5}
@@ -979,30 +980,29 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
 
             {/* Section 3: Publishing & Remote Access */}
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
-              <h3 className="text-base font-semibold text-fg">Publishing & Remote Access</h3>
+              <h3 className="text-base font-semibold text-fg">{text("Public access", "Akses publik")}</h3>
               <p className="text-xs text-muted">
-                Choose how this service is published to the web. Named custom domains require an active Cloudflare connection.
+                {text("A custom domain requires a Cloudflare connection.", "Domain sendiri memerlukan koneksi Cloudflare.")}
               </p>
 
               <div>
-                <label htmlFor="project-PubMode" className="block text-xs font-medium text-muted">Publishing Mode</label>
+                <label htmlFor="project-PubMode" className="block text-xs font-medium text-muted">{text("Access type", "Jenis akses")}</label>
                 <select id="project-PubMode"
                   disabled={settingsLocked}
-                  aria-label="Publishing mode"
                   value={draftPubMode}
                   onChange={(e) => setDraftPubMode(e.target.value as "off" | "temporary" | "named")}
                   className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
                 >
-                  <option value="off">Off (Local Only - 127.0.0.1)</option>
-                  <option value="temporary">Temporary Public URL (trycloudflare.com)</option>
-                  <option value="named">Named Custom Domain (Cloudflare Tunnel)</option>
+                  <option value="off">{text("Local only (127.0.0.1)", "Lokal saja (127.0.0.1)")}</option>
+                  <option value="temporary">{text("Temporary public URL (trycloudflare.com)", "URL publik sementara (trycloudflare.com)")}</option>
+                  <option value="named">{text("Custom domain (Cloudflare Tunnel)", "Domain sendiri (Cloudflare Tunnel)")}</option>
                 </select>
               </div>
 
               {draftPubMode === "named" && (
                 <div className="space-y-3 pt-2 border-t border-line">
                   <div>
-                    <label htmlFor="project-PubConn" className="block text-xs font-medium text-muted">Cloudflare Connection</label>
+                    <label htmlFor="project-PubConn" className="block text-xs font-medium text-muted">{text("Cloudflare connection", "Koneksi Cloudflare")}</label>
                     {cfConnections.length > 0 ? (
                       <select id="project-PubConn"
                         disabled={settingsLocked}
@@ -1019,7 +1019,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                       </select>
                     ) : (
                       <p className="mt-1 text-xs text-bad-fg">
-                        No Cloudflare connections found. Please add a Cloudflare API token in App Settings first.
+                        {text("Add a Cloudflare API token in Settings first.", "Tambahkan token API Cloudflare di Pengaturan terlebih dahulu.")}
                       </p>
                     )}
                   </div>
@@ -1150,7 +1150,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               <div>
                 {settingsSuccess && (
                   <span className="flex items-center gap-1.5 text-ok-fg text-xs font-bold">
-                    <Check className="h-4 w-4" /> Project settings saved successfully
+                    <Check className="h-4 w-4" /> {text("Settings saved", "Pengaturan disimpan")}
                   </span>
                 )}
                 {settingsError && (
@@ -1166,7 +1166,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                   onClick={handleDiscardSettings}
                   className="rounded-lg border border-line px-4 py-2 text-muted hover:border-line-strong hover:text-fg disabled:opacity-40 cursor-pointer"
                 >
-                  Discard Changes
+                  {text("Discard changes", "Buang perubahan")}
                 </button>
                 <button
                   type="button"
@@ -1174,17 +1174,17 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                   onClick={handleSaveSettings}
                   className="rounded-lg bg-accent px-5 py-2 font-semibold text-on-accent hover:bg-accent-strong disabled:opacity-40 cursor-pointer"
                 >
-                  {settingsSaving ? "Saving…" : "Save Project Settings"}
+                  {settingsSaving ? t.saving : t.saveChanges}
                 </button>
               </div>
             </div>
 
             {/* Danger Zone */}
             <div className="rounded-2xl border border-bad/30 bg-surface p-5 space-y-3">
-              <h3 className="text-base font-semibold text-bad-fg">Danger Zone</h3>
+              <h3 className="text-base font-semibold text-bad-fg">{text("Remove project", "Hapus proyek")}</h3>
               <p className="text-xs text-muted">
-                Removing this project unlinks it from LocalCloud registry and frees up its port.
-                Source code files on your hard drive are preserved and never deleted.
+                {text("Removing this project frees its port and keeps your files.", "Menghapus proyek ini membebaskan port tanpa menghapus berkas Anda.")}
+                
               </p>
               {cleanupError && (
                 <div className="rounded-lg border border-bad/30 bg-bad/10 p-3 text-xs text-bad-fg" role="alert">
@@ -1194,7 +1194,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               {hasOwnedPublishingResources && (
                 <div className="border-t border-bad/20 pt-3">
                   <p className="text-xs text-muted">
-                    LocalCloud owns the configured Cloudflare tunnel or DNS record. Stop the project before deleting those remote resources.
+                    {text("Stop this project before deleting its Cloudflare tunnel or DNS record.", "Hentikan proyek ini sebelum menghapus tunnel Cloudflare atau data DNS-nya.")}
                   </p>
                   <button
                     type="button"
@@ -1203,7 +1203,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                     className="mt-2 flex items-center gap-1.5 rounded-lg border border-bad/30 bg-bad/10 px-4 py-2 text-bad-fg hover:bg-bad/20 disabled:opacity-40"
                   >
                     <Trash2 className="h-4 w-4" />
-                    {cleanupSaving ? "Deleting Cloudflare resources…" : "Delete managed Cloudflare resources"}
+                    {cleanupSaving ? text("Deleting…", "Menghapus…") : text("Delete managed Cloudflare resources", "Hapus sumber daya Cloudflare yang dikelola")}
                   </button>
                 </div>
               )}
@@ -1214,7 +1214,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                   className="flex items-center gap-1.5 rounded-lg border border-bad/30 bg-bad/10 px-4 py-2 text-bad-fg hover:bg-bad/20 font-bold"
                 >
                   <Trash2 className="h-4 w-4" />
-                  Remove Project from LocalCloud
+                  {t.removeProject}
                 </button>
               </div>
             </div>

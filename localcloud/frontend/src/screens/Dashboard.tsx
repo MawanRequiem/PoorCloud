@@ -75,7 +75,7 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
         <div><h1 className="text-2xl font-semibold">{text('Host overview', 'Ringkasan host')}</h1><p className="mt-1 text-sm text-muted">{host ? `${host.os} / ${host.arch} · ${t.projectsManaged(projects.length)}` : t.projectsManaged(projects.length)}</p></div>
         <div className="flex flex-wrap gap-2">
           <button className={button} onClick={onAddProject}><Plus size={16} aria-hidden />{t.addProject}</button>
-          <button className={`${button} panel-primary`} onClick={recovery.start} disabled={recovery.busy || !recovery.selected.length} aria-busy={recovery.busy}><Power size={16} aria-hidden />{recovery.busy ? t.starting : t.bringOnline}</button>
+          <button className={`${button} panel-primary`} aria-describedby="startup-help" onClick={recovery.start} disabled={recovery.busy || !recovery.selected.length} aria-busy={recovery.busy}><Power size={16} aria-hidden />{recovery.busy ? t.starting : t.bringOnline}</button>
         </div>
       </header>
       <dl className="panel-capacity" aria-label={text('Host capacity', 'Kapasitas host')}>
@@ -131,12 +131,12 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
                 <tr><td><input type="checkbox" checked={selected.has(id)} aria-label={text(`Select ${name} for batch actions`, `Pilih ${name} untuk tindakan massal`)} onChange={() => setSelected(old => toggle(old, id))} /></td>
                   <th scope="row"><div className="flex items-center gap-1">{!!p.services?.length && <button className="panel-icon" aria-label={text(`${isOpen ? 'Collapse' : 'Expand'} ${name}`, `${isOpen ? 'Tutup' : 'Buka'} ${name}`)} aria-expanded={isOpen} onClick={() => setExpanded(old => toggle(old, id))}>{isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</button>}<button className="panel-link" onClick={() => onSelectProject(id)}>{name}</button></div>{feedback && <p className={`text-xs ${feedback.error ? 'text-bad-fg' : 'text-muted'}`} role="status">{feedback.message || t.recoveryRequested}</p>}{p.needsAttention && <p className="text-xs text-warn-fg">{p.attentionReason || t.projectNeedsAttention}</p>}</th>
                   <td className={status === 'partial' ? 'text-warn-fg' : ['failed', 'error'].includes(status) ? 'text-bad-fg' : running ? 'text-ok-fg' : 'text-muted'}>{state(status)}{running && p.healthStatus === 'unhealthy' && <small className="block text-bad-fg">{t.serverNoResponse}</small>}</td>
-                  <td className="font-mono">{running && p.cpuPercent > 0 ? `${p.cpuPercent.toFixed(1)}%` : '—'}<small className="block text-muted">{amount(cores)} {text('core cap', 'batas inti')}</small></td>
+                  <td className="font-mono">{running && p.cpuPercent > 0 ? `${p.cpuPercent.toFixed(1)}%` : '—'}<small className="block text-muted">{amount(cores)} {text('core limit', 'batas inti')}</small></td>
                   <td className="font-mono">{running ? amount(p.ramMB) : '—'} / {amount(limit)} MB</td>
                   <td><span className="font-mono">{amount(p.port)}</span><small className="block text-muted">{p.tunnelStatus === 'CONNECTED' ? t.tunnelConnected : p.config?.publishing?.mode === 'off' ? t.localOnly : p.tunnelStatus === 'FAILED' ? t.tunnelFailed : p.tunnelStatus ? p.tunnelStatus.toLowerCase() : '—'}</small></td>
                   <td><div className="flex flex-wrap items-center gap-2">
-                    <select className="panel-input" aria-label={text(`Login priority for ${name}`, `Prioritas login untuk ${name}`)} disabled={!recovery.settings || recovery.settingsBusy} value={recovery.settings?.projects?.find(member => member.projectID === id)?.priority ?? ''} onChange={e => void recovery.setPriority(id, e.target.value)}>
-                      <option value="">{text('Not at login', 'Tidak saat login')}</option><option value="critical">{text('Critical', 'Kritis')}</option><option value="high">{text('High', 'Tinggi')}</option><option value="normal">Normal</option><option value="low">{text('Low', 'Rendah')}</option>
+                    <select className="panel-input" aria-label={text(`Startup priority for ${name}`, `Prioritas mulai untuk ${name}`)} disabled={!recovery.settings || recovery.settingsBusy} value={recovery.settings?.projects?.find(member => member.projectID === id)?.priority ?? ''} onChange={e => void recovery.setPriority(id, e.target.value)}>
+                      <option value="">{text('Off', 'Nonaktif')}</option><option value="critical">{text('Critical', 'Kritis')}</option><option value="high">{text('High', 'Tinggi')}</option><option value="normal">Normal</option><option value="low">{text('Low', 'Rendah')}</option>
                     </select>
                   </div></td>
                   <td><div className="flex flex-wrap gap-1"><button className={button} disabled={busy || transitioning(p)} onClick={() => running ? onStop(id) : void onStart(id)}>{running ? t.stopAction : t.startAction}</button><button className={button} onClick={() => onLogs(id)}>{text('Logs', 'Log')}</button><button className="panel-icon" aria-label={`${t.removeProject}: ${name}`} title={t.removeProject} onClick={() => setPending({ kind: 'remove', ids: [id] })}>×</button></div></td>
@@ -152,9 +152,10 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
         </div>
       </section>
       <section aria-label={t.recoveryLabel} className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
-        <span>{text(`${recovery.selected.length} enrolled for recovery`, `${recovery.selected.length} terdaftar untuk pemulihan`)}</span>
+        <span>{text(`${recovery.selected.length} startup project${recovery.selected.length === 1 ? "" : "s"}`, `${recovery.selected.length} proyek otomatis`)}</span>
+        <p id="startup-help" className="basis-full">{t.recoveryHint}</p>
         <label className="flex items-center gap-2"><input type="checkbox" checked={!!recovery.login} disabled={recovery.login === undefined} onChange={e => recovery.toggleLogin(e.target.checked)} />{t.loginRecovery}</label>
-        {recovery.settings && <label className="flex items-center gap-2"><input type="checkbox" checked={!!recovery.settings.startMinimized} disabled={!recovery.login || recovery.settingsBusy} onChange={e => void recovery.saveSettings({startMinimized:e.target.checked})} />{text('Start minimized at login', 'Mulai diminimalkan saat login')}</label>}
+        {recovery.settings && <label className="flex items-center gap-2"><input type="checkbox" checked={!!recovery.settings.startMinimized} disabled={!recovery.login || recovery.settingsBusy} onChange={e => void recovery.saveSettings({startMinimized:e.target.checked})} />{text('Open minimized', 'Buka dalam keadaan diminimalkan')}</label>}
         {recovery.settings && <form className="flex flex-wrap items-center gap-2" onSubmit={e => {
           e.preventDefault();
           void recovery.saveSettings({
@@ -162,11 +163,11 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
             ...(retryDraft === undefined ? {} : {retryLimit: retryDraft}),
           });
         }}>
-          <label className="flex items-center gap-2">{text('Login delay (seconds)', 'Jeda login (detik)')}<input className="panel-input w-20" type="number" min="0" max="300" required value={delayDraft === undefined ? recovery.settings.delaySeconds : Number.isNaN(delayDraft) ? '' : delayDraft} onChange={e => setDelayDraft(e.target.valueAsNumber)} /></label>
-          <label className="flex items-center gap-2">{text('Retries per service (0 disables)', 'Percobaan ulang per layanan (0 nonaktif)')}<input className="panel-input w-20" type="number" min="0" max="5" required value={retryDraft === undefined ? recovery.settings.retryLimit ?? 3 : Number.isNaN(retryDraft) ? '' : retryDraft} onChange={e => setRetryDraft(e.target.valueAsNumber)} /></label>
-          <button type="submit" className={button} disabled={recovery.settingsBusy || (delayDraft ?? recovery.settings.delaySeconds) === recovery.settings.delaySeconds && (retryDraft ?? recovery.settings.retryLimit ?? 3) === (recovery.settings.retryLimit ?? 3)}>{text('Save recovery settings', 'Simpan pengaturan pemulihan')}</button>
+          <label className="flex items-center gap-2">{text('Wait after sign-in (seconds)', 'Jeda setelah masuk (detik)')}<input className="panel-input w-20" type="number" min="0" max="300" required value={delayDraft === undefined ? recovery.settings.delaySeconds : Number.isNaN(delayDraft) ? '' : delayDraft} onChange={e => setDelayDraft(e.target.valueAsNumber)} /></label>
+          <label className="flex items-center gap-2">{text('Retries per service (0 = off)', 'Percobaan ulang per layanan (0 = nonaktif)')}<input className="panel-input w-20" type="number" min="0" max="5" required value={retryDraft === undefined ? recovery.settings.retryLimit ?? 3 : Number.isNaN(retryDraft) ? '' : retryDraft} onChange={e => setRetryDraft(e.target.valueAsNumber)} /></label>
+          <button type="submit" className={button} disabled={recovery.settingsBusy || (delayDraft ?? recovery.settings.delaySeconds) === recovery.settings.delaySeconds && (retryDraft ?? recovery.settings.retryLimit ?? 3) === (recovery.settings.retryLimit ?? 3)}>{text('Save startup settings', 'Simpan pengaturan mulai')}</button>
         </form>}
-        {recovery.unattended && <button type="button" className={button} onClick={() => void recovery.cancel()}>{text('Cancel login recovery', 'Batalkan pemulihan login')}</button>}
+        {recovery.unattended && <button type="button" className={button} onClick={() => void recovery.cancel()}>{text('Cancel automatic start', 'Batalkan mulai otomatis')}</button>}
         {recovery.error && <p role="alert" className="basis-full text-bad-fg">{recovery.error}</p>}
       </section>
       <ConfirmModal open={!!pending} title={pending?.kind === 'remove' ? t.removeProject : t.stopAction}
