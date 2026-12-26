@@ -140,16 +140,20 @@ func r04Register(t *testing.T, cfg ProjectConfig) string {
 
 func r04WaitOperation(t *testing.T, operationID string) operations.OperationState {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		state, err := GetProjectOperation(operationID)
-		if err == nil && state.Status != string(operations.StatusRunning) {
-			return state
-		}
-		time.Sleep(10 * time.Millisecond)
+	// A cold Go build may need to compile the standard library.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	// Failed and canceled builds are expected in some cases. Assert their
+	// terminal state in the caller, not the waiter's success result.
+	waitErr := WaitForProjectOperation(ctx, operationID)
+	state, err := GetProjectOperation(operationID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("build operation did not finish")
-	return operations.OperationState{}
+	if ctx.Err() != nil || state.Status == string(operations.StatusRunning) {
+		t.Fatalf("build operation %s did not finish: %v", operationID, waitErr)
+	}
+	return state
 }
 
 func r04Build(t *testing.T, projectID, serviceID string, revision int64) operations.OperationState {
