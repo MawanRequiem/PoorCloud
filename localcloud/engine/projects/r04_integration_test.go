@@ -616,13 +616,20 @@ func TestR04GlobalBuildBoundAndRemoveDuringLease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("remove invalidated artifact lease: %v", err)
 	}
-	defer file.Close()
 	body, err := io.ReadAll(io.LimitReader(file, info.Size()))
+	closeErr := file.Close()
 	if err != nil {
 		t.Fatalf("leased artifact read: %v", err)
 	}
 	if len(body) != 8*1024*1024 {
 		t.Fatalf("leased artifact length = %d", len(body))
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	lease.Release()
+	if _, err := os.Stat(lease.Metadata().Root); !os.IsNotExist(err) {
+		t.Fatalf("removed project retained static build after last release: %v", err)
 	}
 }
 

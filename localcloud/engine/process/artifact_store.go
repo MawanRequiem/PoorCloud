@@ -73,8 +73,23 @@ func validArtifactDirectoryName(name string) bool {
 	return err == nil
 }
 
-func abandonedArtifactReceipt(storage *os.Root, name string) bool {
-	file, err := storage.OpenFile(filepath.Join(name, artifactReceiptName), os.O_RDONLY, 0)
+// A stopped store can still have leases. Track open origins across store
+// instances, including multiple restores of the same cached directory.
+var artifactPins = struct {
+	sync.Mutex
+	refs map[string]int
+}{refs: make(map[string]int)}
+
+func removableArtifact(storage *os.Root, name string) bool {
+	if artifactPins.refs[name] != 0 {
+		return false
+	}
+	directory, err := openArtifactChild(storage, name)
+	if err != nil {
+		return false
+	}
+	defer directory.Close()
+	file, _, err := openArtifactRegular(directory, artifactReceiptName)
 	if err != nil {
 		return false
 	}
@@ -87,11 +102,12 @@ func abandonedArtifactReceipt(storage *os.Root, name string) bool {
 	if json.Unmarshal(contents, &receipt) != nil || receipt.Owner != "localcloud" || receipt.Version != 1 || receipt.Token == "" {
 		return false
 	}
-	currentToken, err := artifactOwnershipToken()
-	return err == nil && receipt.Token != currentToken
+	return true
 }
 
 func cleanupAbandonedArtifacts(storage *os.Root) error {
+	artifactPins.Lock()
+	defer artifactPins.Unlock()
 	cached, _ := readArtifactCache(storage)
 	listing, err := storage.Open(".")
 	if err != nil {
@@ -103,7 +119,7 @@ func cleanupAbandonedArtifacts(storage *os.Root) error {
 		batch, readErr := listing.ReadDir(128)
 		for _, entry := range batch {
 			name := entry.Name()
-			if name == cached.Name || !validArtifactDirectoryName(name) || !abandonedArtifactReceipt(storage, name) {
+			if name == cached.Name || !validArtifactDirectoryName(name) || !removableArtifact(storage, name) {
 				continue
 			}
 			if err := storage.RemoveAll(name); err != nil {
@@ -149,19 +165,7 @@ func (origin *artifactOrigin) disposeStaged() error {
 		origin.mu.Unlock()
 		return errors.New("artifact ownership has already transferred")
 	}
-	origin.disposed = true
-	storage := origin.storage
-	root := origin.root
-	name := origin.name
-	origin.storage = nil
-	origin.root = nil
-	origin.mu.Unlock()
-	remove := true
-	if origin.cached {
-		cached, _ := readArtifactCache(storage)
-		remove = cached.Name != name
-	}
-	return closeOrigin(storage, root, name, remove)
+	return origin.disposeLocked()
 }
 
 func (origin *artifactOrigin) disposeOwned() error {
@@ -170,32 +174,36 @@ func (origin *artifactOrigin) disposeOwned() error {
 		origin.mu.Unlock()
 		return nil
 	}
+	return origin.disposeLocked()
+}
+
+func (origin *artifactOrigin) disposeLocked() error {
 	origin.disposed = true
-	storage := origin.storage
-	root := origin.root
-	name := origin.name
-	origin.storage = nil
-	origin.root = nil
+	storage, root, name := origin.storage, origin.root, origin.name
+	origin.storage, origin.root = nil, nil
 	origin.mu.Unlock()
+	artifactPins.Lock()
+	defer artifactPins.Unlock()
+	artifactPins.refs[name]--
+	if artifactPins.refs[name] > 0 {
+		return closeOrigin(storage, root, name, false)
+	}
+	delete(artifactPins.refs, name)
 	remove := true
 	if origin.cached {
-		cached, _ := readArtifactCache(storage)
-		remove = cached.Name != name
+		cached, err := readArtifactCache(storage)
+		remove = os.IsNotExist(err) || (err == nil && cached.Name != name)
 	}
 	return closeOrigin(storage, root, name, remove)
 }
 
 func closeOrigin(storage *os.Root, root *os.Root, name string, remove bool) error {
 	var disposeErr error
-	if remove && storage != nil {
-		if err := storage.RemoveAll(name); err != nil {
-			disposeErr = errors.Join(disposeErr, err)
-		}
-	}
 	if root != nil {
-		if err := root.Close(); err != nil {
-			disposeErr = errors.Join(disposeErr, err)
-		}
+		disposeErr = root.Close()
+	}
+	if remove && storage != nil {
+		disposeErr = errors.Join(disposeErr, storage.RemoveAll(name))
 	}
 	if storage != nil {
 		if err := storage.Close(); err != nil {

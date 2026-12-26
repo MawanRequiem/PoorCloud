@@ -209,6 +209,59 @@ func TestArtifactHTTPRules(t *testing.T) {
 	}
 }
 
+func TestCacheReplacementAfterStopRetainsOnlyLatestAndLeasedBuilds(t *testing.T) {
+	root, base := t.TempDir(), t.TempDir()
+	build := func(body string) (*StaticArtifactStore, *StaticArtifact) {
+		t.Helper()
+		store, err := NewStaticArtifactStore(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		artifact := stageArtifactFixture(t, root, base, body, ArtifactLimits{})
+		if err := CacheStaticArtifact(artifact); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Activate(artifact); err != nil {
+			t.Fatal(err)
+		}
+		return store, artifact
+	}
+	first, original := build("first")
+	lease, err := first.Acquire(original.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second, previous := build("second")
+	file, _, err := lease.Open("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	lease.Release()
+	waitForArtifactRemoval(t, original.Root)
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	third, current := build("third")
+	if err := third.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(previous.Root); !os.IsNotExist(err) {
+		t.Fatalf("superseded build remains after stop: %v", err)
+	}
+	restored, err := RestoreStaticArtifact(base, current.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.origin.disposeStaged(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestArtifactStoreCloseWaitsForLeaseAndIsRepeatable(t *testing.T) {
 	root := t.TempDir()
 	base := t.TempDir()

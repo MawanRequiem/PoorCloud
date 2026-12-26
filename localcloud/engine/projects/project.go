@@ -1110,7 +1110,16 @@ func RemoveProject(projectID string) error {
 	if err := UnregisterProject(projectID); err != nil {
 		return err
 	}
-	for serviceID := range p.Builds {
+	for serviceID, build := range p.Builds {
+		if build.ArtifactID != "" {
+			directory, err := buildArtifactDirectory(projectID, serviceID)
+			if err != nil {
+				return err
+			}
+			if err := process.RemoveStaticArtifactCache(directory); err != nil {
+				return err
+			}
+		}
 		directory, err := goBuildDirectory(projectID, serviceID)
 		if err == nil {
 			_ = os.RemoveAll(directory)

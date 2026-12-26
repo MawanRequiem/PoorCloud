@@ -48,6 +48,8 @@ func CacheStaticArtifact(artifact *StaticArtifact) error {
 	if origin.disposed || !sameArtifactMetadata(*artifact, origin.metadata) {
 		return fmt.Errorf("artifact is no longer staged")
 	}
+	artifactPins.Lock()
+	defer artifactPins.Unlock()
 	previous, _ := readArtifactCache(origin.storage)
 	data := origin.metadata
 	data.Root = ""
@@ -83,8 +85,7 @@ func CacheStaticArtifact(artifact *StaticArtifact) error {
 		return err
 	}
 	origin.cached = true
-	// An artifact from a previous process cannot have active leases here.
-	if previous.Name != "" && previous.Name != origin.name && abandonedArtifactReceipt(origin.storage, previous.Name) {
+	if previous.Name != "" && previous.Name != origin.name && removableArtifact(origin.storage, previous.Name) {
 		_ = origin.storage.RemoveAll(previous.Name)
 	}
 	return nil
@@ -97,38 +98,60 @@ func RestoreStaticArtifact(directory, expectedID string) (*StaticArtifact, error
 	if err != nil {
 		return nil, err
 	}
+	artifactPins.Lock()
 	cache, err := readArtifactCache(storage)
 	if err != nil {
+		artifactPins.Unlock()
 		storage.Close()
 		return nil, err
 	}
+	artifactPins.refs[cache.Name]++
+	artifactPins.Unlock()
+	origin := &artifactOrigin{storage: storage, name: cache.Name, cached: true}
 	root, err := openArtifactChild(storage, cache.Name)
 	if err != nil {
-		storage.Close()
+		_ = origin.disposeStaged()
 		return nil, err
 	}
+	origin.root = root
 	metadata := cache.Data
 	metadata.Root = filepath.Join(directory, cache.Name)
 	if err := verifyCachedArtifact(root, metadata, expectedID); err != nil {
-		_ = closeOrigin(storage, root, cache.Name, false)
+		_ = origin.disposeStaged()
 		return nil, err
 	}
-	// Restored artifacts now belong to this process. Refresh the receipt so
-	// replacing the cache cannot remove files held by a current preview lease.
-	if err := refreshArtifactReceipt(root); err != nil {
-		_ = closeOrigin(storage, root, cache.Name, false)
-		return nil, err
-	}
+	origin.metadata = metadata
 	result := cloneArtifact(metadata)
-	result.origin = &artifactOrigin{storage: storage, root: root, name: cache.Name, metadata: metadata, cached: true}
+	result.origin = origin
 	return &result, nil
 }
 
-func refreshArtifactReceipt(root *os.Root) error {
-	if err := root.Remove(artifactReceiptName); err != nil && !os.IsNotExist(err) {
+// RemoveStaticArtifactCache drops the restart reference, not live leases.
+func RemoveStaticArtifactCache(directory string) error {
+	storage, err := openArtifactDirectory(directory)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	return writeArtifactReceipt(root)
+	defer storage.Close()
+	artifactPins.Lock()
+	defer artifactPins.Unlock()
+	cache, err := readArtifactCache(storage)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := storage.Remove(artifactCacheName); err != nil {
+		return err
+	}
+	if removableArtifact(storage, cache.Name) {
+		return storage.RemoveAll(cache.Name)
+	}
+	return nil
 }
 
 func verifyCachedArtifact(root *os.Root, metadata StaticArtifact, expectedID string) error {

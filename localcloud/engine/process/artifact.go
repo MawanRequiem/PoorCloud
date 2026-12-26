@@ -128,12 +128,16 @@ func StageStaticArtifactContext(ctx context.Context, sourceRoot, outputDir, arti
 		storage.Close()
 		return nil, err
 	}
+	artifactPins.Lock()
 	if err := writeArtifactReceipt(staged); err != nil {
+		artifactPins.Unlock()
 		staged.Close()
 		storage.RemoveAll(name)
 		storage.Close()
 		return nil, err
 	}
+	artifactPins.refs[name]++
+	artifactPins.Unlock()
 	origin := &artifactOrigin{storage: storage, root: staged, name: name}
 	success := false
 	defer func() {
