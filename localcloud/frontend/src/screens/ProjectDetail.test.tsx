@@ -3,9 +3,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ProjectDetail } from './ProjectDetail';
 import { LangProvider } from '../i18n';
 import type { ProjectState } from '../types';
-import { ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings } from '../../wailsjs/go/main/App';
+import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
+ RunURLActions:vi.fn(async()=>[{id:'a',status:'unknown',configRevision:1,endpointGeneration:3}]),ReconcileURLAction:vi.fn().mockResolvedValue(undefined),
  StartService:vi.fn().mockResolvedValue(undefined),StopService:vi.fn().mockResolvedValue(undefined),
  PrepareLiveLimits:vi.fn(async () => ({currentCPUCores:1,currentMemoryMB:512,cpu:'live',memory:'restart'})),
  ApplyLiveLimits:vi.fn().mockResolvedValue(undefined), RestartWithLimits:vi.fn().mockResolvedValue(undefined),
@@ -24,6 +25,16 @@ vi.mock('../components/FrontendConnection',()=>({FrontendConnection:()=>null}));
 const project={projectID:'p1',revision:1,configRevision:1,name:'Fixture',framework:'vite',status:'stopped',processStatus:'stopped',projectPath:'/fixture',port:5173,scriptName:'dev',runtime:'node',memoryLimitMB:512,cpuCores:1,config:{run:{framework:'vite'},publishing:{mode:'off'},health:{path:'/',expectedStatus:200,startupSeconds:45}}} as unknown as ProjectState;
 const View=({p}:{p:ProjectState})=><LangProvider><ProjectDetail project={p} sidebarOpen={false} onBack={()=>{}} onStart={()=>{}} onStop={()=>{}} /></LangProvider>;
 beforeEach(()=>{localStorage.setItem('lc-lang','en');vi.clearAllMocks()});
+
+it('requires a file review before retrying an interrupted environment update',async()=>{
+ const p={...project,config:{...project.config,urlActions:[{id:'a',kind:'env',key:'API_URL',path:'/fixture/.env'}]}} as ProjectState;
+ render(<View p={p}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Run pending URL actions'}));
+ fireEvent.click(await screen.findByRole('button',{name:'Verified not updated'}));
+ await waitFor(()=>expect(ReconcileURLAction).toHaveBeenCalledWith('p1','a',1,3,false));
+ expect(RunURLActions).toHaveBeenCalledTimes(1);
+ expect(await screen.findByText(/Run pending actions to retry/)).toBeTruthy();
+});
 
 it('retains dirty settings through runtime and external configuration refreshes',async()=>{
  const view=render(<View p={project}/>);

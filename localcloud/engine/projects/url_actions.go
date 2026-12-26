@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -271,8 +272,7 @@ func writeURLActionRecord(path string, data []byte) error {
 	return os.Rename(file.Name(), path)
 }
 
-// ReconcileURLAction records an operator-verified outcome. It does not send a
-// webhook; a separately requested run consumes the retryable record.
+// ReconcileURLAction records an operator-verified outcome without repeating the action.
 func ReconcileURLAction(id, actionID string, revision, generation int64, delivered bool) error {
 	token, err := AcquireProjectAdmission(id, "URL action reconciliation")
 	if err != nil {
@@ -286,15 +286,8 @@ func ReconcileURLAction(id, actionID string, revision, generation int64, deliver
 	if p.ConfigRevision != revision || p.EndpointGeneration != generation || p.PublicHealth.Status != "healthy" {
 		return fmt.Errorf("endpoint or settings changed; reload before reconciling")
 	}
-	found := false
-	for _, action := range p.Config.URLActions {
-		if action.ID == actionID && action.Kind == "webhook" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return fmt.Errorf("webhook action no longer configured")
+	if !slices.ContainsFunc(p.Config.URLActions, func(action URLAction) bool { return action.ID == actionID }) {
+		return fmt.Errorf("URL action no longer configured")
 	}
 	storage, err := core.GetStorageDir()
 	if err != nil {
@@ -307,14 +300,14 @@ func ReconcileURLAction(id, actionID string, revision, generation int64, deliver
 	}
 	var result URLActionResult
 	if err := json.Unmarshal(data, &result); err != nil || result.ID != actionID || result.Status != "unknown" && result.Status != "running" {
-		return fmt.Errorf("action does not have an uncertain delivery")
+		return fmt.Errorf("action does not have an uncertain outcome")
 	}
 	if delivered {
 		result.Status = "succeeded"
-		result.Message = "Delivery verified by operator"
+		result.Message = "Completion verified by operator"
 	} else {
 		result.Status = "failed"
-		result.Message = "Non-delivery verified by operator"
+		result.Message = "Operator verified that the action did not complete"
 	}
 	data, err = json.Marshal(result)
 	if err != nil {

@@ -270,7 +270,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     setActionError('');
     try {
       await ReconcileURLAction(project.projectID,result.id,result.configRevision,result.endpointGeneration,delivered);
-      setActionResults(old=>old.map(item=>item.id===result.id?{...item,status:delivered?'succeeded':'failed',message:delivered?'Delivery verified.':'Non-delivery verified. Run pending actions to retry.'}:item));
+      setActionResults(old=>old.map(item=>item.id===result.id?{...item,status:delivered?'succeeded':'failed',message:delivered?text('Confirmed.','Dikonfirmasi.'):text('Run pending actions to retry.','Jalankan tindakan tertunda untuk mencoba lagi.')}:item));
     } catch (err) { setActionError(String(err)); }
     finally { setActionsBusy(false); }
   };
@@ -679,7 +679,14 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               {actionError && <p role="alert" className="text-bad-fg">{actionError}</p>}
               {actionResults.map(result=>{
                 const config=project.config?.urlActions?.find(action=>action.id===result.id);
-                return <div key={result.id} className="space-y-2"><p role="status" className="break-all">{config?.key || config?.destination || result.id} · {result.status} {result.message}</p>{result.status==='unknown' && config?.kind==='webhook' && <div className="flex flex-wrap gap-2"><button type="button" className="panel-button" disabled={actionsBusy} onClick={()=>void reconcileURLAction(result,true)}>Verified delivered</button><button type="button" className="panel-button" disabled={actionsBusy} onClick={()=>void reconcileURLAction(result,false)}>Verified not delivered</button></div>}</div>;
+                return <div key={result.id} className="space-y-2">
+                  <p role="status" className="break-all">{config?.key || config?.destination || result.id} · {result.status} {result.message}</p>
+                  {result.status==='unknown' && config && <div className="flex flex-wrap gap-2">
+                    {config.kind==='env' && <p className="basis-full break-all">{text('Check the value before retrying. A retry replaces the current value in this file:', 'Periksa nilainya sebelum mencoba lagi. Percobaan ulang mengganti nilai saat ini di berkas:')} {config.path}</p>}
+                    <button type="button" className="panel-button" disabled={actionsBusy} onClick={()=>void reconcileURLAction(result,true)}>{config.kind==='env' ? text('Verified updated','Sudah diperbarui') : text('Verified delivered','Sudah terkirim')}</button>
+                    <button type="button" className="panel-button" disabled={actionsBusy} onClick={()=>void reconcileURLAction(result,false)}>{config.kind==='env' ? text('Verified not updated','Belum diperbarui') : text('Verified not delivered','Belum terkirim')}</button>
+                  </div>}
+                </div>;
               })}
             </section>}
             {project.needsAttention && (

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"localcloud/engine/core"
@@ -57,6 +58,82 @@ func TestURLActionsSkipCompletedAndRejectStaleGeneration(t *testing.T) {
 	}
 	if _, err := RunURLActions(context.Background(), "project", 1); err == nil {
 		t.Fatal("stale revision accepted")
+	}
+}
+
+func TestURLActionReconcilesInterruptedEnvWriteBeforeRetry(t *testing.T) {
+	storage := t.TempDir()
+	ResetForTesting(storage)
+	core.SetStorageDir(storage)
+	t.Cleanup(core.ResetStorageDir)
+	root := t.TempDir()
+	file := filepath.Join(root, ".env")
+	if err := os.WriteFile(file, []byte("API_URL=manual\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	action := URLAction{ID: "api", Kind: "env", Path: file, Key: "API_URL"}
+	p := &Project{ProjectID: "p", RunID: "run", ConfigRevision: 1, EndpointGeneration: 2,
+		PublicHealth: PublicBackendHealth{Status: "healthy", URL: "https://api.example.com"},
+		Config:       ProjectConfig{AuthorizedRoots: []string{root}, URLActions: []URLAction{action}}}
+	registry.mu.Lock()
+	registry.projects[p.ProjectID] = p
+	registry.mu.Unlock()
+	dir := filepath.Join(storage, "url-actions")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := urlActionRecordPath(dir, p, action.ID)
+	for _, delivered := range []bool{true, false} {
+		if err := writeURLActionRecord(path, []byte(`{"id":"api","status":"running"}`)); err != nil {
+			t.Fatal(err)
+		}
+		results, err := RunURLActions(t.Context(), p.ProjectID, 1)
+		if err != nil || len(results) != 1 || results[0].Status != "unknown" {
+			t.Fatalf("interrupted edit was retried: %+v %v", results, err)
+		}
+		if err := ReconcileURLAction(p.ProjectID, action.ID, 1, 2, delivered); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(file)
+		if err != nil || string(data) != "API_URL=manual\n" {
+			t.Fatalf("reconciliation changed file: %q %v", data, err)
+		}
+		results, err = RunURLActions(t.Context(), p.ProjectID, 1)
+		if err != nil || len(results) != 1 || results[0].Status != "succeeded" {
+			t.Fatalf("could not resolve interrupted edit: %+v %v", results, err)
+		}
+		expected := "manual"
+		if !delivered {
+			expected = p.PublicHealth.URL
+		}
+		data, err = os.ReadFile(file)
+		if err != nil || string(data) != "API_URL="+expected+"\n" {
+			t.Fatalf("unexpected replay: %q %v", data, err)
+		}
+	}
+}
+
+func TestURLActionWebhookLostResponseDoesNotResend(t *testing.T) {
+	for _, status := range []int{http.StatusNoContent, http.StatusServiceUnavailable, 0} {
+		var calls atomic.Int32
+		_, network := publicProbeFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			if r.Method != http.MethodPost || r.URL.Path != "/notify" || r.TLS.ServerName != "example.com" {
+				t.Errorf("unexpected webhook target: %s %s %s", r.Method, r.URL.Path, r.TLS.ServerName)
+			}
+			if status == 0 {
+				panic(http.ErrAbortHandler) // Connection lost after receiving the request.
+			}
+			w.WriteHeader(status)
+		}))
+		result, err := sendEndpointWebhook(t.Context(), "https://example.com/notify", "https://api.example.com", network, func() bool { return true })
+		want := "unknown"
+		if status == http.StatusNoContent {
+			want = "succeeded"
+		}
+		if result != want || (err == nil) != (want == "succeeded") || calls.Load() != 1 {
+			t.Fatalf("HTTP %d: %s, %v, %d requests", status, result, err, calls.Load())
+		}
 	}
 }
 
