@@ -215,6 +215,37 @@ func TestFailedProjectLoadDoesNotExposePartialRegistry(t *testing.T) {
 	}
 }
 
+func TestPrepareApplicationConfigResolvesWorkspaceAlias(t *testing.T) {
+	workspace, outside := t.TempDir(), t.TempDir()
+	alias := filepath.Join(t.TempDir(), "workspace")
+	if err := os.Symlink(workspace, alias); err != nil {
+		t.Skipf("directory links unavailable: %v", err)
+	}
+	root, err := filepath.EvalSymlinks(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := &scanner.ApplicationScanResult{RootDir: alias}
+	cfg := ProjectConfig{Run: processRunConfig(alias), Services: []ServiceConfig{v2Service("web", ServiceRoleWeb, alias, 3110)}}
+	prepared, err := PrepareApplicationConfig(scan, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared.Run.ProjectPath != root || !authorizedRootContains(prepared.AuthorizedRoots, root) {
+		t.Fatalf("workspace not canonical: %q, %v", prepared.Run.ProjectPath, prepared.AuthorizedRoots)
+	}
+	if err := os.Symlink(outside, filepath.Join(workspace, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Services[0].RootDir = filepath.Join(alias, "escape")
+	if _, err := PrepareApplicationConfig(scan, cfg); err == nil {
+		t.Fatal("service link escaped workspace")
+	}
+	cfg.AuthorizedRoots = []string{filepath.Join(alias, "escape")}
+	if _, err := PrepareApplicationConfig(scan, cfg); err != nil {
+		t.Fatal(err)
+	}
+}
 func TestPrepareApplicationConfigRejectsForgedRootAndPersistsExplicitSelection(t *testing.T) {
 	workspace := t.TempDir()
 	outside := t.TempDir()

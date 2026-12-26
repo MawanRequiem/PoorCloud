@@ -135,24 +135,31 @@ func PrepareApplicationConfig(scan *scanner.ApplicationScanResult, cfg ProjectCo
 	if len(cfg.Services) == 0 {
 		return cfg, fmt.Errorf("application scan found no services")
 	}
+	workspace, err := canonicalApplicationRoot(scan.RootDir)
+	if err != nil {
+		return ProjectConfig{}, fmt.Errorf("resolve workspace: %w", err)
+	}
+	for i, selected := range cfg.AuthorizedRoots {
+		root, err := canonicalApplicationRoot(selected)
+		if err != nil {
+			return ProjectConfig{}, fmt.Errorf("resolve authorized root: %w", err)
+		}
+		cfg.AuthorizedRoots[i] = root
+	}
 	authorizedRoots := append([]string(nil), cfg.AuthorizedRoots...)
 	for i := range cfg.Services {
 		service := &cfg.Services[i]
-		root, err := filepath.EvalSymlinks(service.RootDir)
+		root, err := canonicalApplicationRoot(service.RootDir)
 		if err != nil {
 			return ProjectConfig{}, fmt.Errorf("resolve service %s root: %w", service.ServiceID, err)
 		}
-		root, err = filepath.Abs(root)
-		if err != nil {
-			return ProjectConfig{}, err
-		}
-		if !pathEqualOrWithin(scan.RootDir, root) && !authorizedRootContains(cfg.AuthorizedRoots, root) {
+		if !pathEqualOrWithin(workspace, root) && !authorizedRootContains(cfg.AuthorizedRoots, root) {
 			return ProjectConfig{}, fmt.Errorf("service %s root is outside the selected workspace; select its folder explicitly", service.ServiceID)
 		}
 		service.RootDir = root
 		authorizedRoots = append(authorizedRoots, root)
 	}
-	authorizedRoots = append(authorizedRoots, scan.RootDir)
+	authorizedRoots = append(authorizedRoots, workspace)
 	cfg.AuthorizedRoots = authorizedRoots
 	if cfg.Health.Path == "" {
 		cfg.Health = DefaultHealthConfig()
@@ -160,8 +167,8 @@ func PrepareApplicationConfig(scan *scanner.ApplicationScanResult, cfg ProjectCo
 	if cfg.Publishing.Mode == "" {
 		cfg.Publishing = DefaultPublishingConfig()
 	}
-	if cfg.Run.ProjectPath == "" {
-		cfg.Run.ProjectPath = scan.RootDir
+	if cfg.Run.ProjectPath == "" || cfg.Run.ProjectPath == scan.RootDir {
+		cfg.Run.ProjectPath = workspace
 	}
 	if cfg.Run.ScriptName == "" {
 		cfg.Run.ScriptName = "service"
@@ -205,6 +212,17 @@ func PrepareApplicationConfig(scan *scanner.ApplicationScanResult, cfg ProjectCo
 	return cfg, nil
 }
 
+func canonicalApplicationRoot(path string) (string, error) {
+	if path == "" {
+		return "", fmt.Errorf("root directory is required")
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(resolved)
+}
+
 func authorizedRootContains(authorized []string, candidate string) bool {
 	for _, root := range authorized {
 		if pathEqualOrWithin(root, candidate) {
@@ -220,7 +238,7 @@ func RegisterApplicationWithConfig(scan *scanner.ApplicationScanResult, cfg Proj
 	if err != nil {
 		return "", err
 	}
-	legacyScan := &scanner.ScanResult{Name: scan.Name, ProjectPath: scan.RootDir, DefaultPort: cfg.Run.Port}
+	legacyScan := &scanner.ScanResult{Name: scan.Name, ProjectPath: cfg.Run.ProjectPath, DefaultPort: cfg.Run.Port}
 	for _, service := range cfg.Services {
 		if service.Role == ServiceRoleFrontend || service.Role == ServiceRoleWeb {
 			legacyScan.Framework = string(service.Runtime)
