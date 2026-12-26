@@ -18,7 +18,7 @@ it('exports masked history with its source even when search hides the line', asy
     render(<LogTerminal projectIDs={['p']} names={new Map([['p', 'Project']])} />);
     await screen.findByText('token=[REDACTED]');
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'unmatched' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Unduh .log' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download .log' }));
     expect(download).toHaveBeenCalledOnce();
     const blob = create.mock.calls[0][0];
     const { promise, resolve, reject } = Promise.withResolvers<string>();

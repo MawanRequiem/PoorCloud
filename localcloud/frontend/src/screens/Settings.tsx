@@ -192,7 +192,6 @@ export const Settings: React.FC<SettingsProps> = ({
     setGeneralSaving(true);
     try {
       localStorage.setItem("lc-theme", draftTheme);
-      localStorage.setItem("lc-lang", draftLang);
       localStorage.setItem("lc-notify-tunnel", String(draftNotifyTunnel));
       localStorage.setItem("lc-notify-crash", String(draftNotifyCrash));
       setTheme(draftTheme);

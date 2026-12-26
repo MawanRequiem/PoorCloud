@@ -16,6 +16,30 @@ vi.mock('../../wailsjs/go/main/App',()=>({
 vi.mock('../../wailsjs/runtime/runtime',()=>({BrowserOpenURL:vi.fn()}));
 beforeEach(()=>{sessionStorage.clear();localStorage.clear();localStorage.setItem('lc-lang','en');localStorage.setItem('lc-theme','dark')});
 
+it.each([null, 'unsupported', 'en', 'id'])('uses English unless Indonesian was explicitly saved (%s)', async saved => {
+  if (saved === null) localStorage.removeItem('lc-lang');
+  else localStorage.setItem('lc-lang', saved);
+  render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={() => {}} /></LangProvider></ThemeProvider>);
+  const indonesian = saved === 'id';
+  expect(screen.getByRole('button', { name: indonesian ? 'Bahasa Indonesia' : 'English' }).getAttribute('aria-pressed')).toBe('true');
+  expect(document.documentElement.lang).toBe(indonesian ? 'id' : 'en');
+  expect(localStorage.getItem('lc-lang')).toBe(saved);
+});
+
+it('saves Indonesian only after confirmation and keeps it across launches', async () => {
+  localStorage.removeItem('lc-lang');
+  const view = <ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={() => {}} /></LangProvider></ThemeProvider>;
+  const first = render(view);
+  fireEvent.click(screen.getByRole('button', { name: 'Bahasa Indonesia' }));
+  expect(document.documentElement.lang).toBe('en');
+  fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+  await waitFor(() => expect(document.documentElement.lang).toBe('id'));
+  first.unmount();
+  render(view);
+  expect(screen.getByRole('button', { name: 'Bahasa Indonesia' }).getAttribute('aria-pressed')).toBe('true');
+  expect(localStorage.getItem('lc-lang')).toBe('id');
+});
+
 it('keeps installation cancellable and recovers its operation after remount', async()=>{
  vi.mocked(InstallConnectorOperation).mockResolvedValue({id:'install1'} as Awaited<ReturnType<typeof InstallConnectorOperation>>);
  vi.mocked(GetOperation).mockResolvedValue({id:'install1',kind:'connector-install',status:'running'} as Awaited<ReturnType<typeof GetOperation>>);

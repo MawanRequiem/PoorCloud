@@ -2,14 +2,14 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { STRINGS, type Lang, type Strings } from "./strings";
 
 const LangContext = createContext<{ lang: Lang; t: Strings; setLang: (l: Lang) => void }>({
-  lang: "id",
-  t: STRINGS.id,
+  lang: "en",
+  t: STRINGS.en,
   setLang: () => {},
 });
 
 export function LangProvider({ children }: { children: ReactNode }) {
   const [lang, setLang] = useState<Lang>(
-    () => (localStorage.getItem("lc-lang") as Lang) || "id",
+    () => localStorage.getItem("lc-lang") === "id" ? "id" : "en",
   );
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
   const change = (l: Lang) => {

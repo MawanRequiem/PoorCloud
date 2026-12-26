@@ -91,7 +91,7 @@ func (a *App) recordAlert(project, service, kind, message string) {
 // PickDirectory opens a native folder picker and returns the chosen path.
 func (a *App) PickDirectory() (string, error) {
 	return wailsRuntime.OpenDirectoryDialog(a.appContext(), wailsRuntime.OpenDialogOptions{
-		Title: "Pilih folder proyek",
+		Title: "Choose a project folder",
 	})
 }
 
