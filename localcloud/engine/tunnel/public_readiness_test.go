@@ -123,7 +123,12 @@ func TestConnectorRegistrationDoesNotExtendPublicReadinessDeadline(t *testing.T)
 
 func TestReadinessAttemptsShareDeadlineAndRejectOldProbe(t *testing.T) {
 	const id = "attempt-readiness"
-	instance := &TunnelInstance{Generation: 42, Status: "REGISTERED", URL: "https://api.example.com"}
+	// Start partway through the original budget so a reset is observable
+	// even when all three attempts happen in the same clock tick.
+	instance := &TunnelInstance{
+		Generation: 42, Status: "REGISTERED", URL: "https://api.example.com",
+		readinessDeadline: time.Now().Add(publicationReadinessTimeout / 2),
+	}
 	if err := reserveTunnelInstance(id, instance); err != nil {
 		t.Fatal(err)
 	}
