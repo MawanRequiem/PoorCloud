@@ -177,7 +177,16 @@ func TestDockerOwnedBindMountsNative(t *testing.T) {
 	if err := os.WriteFile(fixture, []byte("disposable"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(root, "writable space"), 0700); err != nil {
+	// The container drops DAC override and may run under a different UID.
+	// Keep the parent private; test read-only enforcement at the mount itself.
+	output := filepath.Join(root, "writable space")
+	if err := os.Mkdir(output, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(fixture, 0666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(output, 0777); err != nil {
 		t.Fatal(err)
 	}
 	path, port := filepath.Join(root, "compose.yaml"), r04FreePort(t)
