@@ -190,7 +190,12 @@ func extractZip(ctx context.Context, entry *CatalogEntry, archivePath, targetDir
 	}
 	defer reader.Close()
 
-	deadline := time.Now().Add(60 * time.Second)
+	budget := time.Minute
+	// The Windows Go SDK has thousands of files, each flushed before activation.
+	if entry.OS == "windows" && entry.Product == "go" {
+		budget = 3 * time.Minute
+	}
+	deadline := time.Now().Add(budget)
 	var totalExtracted int64
 	var fileCount int
 	var deferredLinks []deferredLink
@@ -203,7 +208,7 @@ func extractZip(ctx context.Context, entry *CatalogEntry, archivePath, targetDir
 		default:
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("extraction timed out after 60 seconds")
+			return fmt.Errorf("extraction timed out after %s", budget)
 		}
 
 		fileCount++
