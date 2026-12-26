@@ -97,7 +97,11 @@ func applicationFixture(t *testing.T, pair bool, frontendEnv map[string]string) 
 			t.Error(err)
 		}
 	})
-	return id, cfg
+	registered, err := SnapshotProject(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return registered.ProjectID, registered.Config
 }
 
 func applicationGET(t *testing.T, target string, wantStatus int) string {
