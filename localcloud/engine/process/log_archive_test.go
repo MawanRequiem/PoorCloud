@@ -1,13 +1,93 @@
 package process
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"localcloud/engine/core"
 )
+
+func TestLogArchivePrivatePermissionsAndByteBudgets(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "logs")
+	a := logArchive{dir: dir, retention: core.LogRetention{Days: 7, ProjectMB: 4, TotalMB: 8}}
+	now := time.Now()
+	write := func(project string, seq int64) {
+		t.Helper()
+		at := now.Add(time.Duration(seq) * time.Minute)
+		entries := make([]LogLineEntry, 768)
+		line := strings.Repeat("x", MaxLineLength)
+		for i := range entries {
+			entries[i] = LogLineEntry{Seq: seq*1000 + int64(i), Timestamp: at.UnixMilli(), Text: line}
+		}
+		if err := a.append(project, entries, at); err != nil {
+			t.Fatal(err)
+		}
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range files {
+			path := filepath.Join(dir, file.Name())
+			if strings.HasPrefix(file.Name(), logArchivePrefix(project)) {
+				if err := os.Chtimes(path, at, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	write("a", 1)
+	write("a", 2)
+	write("b", 3)
+	write("c", 4)
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("expected two retained segments: %v, %v", files, err)
+	}
+	for _, project := range []string{"b", "c"} {
+		got, err := a.read(project, "", false, now.Add(5*time.Minute))
+		if err != nil || len(got) != 768 {
+			t.Fatalf("lost retained project %s: %d, %v", project, len(got), err)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		for _, path := range []string{dir, filepath.Join(dir, files[0].Name()), filepath.Join(dir, files[1].Name())} {
+			info, err := os.Stat(path)
+			if err != nil || info.Mode().Perm()&0077 != 0 {
+				t.Fatalf("archive path is not private: %s, %v", path, err)
+			}
+		}
+	}
+}
+
+func TestLogArchiveFullDiskKeepsSessionLogs(t *testing.T) {
+	root := os.Getenv("POORCLOUD_TEST_FULL_DISK")
+	if root == "" {
+		t.Skip("requires a disposable, size-limited filesystem")
+	}
+	dir, err := os.MkdirTemp(root, "logs-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	ResetLogStoreForTesting()
+	var failures []error
+	EnableLogArchive(dir, func(err error) { failures = append(failures, err) })
+	t.Cleanup(func() { EnableLogArchive("", nil); ResetLogStoreForTesting() })
+	for range 32 {
+		AppendServiceLogs("project", "service", "run", []string{strings.Repeat("x", MaxLineLength)})
+	}
+	AppendServiceLogs("project", "service", "run", []string{"still live"})
+	got := ReplayLogs("project", "service", true)
+	if len(failures) != 1 || !errors.Is(failures[0], syscall.ENOSPC) || len(got) != 33 || got[32].Text != "still live" {
+		t.Fatalf("full disk: %v, replayed %d records", failures, len(got))
+	}
+}
 
 func TestLogArchiveFailureKeepsSessionLogs(t *testing.T) {
 	ResetLogStoreForTesting()
