@@ -30,8 +30,21 @@ func TestBuildCommandEnvOmitsDevHostPortWhenPortIsUnset(t *testing.T) {
 	}
 }
 
+func TestCommandStreamsRedactMultilineAndOverlappingSecrets(t *testing.T) {
+	secrets := []string{"private", "private-token", "first-fragment\r\nsecond-fragment"}
+	lines := mergeCommandStreams(strings.NewReader("private-token\nfirst-fragment\r\nsecond-fragment\n"), strings.NewReader("diagnostic: private-token\n"), secrets)
+	var output []string
+	for line := range lines {
+		output = append(output, line)
+	}
+	joined := strings.Join(output, "\n")
+	if len(output) != 4 || strings.Count(joined, "[REDACTED]") != 4 || !strings.Contains(joined, "diagnostic: [REDACTED]") || strings.Contains(joined, "-token") || strings.Contains(joined, "fragment") {
+		t.Fatal("secret fragments reached the log stream or the diagnostic was lost")
+	}
+}
+
 func TestCommandLogRedactionSuppressesExactSecretValues(t *testing.T) {
-	line := redactCommandLogLine("connected with database-secret and database-secret", []string{"database-secret"})
+	line := commandLogRedactor([]string{"database-secret"}).Replace("connected with database-secret and database-secret")
 	if strings.Contains(line, "database-secret") || !strings.Contains(line, "[REDACTED]") {
 		t.Fatalf("secret value was retained: %q", line)
 	}

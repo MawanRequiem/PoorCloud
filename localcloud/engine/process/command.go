@@ -549,13 +549,22 @@ var providerCredentialPrefixes = []string{
 	"CLOUDFLARE_", "CF_API_", "VERCEL_", "GITHUB_TOKEN",
 }
 
-func redactCommandLogLine(line string, values []string) string {
+func commandLogRedactor(values []string) *strings.Replacer {
+	var fragments []string
 	for _, value := range values {
-		if value != "" {
-			line = strings.ReplaceAll(line, value, "[REDACTED]")
+		for part := range strings.SplitSeq(value, "\n") {
+			if part = strings.TrimSuffix(part, "\r"); part != "" {
+				fragments = append(fragments, part)
+			}
 		}
 	}
-	return line
+	// Match longer values first, without processing replacement text again.
+	sort.Slice(fragments, func(i, j int) bool { return len(fragments[i]) > len(fragments[j]) })
+	pairs := make([]string, 0, 2*len(fragments))
+	for _, part := range fragments {
+		pairs = append(pairs, part, "[REDACTED]")
+	}
+	return strings.NewReplacer(pairs...)
 }
 
 // buildCommandEnv constructs the final environment for a command.
@@ -698,6 +707,10 @@ func isProviderCredentialKey(key string) bool {
 
 // mergeCommandStreams pumps stdout and stderr concurrently into one channel.
 func mergeCommandStreams(stdout, stderr io.Reader, redactValues []string) <-chan string {
+	var redact *strings.Replacer
+	if len(redactValues) > 0 {
+		redact = commandLogRedactor(redactValues)
+	}
 	lines := make(chan string, logChanBuffer)
 	var wg sync.WaitGroup
 	pump := func(r io.Reader) {
@@ -705,7 +718,10 @@ func mergeCommandStreams(stdout, stderr io.Reader, redactValues []string) <-chan
 		scanner := bufio.NewScanner(r)
 		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 		for scanner.Scan() {
-			line := redactCommandLogLine(scanner.Text(), redactValues)
+			line := scanner.Text()
+			if redact != nil {
+				line = redact.Replace(line)
+			}
 			if len(line) > MaxLineLength {
 				line = line[:MaxLineLength]
 			}
