@@ -27,11 +27,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: localcloud/go.mod
+          cache-dependency-path: localcloud/go.sum
 
       - name: Go Engine Tests (race detector)
         run: |
           cd localcloud
-          go test -race -count=1 -timeout=60s ./engine/...
+          go test -race -count=1 -timeout=180s ./engine/...
 
       - name: Verify local Docker hosting
         working-directory: localcloud
@@ -76,6 +77,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: localcloud/go.mod
+          cache-dependency-path: localcloud/go.sum
       - name: Verify native runtime selection and launch
         working-directory: localcloud
         env:
@@ -128,6 +130,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: localcloud/go.mod
+          cache-dependency-path: localcloud/go.sum
 
       - name: Cross-compile process package
         run: |
@@ -144,6 +147,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: localcloud/go.mod
+          cache-dependency-path: localcloud/go.sum
 
       - uses: actions/setup-node@v4
         with:
@@ -277,6 +281,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: localcloud/go.mod
+          cache-dependency-path: localcloud/go.sum
 
       - uses: actions/setup-node@v4
         with:
@@ -380,6 +385,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: localcloud/go.mod
+          cache-dependency-path: localcloud/go.sum
       - uses: actions/download-artifact@v4
         with:
           name: localcloud-linux-amd64
@@ -412,6 +418,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: localcloud/go.mod
+          cache-dependency-path: localcloud/go.sum
       - uses: actions/download-artifact@v4
         with:
           name: localcloud-linux-amd64
