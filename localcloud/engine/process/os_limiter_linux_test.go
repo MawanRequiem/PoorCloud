@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestLinuxFallbackPreservesUnrequestedLimits(t *testing.T) {
@@ -40,6 +41,25 @@ func TestLinuxFallbackPreservesUnrequestedLimits(t *testing.T) {
 	}
 	if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLinuxLimiterDoesNotWaitForExitedChild(t *testing.T) {
+	if os.Getenv("POORCLOUD_TEST_CGROUP") != "1" {
+		t.Skip("requires a delegated user systemd manager")
+	}
+	cfg := commandHelperConfig(t, "fail")
+	cfg.CPUCores = 1
+	started := time.Now()
+	run, err := StartCommand(t.Context(), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := WaitCommand(run); code != 3 {
+		t.Fatalf("exit code = %d", code)
+	}
+	if elapsed := time.Since(started); elapsed >= 2*time.Second {
+		t.Fatalf("exited child blocked startup: %s", elapsed)
 	}
 }
 

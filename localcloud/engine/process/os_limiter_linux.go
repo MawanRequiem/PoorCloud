@@ -3,6 +3,7 @@
 package process
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -30,6 +31,9 @@ func applyLinuxLimits(pid int, memMB int64, cpuCores float64) LimiterResult {
 		scopeErr := applyCgroupsV2(pid, memMB, cpuCores)
 		if scopeErr == nil {
 			return LimiterResult{Status: "enforced", Method: "cgroupsv2"}
+		}
+		if errors.Is(scopeErr, os.ErrProcessDone) || errors.Is(scopeErr, os.ErrNotExist) {
+			return LimiterResult{Status: "unavailable", Method: "none", Error: scopeErr}
 		}
 		if err := applyPosixLimits(pid, memMB, cpuCores); err != nil {
 			return LimiterResult{Status: "unavailable", Method: "none", Error: errors.Join(scopeErr, err)}
@@ -130,6 +134,15 @@ func applyCgroupsV2(pid int, memMB int64, cpuCores float64) error {
 		}
 		if errors.Is(err, os.ErrNotExist) {
 			return err
+		}
+		// Wait runs after limit setup. An unreaped child still has a /proc
+		// entry but can no longer join the scope. comm may contain ')'.
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			return err
+		}
+		if state := bytes.LastIndexByte(stat, ')') + 2; state < len(stat) && stat[state] == 'Z' {
+			return os.ErrProcessDone
 		}
 		select {
 		case <-ctx.Done():
