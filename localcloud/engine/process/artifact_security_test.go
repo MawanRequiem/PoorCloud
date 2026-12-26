@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -84,10 +83,9 @@ func waitForArtifactRemoval(t *testing.T, path string) {
 }
 
 func TestArtifactStagingRejectsLeafAndDirectorySymlinkSwaps(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows reparse-point swap acceptance has not been run in this environment")
-	}
-	if _, err := os.Stat("/proc/self"); err != nil {
+	// Probe the actual filesystem, including Windows Developer Mode.
+	probe := t.TempDir()
+	if err := os.Symlink(probe, filepath.Join(probe, "link")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
@@ -305,9 +303,20 @@ func TestArtifactBuildAndStagingCancellationPreserveCurrentArtifact(t *testing.T
 func TestArtifactStagingRejectsPortablePathCollisionsAndWindowsAliases(t *testing.T) {
 	root := t.TempDir()
 	base := t.TempDir()
-	output := writeArtifactOutput(t, root, map[string]string{"A.txt": "upper", "a.txt": "lower"})
-	if _, err := StageStaticArtifact(root, output, base, ArtifactLimits{}); err == nil || !strings.Contains(err.Error(), "duplicate static output path") {
-		t.Fatalf("case collision error = %v", err)
+	// Case-insensitive filesystems cannot hold both spellings in one directory.
+	output := writeArtifactOutput(t, root, map[string]string{"A.txt": "upper"})
+	if _, err := os.Stat(filepath.Join(output, "a.txt")); err == nil {
+		artifact := stageArtifactFixture(t, root, base, "single", ArtifactLimits{})
+		if err := artifact.origin.disposeStaged(); err != nil {
+			t.Fatal(err)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	} else {
+		writeArtifactOutput(t, root, map[string]string{"a.txt": "lower"})
+		if _, err := StageStaticArtifact(root, output, base, ArtifactLimits{}); err == nil || !strings.Contains(err.Error(), "duplicate static output path") {
+			t.Fatalf("case collision error = %v", err)
+		}
 	}
 
 	for _, name := range []string{"CON.txt", "file:stream"} {
