@@ -49,6 +49,14 @@ func EnableLogArchive(dir string, report func(error)) {
 	retainedLogs.Lock()
 	defer retainedLogs.Unlock()
 	retainedLogs.dir, retainedLogs.report, retainedLogs.failed = dir, report, false
+	if dir != "" {
+		if err := prepareLogArchive(dir); err != nil {
+			retainedLogs.dir = ""
+			if report != nil {
+				report(err)
+			}
+		}
+	}
 	globalLogStore.nextSeq.Store(time.Now().UnixMicro())
 }
 
@@ -129,6 +137,11 @@ func (a logArchive) append(project string, entries []LogLineEntry, now time.Time
 	return errors.Join(err, file.Close())
 }
 
+func isLogSegment(entry os.DirEntry) bool {
+	name := entry.Name()
+	return entry.Type().IsRegular() && len(name) > 71 && name[64] == '-' && strings.HasSuffix(name, ".jsonl")
+}
+
 func (a logArchive) prune(prefix string, extra int64, now time.Time) ([]os.FileInfo, error) {
 	entries, err := os.ReadDir(a.dir)
 	if os.IsNotExist(err) {
@@ -140,10 +153,10 @@ func (a logArchive) prune(prefix string, extra int64, now time.Time) ([]os.FileI
 	var all, project int64
 	var files []os.FileInfo
 	for _, entry := range entries {
-		name := entry.Name()
-		if !entry.Type().IsRegular() || len(name) <= 71 || name[64] != '-' || !strings.HasSuffix(name, ".jsonl") {
+		if !isLogSegment(entry) {
 			continue
 		}
+		name := entry.Name()
 		info, err := entry.Info()
 		if err != nil {
 			return nil, err
