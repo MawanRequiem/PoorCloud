@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"localcloud/engine/core"
+	"localcloud/engine/scanner"
 )
 
 func commandServiceFixture(t *testing.T, root string, runtime ServiceRuntime) ServiceConfig {
@@ -216,6 +217,26 @@ func TestCompileManagedGoUsesSelectedToolchain(t *testing.T) {
 	}
 	if cmd.OwnedEnv["GOTOOLCHAIN"] != "local" || cmd.OwnedEnv["GOROOT"] != filepath.Clean(root) {
 		t.Fatalf("managed Go toolchain = %q, root = %q; want local toolchain at %q", cmd.OwnedEnv["GOTOOLCHAIN"], cmd.OwnedEnv["GOROOT"], filepath.Clean(root))
+	}
+}
+
+func TestScannedExpressUsesReviewedPackageScript(t *testing.T) {
+	root := t.TempDir()
+	writeManifest(t, root, "package.json", `{"name":"api","dependencies":{"express":"*"},"scripts":{"dev":"node server.js"}}`)
+	scan, err := scanner.ScanApplication(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := PrepareApplicationConfig(scan, ProjectConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := CompileServiceCommand("project", cfg.Services[0], ServiceCommandDev, ServiceEndpointResolution{}, commandRuntimeFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Executable != "/resolved/npm" || !reflect.DeepEqual(cmd.Args, []string{"--npm-prefix", "run", "dev"}) {
+		t.Fatalf("unexpected Express command: %v %v", cmd.Executable, cmd.Args)
 	}
 }
 

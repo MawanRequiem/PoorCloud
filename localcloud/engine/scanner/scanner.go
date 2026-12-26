@@ -488,11 +488,12 @@ func scanPackageCandidate(root string) (ServiceCandidate, error) {
 		}
 		previewKind = "static"
 	}
-	recipe := &RecipeCandidate{ID: "node-package", DevScript: result.DevCommand}
-	if _, ok := result.Scripts["build"]; ok {
-		recipe.BuildScript = "build"
-	}
-	if previewName != "" {
+	var recipe *RecipeCandidate
+	if SupportsNodeServerRecipe(result.Framework) {
+		recipe = &RecipeCandidate{ID: "node-package", DevScript: result.DevCommand}
+		if build != nil {
+			recipe.BuildScript = "build"
+		}
 		recipe.PreviewScript = previewName
 	}
 	return ServiceCandidate{
@@ -501,6 +502,15 @@ func scanPackageCandidate(root string) (ServiceCandidate, error) {
 		PreviewKind: previewKind, Port: result.DefaultPort, OutputDir: outputDir,
 		Recipe: recipe,
 	}, nil
+}
+
+// SupportsNodeServerRecipe reports whether we can supply the server's port and bind arguments.
+func SupportsNodeServerRecipe(framework string) bool {
+	switch framework {
+	case "vite", "next", "astro", "remix", "nuxt":
+		return true
+	}
+	return false
 }
 
 func commandForPackageScript(runtimeName string, scripts map[string]string, scriptName string) *ServiceCommand {

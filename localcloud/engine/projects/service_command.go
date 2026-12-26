@@ -243,10 +243,7 @@ func compileNodeRecipe(config ServiceConfig, purpose ServiceCommandPurpose, mani
 		return "", nil, nil, fmt.Errorf("service %s package script %q is missing; reload and select a valid script", config.ServiceID, scriptName)
 	}
 
-	supportedServerFramework := map[string]bool{
-		"vite": true, "next": true, "astro": true, "remix": true, "nuxt": true,
-	}
-	if purpose != ServiceCommandBuild && !supportedServerFramework[manifest.Framework] {
+	if purpose != ServiceCommandBuild && !scanner.SupportsNodeServerRecipe(manifest.Framework) {
 		return "", nil, nil, fmt.Errorf("service %s framework %q has no supported managed server recipe; use an explicit custom command", config.ServiceID, manifest.Framework)
 	}
 	if purpose == ServiceCommandPreview {
