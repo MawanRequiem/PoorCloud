@@ -86,6 +86,10 @@ export function DockerResourceAction(arg1, arg2) {
   return window['go']['main']['App']['DockerResourceAction'](arg1, arg2);
 }
 
+export function ReadDockerContainerDetails(arg1) {
+  return window['go']['main']['App']['ReadDockerContainerDetails'](arg1);
+}
+
 export function DownloadBunPortable(arg1) {
   return window['go']['main']['App']['DownloadBunPortable'](arg1);
 }

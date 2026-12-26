@@ -858,6 +858,21 @@ export namespace projects {
 	        this.name = source["name"];
 	    }
 	}
+	export interface DockerContainerDetails {
+	    logs: string;
+	    logsTruncated: boolean;
+	    logsUnavailable: boolean;
+	    statsAvailable: boolean;
+	    cpuPercent: number;
+	    memoryUsageBytes: number;
+	    memoryLimitBytes: number;
+	    configuredMemoryBytes: number;
+	    configuredNanoCPUs: number;
+	    configuredCPUQuota: number;
+	    configuredCPUPeriod: number;
+	    ports: {containerPort:string; hostIP:string; hostPort:string}[];
+	    mounts: {type:string; source:string; destination:string; readOnly:boolean}[];
+	}
 	export class DockerObject {
 	    id: string;
 	    name: string;

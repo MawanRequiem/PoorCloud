@@ -1,12 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { CancelOperation, DiscardDockerReview, GetOperation, PickDockerBuild, ReviewDockerTransfer, StartDockerOperation } from '../../wailsjs/go/main/App';
+import { CancelOperation, DiscardDockerReview, GetOperation, PickDockerBuild, ReviewDockerTransfer, StartDockerOperation, ListDockerInfrastructure, ReadDockerContainerDetails } from '../../wailsjs/go/main/App';
 import { Infrastructure } from './Infrastructure';
-import { operations } from '../../wailsjs/go/models';
+import { main, operations } from '../../wailsjs/go/models';
 
 vi.mock('../../wailsjs/go/main/App', () => ({
   ListDockerInfrastructure: vi.fn(async () => ({objects:[],composeAvailable:true})),
   DockerContainerAction: vi.fn(), DockerResourceAction: vi.fn(), SetDockerLink: vi.fn(),
+  ReadDockerContainerDetails: vi.fn(),
   PickDockerBuild: vi.fn(async () => ({id:'build-review', kind:'build', image:'fixture:local', context:'/workspace', dockerfile:'/workspace/Dockerfile', dockerfileSHA256:'reviewed-digest', daemon:'local-daemon'})),
   ReviewDockerTransfer: vi.fn(async (kind: string, image: string) => ({id:`${kind}-review`,kind,image,daemon:'local-daemon',previousImage:'sha256:previous'})),
   ReviewDockerCreate: vi.fn(), StartDockerOperation: vi.fn(async () => ({id:'docker-operation',kind:'docker-build',status:'running'})),
@@ -19,6 +20,30 @@ beforeEach(() => {
   sessionStorage.clear();
   vi.clearAllMocks();
   vi.mocked(GetOperation).mockResolvedValue(new operations.OperationState({id:'docker-operation',kind:'docker-build',status:'running'}));
+});
+
+const snapshot = {logs:'fixture output',logsTruncated:false,logsUnavailable:false,statsAvailable:true,cpuPercent:12.5,memoryUsageBytes:1048576,memoryLimitBytes:134217728,configuredMemoryBytes:134217728,configuredNanoCPUs:500000000,configuredCPUQuota:0,configuredCPUPeriod:0,ports:[{containerPort:'80/tcp',hostIP:'127.0.0.1',hostPort:'8080'},{containerPort:'90/tcp',hostIP:'',hostPort:''}],mounts:[{type:'volume',source:'fixture-data',destination:'/data',readOnly:true}]};
+
+it('loads read-only details on demand for the selected external container', async () => {
+  const object = {id:'a'.repeat(64),name:'fixture',kind:'container',daemon:'local',status:'running',linkedProjects:1,owned:false};
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[object],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()}/>);
+  vi.mocked(ReadDockerContainerDetails).mockResolvedValueOnce(snapshot);
+  expect(ReadDockerContainerDetails).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button',{name:'Details: fixture'}));
+  expect(await screen.findByText('fixture output')).toBeTruthy();
+  expect(screen.getByText('12.5%')).toBeTruthy();
+  expect(screen.getByText(/127.0.0.1:8080/)).toBeTruthy();
+  expect(screen.getByText('90/tcp (not published)')).toBeTruthy();
+  expect(screen.getByText(/fixture-data.*\/data/)).toBeTruthy();
+  expect(ReadDockerContainerDetails).toHaveBeenCalledWith(object);
+  fireEvent.click(screen.getByRole('button',{name:'Close container details'}));
+  expect(screen.queryByText('fixture output')).toBeNull();
+  vi.mocked(ReadDockerContainerDetails).mockResolvedValueOnce({...snapshot,statsAvailable:false,logsUnavailable:true});
+  fireEvent.click(screen.getByRole('button',{name:'Details: fixture'}));
+  expect(await screen.findByText('Logs unavailable')).toBeTruthy();
+  expect(screen.getAllByText('Unavailable')).toHaveLength(2);
+  expect(screen.queryByText('fixture output')).toBeNull();
 });
 
 it('requires a separate confirmation of native build context and Dockerfile', async () => {

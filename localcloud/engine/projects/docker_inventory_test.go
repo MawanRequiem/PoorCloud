@@ -10,6 +10,73 @@ import (
 	"time"
 )
 
+func TestDockerContainerDetails(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	object := DockerObject{ID: id, Kind: "container", Daemon: "daemon"}
+	owner, daemon := false, "daemon"
+	run := dockerRunner(func(_ context.Context, args ...string) ([]byte, error) {
+		switch {
+		case args[0] == "context":
+			return []byte("unix:///var/run/docker.sock"), nil
+		case args[2] == "info":
+			return []byte(daemon), nil
+		case args[2] == "container" && args[3] == "inspect":
+			owned := "false"
+			if owner {
+				owned = "true"
+			}
+			return []byte(`{"id":"` + id + `","owned":` + owned + `,"running":true,"memory":1024,"nanoCPUs":500000000,"cpuQuota":20000,"cpuPeriod":100000,"ports":{"80/tcp":[{"HostIp":"127.0.0.1","HostPort":"8080"}],"90/tcp":null},"mounts":[{"Type":"bind","Source":"/source","Destination":"/data","RW":false}],"Env":["SECRET=hidden"]}`), nil
+		case args[2] == "stats":
+			return []byte(`{"ID":"` + id + `","CPUPerc":"1.25%","MemUsage":"2MiB / 1GiB"}`), nil
+		default:
+			t.Fatalf("unexpected command: %v", args)
+			return nil, nil
+		}
+	})
+	log := func(context.Context, string, string) (string, bool, error) { return "stdout\nstderr\n", true, nil }
+	detail, err := run.containerDetails(t.Context(), object, log)
+	if err != nil || detail.Logs != "stdout\nstderr\n" || !detail.LogsTruncated || !detail.StatsAvailable || detail.CPUPercent != 1.25 || detail.MemoryUsageBytes != 2<<20 || detail.MemoryLimitBytes != 1<<30 || detail.ConfiguredMemoryBytes != 1024 || detail.ConfiguredNanoCPUs != 500000000 || detail.ConfiguredCPUQuota != 20000 || detail.ConfiguredCPUPeriod != 100000 || len(detail.Ports) != 2 || detail.Ports[0].HostPort != "8080" || len(detail.Mounts) != 1 || !detail.Mounts[0].ReadOnly {
+		t.Fatalf("detail=%+v err=%v", detail, err)
+	}
+	unavailable := func(context.Context, string, string) (string, bool, error) {
+		return "private diagnostic", false, errors.New("log driver unavailable")
+	}
+	if got, err := run.containerDetails(t.Context(), object, unavailable); err != nil || !got.LogsUnavailable || got.Logs != "" || !got.StatsAvailable {
+		t.Fatalf("failed log snapshot: %+v, %v", got, err)
+	}
+	changed := func(context.Context, string, string) (string, bool, error) {
+		daemon = "other"
+		return "wrong daemon", false, nil
+	}
+	if got, err := run.containerDetails(t.Context(), object, changed); err == nil || got.Logs != "" {
+		t.Fatal("returned logs after daemon change")
+	}
+	forbidden := func(context.Context, string, string) (string, bool, error) {
+		t.Fatal("read logs without verified external ownership")
+		return "", false, nil
+	}
+	if _, err := run.containerDetails(t.Context(), object, forbidden); err == nil {
+		t.Fatal("changed daemon accepted")
+	}
+	owner, daemon = true, object.Daemon
+	if _, err := run.containerDetails(t.Context(), object, forbidden); err == nil {
+		t.Fatal("fresh owned container accepted")
+	}
+}
+
+func TestDockerStatsRejectsUnknownMeasurements(t *testing.T) {
+	for _, sample := range []string{
+		`{"ID":"different","CPUPerc":"1%","MemUsage":"2MiB / 1GiB"}`,
+		`{"ID":"fixture","CPUPerc":"NaN%","MemUsage":"2MiB / 1GiB"}`,
+		`{"ID":"fixture","CPUPerc":"0%","MemUsage":"0B / --"}`,
+		`{"ID":"fixture","CPUPerc":"0%","MemUsage":"-1MiB / 1GiB"}`,
+	} {
+		if _, _, _, ok := parseDockerStats([]byte(sample), "fixture"); ok {
+			t.Fatalf("invalid measurement accepted: %s", sample)
+		}
+	}
+}
+
 func TestDockerInventoryMissingCLI(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	_, _, err := ReadDockerInfrastructure(t.Context())
@@ -87,9 +154,56 @@ func TestDockerOutputBounds(t *testing.T) {
 	if _, err := stdout.Write(data[:1]); !errors.Is(err, errDockerOutputLimit) {
 		t.Fatalf("stdout over limit: %v", err)
 	}
+	var logs externalDockerLog
+	if n, err := logs.Write(data[:dockerLogLimit+1]); err != nil || n != dockerLogLimit+1 || logs.buffer.Len() != dockerLogLimit || !logs.truncated {
+		t.Fatalf("external logs: consumed %d, retained %d, truncated %t, err = %v", n, logs.buffer.Len(), logs.truncated, err)
+	}
 	var stderr dockerDiagnostics
 	if n, err := stderr.Write(data); n != len(data) || err != nil || stderr.buffer.Len() != 16<<10 {
 		t.Fatalf("stderr: consumed %d, retained %d, err = %v", n, stderr.buffer.Len(), err)
+	}
+}
+
+func TestDockerNativeContainerDetails(t *testing.T) {
+	image := os.Getenv("POORCLOUD_TEST_DOCKER")
+	if image == "" {
+		t.Skip("set POORCLOUD_TEST_DOCKER to a local disposable test image")
+	}
+	ctx := t.Context()
+	run := dockerRunner(dockerCommand)
+	endpoint, err := run.endpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon, err := run.daemonIdentity(ctx, endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := run(ctx, "--host", endpoint, "container", "run", "--detach", "--pull=never", "--network=bridge", "--memory=64m", "--cpus=0.5", "--read-only", "--mount=type=volume,destination=/scratch,readonly", "--publish=127.0.0.1::8080", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint=/bin/sh", "--", image, "-c", "echo detail-stdout; echo detail-stderr >&2; sleep 30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strings.TrimSpace(string(created))
+	if !dockerFullID.MatchString(id) {
+		t.Fatal("invalid fixture ID")
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if current, err := run.daemonIdentity(ctx, endpoint); err != nil || current != daemon {
+			t.Errorf("fixture %s left in place: daemon changed", id)
+			return
+		}
+		if _, err := run(ctx, "--host", endpoint, "container", "rm", "--force", "--volumes", id); err != nil {
+			t.Error(err)
+		}
+	})
+	detail, err := ReadDockerContainerDetails(ctx, DockerObject{ID: id, Kind: "container", Daemon: daemon})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(detail.Logs, "detail-stdout") || !strings.Contains(detail.Logs, "detail-stderr") || !detail.StatsAvailable || detail.ConfiguredMemoryBytes != 64<<20 || detail.ConfiguredNanoCPUs != 500000000 || len(detail.Ports) != 1 || detail.Ports[0].HostIP != "127.0.0.1" || detail.Ports[0].HostPort == "" || len(detail.Mounts) != 1 || !detail.Mounts[0].ReadOnly {
+		t.Fatalf("unexpected container details: %+v", detail)
 	}
 }
 

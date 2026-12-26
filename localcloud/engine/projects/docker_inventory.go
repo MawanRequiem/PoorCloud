@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +33,201 @@ type DockerLink struct {
 	Daemon      string `json:"daemon"`
 	ContainerID string `json:"containerID"`
 	Name        string `json:"name"`
+}
+
+type DockerContainerPort struct {
+	ContainerPort string `json:"containerPort"`
+	HostIP        string `json:"hostIP"`
+	HostPort      string `json:"hostPort"`
+}
+
+type DockerContainerMount struct {
+	Type        string `json:"type"`
+	Source      string `json:"source"`
+	Destination string `json:"destination"`
+	ReadOnly    bool   `json:"readOnly"`
+}
+
+type DockerContainerDetails struct {
+	Logs                  string                 `json:"logs"`
+	LogsTruncated         bool                   `json:"logsTruncated"`
+	LogsUnavailable       bool                   `json:"logsUnavailable"`
+	StatsAvailable        bool                   `json:"statsAvailable"`
+	CPUPercent            float64                `json:"cpuPercent"`
+	MemoryUsageBytes      uint64                 `json:"memoryUsageBytes"`
+	MemoryLimitBytes      uint64                 `json:"memoryLimitBytes"`
+	ConfiguredMemoryBytes int64                  `json:"configuredMemoryBytes"`
+	ConfiguredNanoCPUs    int64                  `json:"configuredNanoCPUs"`
+	ConfiguredCPUQuota    int64                  `json:"configuredCPUQuota"`
+	ConfiguredCPUPeriod   int64                  `json:"configuredCPUPeriod"`
+	Ports                 []DockerContainerPort  `json:"ports"`
+	Mounts                []DockerContainerMount `json:"mounts"`
+}
+
+// Request only selected fields; never retrieve or expose the container environment.
+const containerDetailsFormat = `{{$owned := false}}{{range $key, $value := .Config.Labels}}{{if eq $key "io.poorcloud.run"}}{{$owned = true}}{{end}}{{end}}{"id":{{json .Id}},"owned":{{$owned}},"running":{{json .State.Running}},"memory":{{json .HostConfig.Memory}},"nanoCPUs":{{json .HostConfig.NanoCpus}},"cpuQuota":{{json .HostConfig.CpuQuota}},"cpuPeriod":{{json .HostConfig.CpuPeriod}},"ports":{{json .NetworkSettings.Ports}},"mounts":{{json .Mounts}}}`
+
+// ReadDockerContainerDetails never changes Docker resources or stores their logs.
+func ReadDockerContainerDetails(ctx context.Context, object DockerObject) (DockerContainerDetails, error) {
+	return dockerRunner(dockerCommand).containerDetails(ctx, object, readExternalDockerLogs)
+}
+
+func (run dockerRunner) containerDetails(ctx context.Context, object DockerObject, logs func(context.Context, string, string) (string, bool, error)) (DockerContainerDetails, error) {
+	var detail DockerContainerDetails
+	if object.Kind != "container" || !dockerFullID.MatchString(object.ID) {
+		return detail, fmt.Errorf("invalid container identity")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	endpoint, err := run.endpoint(ctx)
+	if err != nil {
+		return detail, err
+	}
+	checkDaemon := func() error {
+		id, err := run.daemonIdentity(ctx, endpoint)
+		if err != nil {
+			return err
+		}
+		return checkDockerDaemon(object, id)
+	}
+	if err := checkDaemon(); err != nil {
+		return detail, err
+	}
+	data, err := run(ctx, "--host", endpoint, "container", "inspect", "--format", containerDetailsFormat, object.ID)
+	if err != nil {
+		return detail, err
+	}
+	var raw struct {
+		ID                                    string
+		Owned, Running                        bool
+		Memory, NanoCPUs, CPUQuota, CPUPeriod int64
+		Ports                                 map[string][]struct{ HostIP, HostPort string }
+		Mounts                                []struct {
+			Type, Source, Destination string
+			RW                        bool
+		}
+	}
+	if json.Unmarshal(data, &raw) != nil || raw.ID != object.ID {
+		return detail, fmt.Errorf("container identity changed or details unavailable; refresh inventory")
+	}
+	if raw.Owned {
+		return detail, fmt.Errorf("PoorCloud owned container; use the owning project's redacted logs")
+	}
+	detail.ConfiguredMemoryBytes, detail.ConfiguredNanoCPUs = raw.Memory, raw.NanoCPUs
+	detail.ConfiguredCPUQuota, detail.ConfiguredCPUPeriod = raw.CPUQuota, raw.CPUPeriod
+	detail.Ports = []DockerContainerPort{}
+	for port, bindings := range raw.Ports {
+		if len(bindings) == 0 {
+			detail.Ports = append(detail.Ports, DockerContainerPort{ContainerPort: port})
+		}
+		for _, binding := range bindings {
+			detail.Ports = append(detail.Ports, DockerContainerPort{port, binding.HostIP, binding.HostPort})
+		}
+	}
+	slices.SortFunc(detail.Ports, func(a, b DockerContainerPort) int {
+		if c := strings.Compare(a.ContainerPort, b.ContainerPort); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.HostIP, b.HostIP); c != 0 {
+			return c
+		}
+		return strings.Compare(a.HostPort, b.HostPort)
+	})
+	detail.Mounts = make([]DockerContainerMount, 0, len(raw.Mounts))
+	for _, mount := range raw.Mounts {
+		detail.Mounts = append(detail.Mounts, DockerContainerMount{mount.Type, mount.Source, mount.Destination, !mount.RW})
+	}
+	if raw.Running {
+		data, err := run(ctx, "--host", endpoint, "stats", "--no-stream", "--no-trunc", "--format", "{{json .}}", object.ID)
+		if err == nil {
+			detail.MemoryUsageBytes, detail.MemoryLimitBytes, detail.CPUPercent, detail.StatsAvailable = parseDockerStats(data, object.ID)
+		}
+	}
+	if err := checkDaemon(); err != nil {
+		return DockerContainerDetails{}, err
+	}
+	if text, truncated, err := logs(ctx, endpoint, object.ID); err != nil {
+		detail.LogsUnavailable = true
+	} else {
+		detail.Logs, detail.LogsTruncated = text, truncated
+	}
+	if err := checkDaemon(); err != nil {
+		return DockerContainerDetails{}, err
+	}
+	return detail, nil
+}
+
+func parseDockerStats(data []byte, id string) (usage, limit uint64, cpu float64, ok bool) {
+	var sample struct{ ID, CPUPerc, MemUsage string }
+	if json.Unmarshal(data, &sample) != nil || sample.ID != id {
+		return
+	}
+	cpuText, percent := strings.CutSuffix(sample.CPUPerc, "%")
+	cpu, err := strconv.ParseFloat(cpuText, 64)
+	if !percent || err != nil || cpu < 0 || math.IsNaN(cpu) || math.IsInf(cpu, 0) {
+		return 0, 0, 0, false
+	}
+	used, maximum, found := strings.Cut(sample.MemUsage, "/")
+	if !found {
+		return 0, 0, 0, false
+	}
+	usage, ok = parseDockerMemoryBytes(used)
+	if !ok {
+		return 0, 0, 0, false
+	}
+	limit, ok = parseDockerMemoryBytes(maximum)
+	if !ok {
+		return 0, 0, 0, false
+	}
+	return usage, limit, cpu, true
+}
+
+func parseDockerMemoryBytes(text string) (uint64, bool) {
+	text = strings.TrimSpace(text)
+	for power, unit := range []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB"} {
+		value, matched := strings.CutSuffix(text, unit)
+		if !matched {
+			continue
+		}
+		n, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			continue
+		}
+		bytes := math.Ldexp(n, 10*power)
+		if math.IsNaN(bytes) || bytes < 0 || bytes >= math.MaxUint64 {
+			return 0, false
+		}
+		return uint64(bytes), true
+	}
+	return 0, false
+}
+
+const dockerLogLimit = 64 << 10
+
+type externalDockerLog struct {
+	buffer    bytes.Buffer
+	truncated bool
+}
+
+func (out *externalDockerLog) Write(data []byte) (int, error) {
+	n := min(len(data), dockerLogLimit-out.buffer.Len())
+	out.buffer.Write(data[:n])
+	out.truncated = out.truncated || n < len(data)
+	return len(data), nil
+}
+
+func readExternalDockerLogs(ctx context.Context, endpoint, id string) (string, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := newDockerCommand(ctx, "--host", endpoint, "container", "logs", "--tail", "200", id)
+	var out externalDockerLog
+	// Docker sends container stdout and stderr to separate CLI streams. Using
+	// the same writer serializes both streams, without exposing CLI diagnostics on failure.
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Run(); err != nil {
+		return "", false, fmt.Errorf("Docker logs unavailable")
+	}
+	return strings.ToValidUTF8(out.buffer.String(), ""), out.truncated, nil
 }
 
 var dockerLinkMu sync.Mutex

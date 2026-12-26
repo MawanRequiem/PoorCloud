@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CancelOperation, DiscardDockerReview, DockerContainerAction, DockerResourceAction, GetOperation, ListDockerInfrastructure, PickDockerBuild, ReviewDockerCreate, ReviewDockerTransfer, SetDockerLink, StartDockerOperation } from '../../wailsjs/go/main/App';
+import { CancelOperation, DiscardDockerReview, DockerContainerAction, DockerResourceAction, GetOperation, ListDockerInfrastructure, PickDockerBuild, ReadDockerContainerDetails, ReviewDockerCreate, ReviewDockerTransfer, SetDockerLink, StartDockerOperation } from '../../wailsjs/go/main/App';
 import type { ProjectState } from '../types';
 import type { main, projects } from '../../wailsjs/go/models';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -19,11 +19,22 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
   const [operationID, setOperationID] = useState(() => sessionStorage.getItem(operationKey) || '');
   const [message, setMessage] = useState('');
   const [canceling, setCanceling] = useState(false);
+  const [detail, setDetail] = useState<{object:projects.DockerObject; data?:projects.DockerContainerDetails; error?:string}>();
+  const readDetails = async (object:projects.DockerObject) => {
+    const request = {object};
+    setDetail(request);
+    try {
+      const data = await ReadDockerContainerDetails(object);
+      setDetail(current=>current === request ? {object,data} : current);
+    } catch (err) {
+      setDetail(current=>current === request ? {object,error:String(err)} : current);
+    }
+  };
   const project = managed.find(item=>item.projectID===projectID);
   const blocked = busy || !!operationID || !!review;
 
   const refresh = async () => {
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setDetail(undefined);
     try { setInventory(await ListDockerInfrastructure()); }
     catch(err) { setError(String(err)); setInventory(undefined); }
     finally { setBusy(false); }
@@ -159,7 +170,8 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
       <div className="overflow-x-auto"><table className="panel-table w-full"><thead><tr><th>Name</th><th>Identity</th><th>Status</th>{['container','image','network'].includes(kind)&&<th>Explicit actions</th>}</tr></thead><tbody>
         {objects.filter(object=>object.kind===kind).map(object=><tr key={`${object.id}:${object.name}`}>
           <th scope="row">{object.name}</th><td title={object.id} className="font-mono">{object.id.slice(0,16)}</td><td>{object.status||'—'}</td>
-          {kind==='container'&&<td><div className="flex gap-2">
+          {kind==='container'&&<td><div className="flex flex-wrap gap-2">
+            {!object.owned&&<button type="button" aria-label={`Details: ${object.name}`} className="panel-button" disabled={blocked} onClick={()=>void readDetails(object)}>Details</button>}
             <button type="button" disabled={blocked||object.linkedProjects>0||object.owned} className="panel-button" onClick={()=>setPending({object,action:'start'})}>Start</button>
             <button type="button" disabled={blocked||object.linkedProjects>0||object.owned} className="panel-button" onClick={()=>setPending({object,action:'stop'})}>Stop</button>
             {project&&!object.owned&&!project.config?.dockerLinks?.some(link=>link.daemon===object.daemon&&link.containerID===object.id)&&<button type="button" disabled={blocked} className="panel-button" onClick={()=>void updateLink(object,true)}>Link to project</button>}
@@ -170,6 +182,29 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
         </tr>)}
       </tbody></table></div>
       {!objects.some(object=>object.kind===kind)&&<p className="text-muted py-2">No {kind==='compose'?'Compose stacks':`${kind}s`}</p>}
+    {kind==='container'&&detail&&<section className="space-y-3 border-t border-line mt-3 pt-3" aria-label="Container details">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold break-all">Container: {detail.object.name}</h2>
+        <div className="flex flex-wrap gap-2"><button className="panel-button" disabled={!detail.data&&!detail.error} onClick={()=>void readDetails(detail.object)}>Refresh details</button><button className="panel-button" onClick={()=>setDetail(undefined)}>Close container details</button></div>
+      </div>
+      <p className="break-all text-muted font-mono">{detail.object.id}</p>
+      {detail.error ? <p role="alert" className="text-warn-fg">{detail.error}</p> : !detail.data ? <p role="status" className="text-muted">Loading container details…</p> : <>
+        <dl className="grid gap-2 sm:grid-cols-2">
+          <div><dt className="text-muted">CPU usage</dt><dd>{detail.data.statsAvailable?`${detail.data.cpuPercent.toFixed(1)}%`:'Unavailable'}</dd></div>
+          <div><dt className="text-muted">Memory usage / limit</dt><dd>{detail.data.statsAvailable?`${(detail.data.memoryUsageBytes/1048576).toFixed(1)} / ${(detail.data.memoryLimitBytes/1048576).toFixed(1)} MiB`:'Unavailable'}</dd></div>
+          <div><dt className="text-muted">Configured CPU cap</dt><dd>{detail.data.configuredNanoCPUs>0?`${detail.data.configuredNanoCPUs/1e9} cores`:detail.data.configuredCPUQuota>0&&detail.data.configuredCPUPeriod>0?`${(detail.data.configuredCPUQuota/detail.data.configuredCPUPeriod).toFixed(2)} cores`:'No explicit cap'}</dd></div>
+          <div><dt className="text-muted">Configured memory cap</dt><dd>{detail.data.configuredMemoryBytes>0?`${(detail.data.configuredMemoryBytes/1048576).toFixed(1)} MiB`:'No explicit cap'}</dd></div>
+        </dl>
+        <h3 className="font-semibold">Container ports</h3>
+        {detail.data.ports?.length ? <ul className="space-y-1">{detail.data.ports.map(port=><li key={`${port.hostIP}:${port.hostPort}:${port.containerPort}`} className="break-all font-mono">{port.hostPort ? `${port.hostIP.includes(':')?'['+port.hostIP+']':port.hostIP}:${port.hostPort} to ${port.containerPort}` : `${port.containerPort} (not published)`}</li>)}</ul>:<p className="text-muted">No container ports</p>}
+        <h3 className="font-semibold">Mounts</h3>
+        {detail.data.mounts?.length ? <ul className="space-y-1">{detail.data.mounts.map(mount=><li className="break-all" key={mount.destination}>{mount.type}: {mount.source} to {mount.destination} ({mount.readOnly?'read-only':'read/write'})</li>)}</ul>:<p className="text-muted">No mounts</p>}
+        <h3 className="font-semibold">Recent container logs</h3>
+        <p className="text-muted">External logs may contain sensitive data. This snapshot is not stored by PoorCloud.</p>
+        {detail.data.logsTruncated&&<p role="status" className="text-warn-fg">Log output was truncated.</p>}
+        {detail.data.logsUnavailable?<p className="text-muted">Logs unavailable</p>:<pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-bg p-3 font-mono text-xs" tabIndex={0} aria-label="Recent container logs">{detail.data.logs||'No recent logs'}</pre>}
+      </>}
+    </section>}
     </section>)}
     <ConfirmModal open={!!pending} title={`${actionLabel}: ${pending?.object.name??''}?`} body={pending?.action === 'cleanup' ? 'If this container has a matching PoorCloud receipt and no active owner, it will be stopped and removed. Changes inside the container will be lost. Images and volumes are kept.' : pending?.action === 'remove' ? `Remove this exact ${pending.object.kind} (${pending.object.id}) from daemon ${pending.object.daemon}? Other applications may depend on it. Docker will not force removal.` : 'This is a local Docker resource. Other projects or applications may depend on it.'} confirmLabel={actionLabel} onConfirm={()=>void apply()} onClose={()=>setPending(undefined)}/>
   </div></main>;

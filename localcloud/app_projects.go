@@ -604,6 +604,10 @@ func (a *App) DockerContainerAction(object projects.DockerObject, action string)
 	return projects.DockerContainerAction(a.appContext(), object, action)
 }
 
+func (a *App) ReadDockerContainerDetails(object projects.DockerObject) (projects.DockerContainerDetails, error) {
+	return projects.ReadDockerContainerDetails(a.appContext(), object)
+}
+
 func (a *App) PrepareGitDeployment(projectID string, serviceIDs []string, branch, remote string, revision int64) (projects.GitUpdate, error) {
 	return projects.PrepareGitDeployment(a.appContext(), projectID, serviceIDs, branch, remote, revision)
 }

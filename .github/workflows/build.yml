@@ -31,7 +31,7 @@ jobs:
           POORCLOUD_TEST_DOCKER_COMPOSE: '1'
         run: |
           docker pull "$POORCLOUD_TEST_DOCKER"
-          go test -race -count=1 -timeout=120s ./engine/projects -run '^TestDocker(Native(ReadOnlyInventory|LinkedContainerLifecycle)|Owned(ServiceLifecycle|PairGateway|VolumeSurvivesRemoval|BindMounts)Native)$'
+          go test -race -count=1 -timeout=120s ./engine/projects -run '^TestDocker(Native(ReadOnlyInventory|LinkedContainerLifecycle|ContainerDetails)|Owned(ServiceLifecycle|PairGateway|VolumeSurvivesRemoval|BindMounts)Native)$'
 
       - name: Verify reviewed image push to disposable registry
         working-directory: localcloud

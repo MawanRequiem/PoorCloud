@@ -52,6 +52,8 @@ export function DockerContainerAction(arg1:projects.DockerObject,arg2:string):Pr
 
 export function DockerResourceAction(arg1:projects.DockerObject,arg2:string):Promise<void>;
 
+export function ReadDockerContainerDetails(arg1:projects.DockerObject):Promise<projects.DockerContainerDetails>;
+
 export function DownloadBunPortable(arg1:string):Promise<string>;
 
 export function DownloadUpdate(arg1:string,arg2:string):Promise<string>;
