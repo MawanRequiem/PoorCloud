@@ -172,6 +172,7 @@ func changeProject(id string, change func(*Project) error) error {
 		return fmt.Errorf("project %s not found", id)
 	}
 	candidate := cloneProject(p)
+	publishing, frontend := p.PublishingStatus, p.FrontendStatus
 	registry.mu.RUnlock()
 	if err := change(&candidate); err != nil {
 		return err
@@ -194,8 +195,13 @@ func changeProject(id string, change func(*Project) error) error {
 	p.ConfigRevision = candidate.ConfigRevision
 	p.Deployment = candidate.Deployment
 	p.Builds = candidate.Builds
-	p.PublishingStatus = candidate.PublishingStatus
-	p.FrontendStatus = candidate.FrontendStatus
+	// Runtime callbacks can advance independently while the snapshot is saved.
+	if candidate.PublishingStatus != publishing && p.PublishingStatus == publishing {
+		p.PublishingStatus = candidate.PublishingStatus
+	}
+	if candidate.FrontendStatus != frontend && p.FrontendStatus == frontend {
+		p.FrontendStatus = candidate.FrontendStatus
+	}
 	p.Revision++
 	return nil
 }

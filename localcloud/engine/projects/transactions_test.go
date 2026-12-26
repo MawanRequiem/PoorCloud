@@ -165,6 +165,30 @@ func TestRuntimeStatusPreservesConfigRevision(t *testing.T) {
 	}
 }
 
+func TestConfigCommitPreservesConcurrentPublicationAndFrontendStatus(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	id, err := RegisterProject(testScan("publication"), testConfig(3104, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := changeProject(id, func(candidate *Project) error {
+		candidate.Config.Publishing.TunnelID = "fixture"
+		// Connector readiness can arrive while provisioning IDs are being persisted.
+		UpdateProjectTunnel(id, "CONNECTED", "https://api.example.com")
+		UpdateProjectFrontendStatus(id, "syncing")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := SnapshotProject(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Config.Publishing.TunnelID != "fixture" || p.TunnelStatus != "CONNECTED" || p.PublishingStatus != "connected" || p.FrontendStatus != "syncing" {
+		t.Fatalf("provisioning commit lost live status: tunnel=%s publishing=%s frontend=%s", p.TunnelStatus, p.PublishingStatus, p.FrontendStatus)
+	}
+}
+
 func TestFailedCandidateDoesNotChangeMemory(t *testing.T) {
 	dir := t.TempDir()
 	ResetForTesting(dir)
