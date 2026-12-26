@@ -189,7 +189,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
   };
   const totals = services.reduce((sum,s)=>({cpu:sum.cpu+s.cpuCores,ram:sum.ram+s.memoryMB}),{cpu:0,ram:0});
   const requiresBuild = services.some(s => !!s.previewKind);
-  return <dialog ref={dialog} aria-label={t.addProject} className="fixed inset-0 m-auto max-h-[92vh] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto rounded-xl border border-line bg-surface p-0 text-sm text-fg backdrop:bg-black/45" onCancel={e=>{e.preventDefault();if(!busy)onClose();}}>
+  return <dialog ref={dialog} aria-label={t.addProject} className="fixed inset-0 m-auto max-h-[92vh] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto scroll-pt-20 rounded-xl border border-line bg-surface p-0 text-sm text-fg backdrop:bg-black/45" onCancel={e=>{e.preventDefault();if(!busy)onClose();}}>
     <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-surface p-4">
       <h2 className="text-lg font-semibold">{t.addProject}</h2><button type="button" className="panel-icon" aria-label={t.close} disabled={busy} onClick={onClose}><X size={18}/></button>
     </header>

@@ -1039,7 +1039,7 @@ export const Settings: React.FC<SettingsProps> = ({
             <form className="rounded-xl border border-line bg-surface p-5 space-y-3" onSubmit={e=>{e.preventDefault();void saveEnvironment();}}>
               <h3 className="font-semibold">Global environment</h3>
               <p className="text-muted">Non-secret variables only. Services opt in to inheritance. Builds can expose these values in browser output.</p>
-              <label className="grid gap-1">Global variables (NAME=value)<textarea className="panel-input font-mono" rows={4} disabled={environmentSaving||!!configReadError} value={globalEnvironment} onChange={e=>{setGlobalEnvironment(e.target.value);setEnvironmentStatus('');}}/></label>
+              <label className="grid gap-1">Global variables (NAME=value)<textarea className="panel-input scroll-my-2 font-mono" rows={4} disabled={environmentSaving||!!configReadError} value={globalEnvironment} onFocus={e=>e.currentTarget.scrollIntoView({block:'nearest'})} onChange={e=>{setGlobalEnvironment(e.target.value);setEnvironmentStatus('');}}/></label>
               <button className="panel-button" disabled={environmentSaving||!!configReadError||globalEnvironment===savedEnvironment}>Save global variables</button>
               {environmentStatus&&<p role="status">{environmentStatus}</p>}
             </form>

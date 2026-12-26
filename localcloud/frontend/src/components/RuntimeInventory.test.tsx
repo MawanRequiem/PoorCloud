@@ -19,6 +19,24 @@ vi.mock('../../wailsjs/go/main/App',()=>({
 
 beforeEach(()=>{sessionStorage.clear();vi.clearAllMocks();localStorage.setItem('lc-lang','en');});
 
+it('keeps keyboard focus in removal confirmation and returns it on Escape', async () => {
+  render(<LangProvider><RuntimeInventory projects={[]}/></LangProvider>);
+  const trigger = await screen.findByRole('button', {name: 'Remove Node.js 20.18.0'});
+  trigger.focus();
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole('alertdialog');
+  const cancel = within(dialog).getByRole('button', {name: 'Cancel'});
+  const remove = within(dialog).getByRole('button', {name: 'Remove version'});
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.keyDown(cancel, {key: 'Tab', shiftKey: true});
+  expect(document.activeElement).toBe(remove);
+  fireEvent.keyDown(remove, {key: 'Tab'});
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.keyDown(cancel, {key: 'Escape'});
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(RemoveManagedRuntime).not.toHaveBeenCalled();
+});
+
 it('blocks leased removal and requires explicit consent for a stopped project reference',async()=>{
   const project = {name:'Fixture',config:{services:[{serviceID:'web',runtimeSelection:{source:'managed',catalogID:'node-old'}}]}} as ProjectState;
   render(<LangProvider><RuntimeInventory projects={[project]}/></LangProvider>);
