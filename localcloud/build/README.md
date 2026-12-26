@@ -46,3 +46,5 @@ Build the x86-64 desktop binary first with `wails build -tags webkit2_41`. Packa
 | Arch | `cd build && POORCLOUD_RELEASE_VERSION=1.2.3 POORCLOUD_BINARY_SHA256=<verified-digest> makepkg` |
 
 Use version and binary digest from the verified release manifest. For signed CI releases, provision the `RELEASE_PUBLIC_KEY` repository variable (hex-encoded Ed25519 public key) and the matching `RELEASE_SIGNING_KEY` secret (PKCS#8 PEM). The signing job refuses mismatched keys. Installing or upgrading remains a separate operator action.
+
+To test packaging without publishing, run **Build** manually with `packaging_rehearsal` enabled. It uses `v0.0.0`, runs the Windows installer smoke check, and verifies all eight artifacts against a manifest signed with a disposable key. Rehearsal binaries have no update trust key. Only a pushed release tag runs production signing and creates a draft.

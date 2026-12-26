@@ -6,6 +6,16 @@ on:
     tags: ['v*']
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      packaging_rehearsal:
+        description: Build and verify release packages with a disposable signing key (no release)
+        type: boolean
+        default: false
+
+# Manual runs use a numeric fixture version, never a release tag.
+env:
+  PACKAGE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.packaging_rehearsal && 'v0.0.0' || github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || 'dev' }}
 
 jobs:
   engine-tests:
@@ -160,40 +170,39 @@ jobs:
 
       - name: Build
         env:
-          RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
+          RELEASE_PUBLIC_KEY: ${{ github.event_name != 'workflow_dispatch' && vars.RELEASE_PUBLIC_KEY || '' }}
         run: |
           cd localcloud
-          version=dev
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a numeric release tag' >&2; exit 1; }
-            version=$GITHUB_REF_NAME
+          version=$PACKAGE_VERSION
+          if [[ "$version" != dev ]]; then
+            [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a numeric release tag' >&2; exit 1; }
           fi
           wails build -tags webkit2_41 -clean -ldflags "-X localcloud/engine/core.InstalledVersion=${version} -X localcloud/engine/core.ReleasePublicKey=${RELEASE_PUBLIC_KEY}"
 
       - name: Package Debian release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.PACKAGE_VERSION != 'dev'
         run: |
-          bash localcloud/build/package_deb.sh "$GITHUB_REF_NAME"
+          bash localcloud/build/package_deb.sh "$PACKAGE_VERSION"
           root=$(mktemp -d)
           trap 'rm -rf -- "$root"' EXIT
-          pkg="localcloud/build/bin/poorcloud_${GITHUB_REF_NAME#v}_amd64.deb"
-          test "$(dpkg-deb -f "$pkg" Version)" = "${GITHUB_REF_NAME#v}"
+          pkg="localcloud/build/bin/poorcloud_${PACKAGE_VERSION#v}_amd64.deb"
+          test "$(dpkg-deb -f "$pkg" Version)" = "${PACKAGE_VERSION#v}"
           dpkg-deb -x "$pkg" "$root"
           test -x "$root/usr/bin/localcloud"
           cmp localcloud/build/bin/localcloud "$root/usr/bin/localcloud"
           cmp localcloud/build/localcloud.desktop "$root/usr/share/applications/localcloud.desktop"
 
       - name: Package RPM release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.PACKAGE_VERSION != 'dev'
         run: |
           sudo apt-get install -y -qq rpm rpm2cpio cpio file
           work=$(mktemp -d)
           trap 'rm -rf -- "$work"' EXIT
           mkdir -p "$work/SOURCES"
           cp localcloud/build/bin/localcloud localcloud/build/{appicon.png,localcloud.desktop} "$work/SOURCES/"
-          rpmbuild -bb --define "_topdir $work" --define "release_version ${GITHUB_REF_NAME#v}" localcloud/build/localcloud.spec
+          rpmbuild -bb --define "_topdir $work" --define "release_version ${PACKAGE_VERSION#v}" localcloud/build/localcloud.spec
           pkg=$(printf '%s\n' "$work"/RPMS/x86_64/*.rpm)
-          test "$(rpm -qp --queryformat '%{VERSION}' "$pkg")" = "${GITHUB_REF_NAME#v}"
+          test "$(rpm -qp --queryformat '%{VERSION}' "$pkg")" = "${PACKAGE_VERSION#v}"
           mkdir "$work/root"
           (cd "$work/root" && rpm2cpio "$pkg" | cpio -idm --quiet)
           test -x "$work/root/usr/bin/localcloud"
@@ -202,11 +211,11 @@ jobs:
           cp "$pkg" localcloud/build/bin/
 
       - name: Package Arch release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.PACKAGE_VERSION != 'dev'
         run: |
           docker run --rm -i \
             --mount "type=bind,source=$PWD/localcloud/build,target=/release" \
-            --env GITHUB_REF_NAME \
+            --env PACKAGE_VERSION \
             archlinux@sha256:02487d5634a88ef78f93874fa4008dfd60c20cd785cb7dccb0757b130cf49662 bash -s <<'ARCH'
           set -euo pipefail
           pacman -Sy --noconfirm --needed fakeroot
@@ -215,10 +224,10 @@ jobs:
           cp /release/{PKGBUILD,appicon.png,localcloud.desktop} /release/bin/localcloud .
           chown -R nobody "$work"
           checksum=$(sha256sum localcloud)
-          runuser -u nobody -- env POORCLOUD_RELEASE_VERSION="${GITHUB_REF_NAME#v}" \
+          runuser -u nobody -- env POORCLOUD_RELEASE_VERSION="${PACKAGE_VERSION#v}" \
             POORCLOUD_BINARY_SHA256="${checksum%% *}" makepkg --nodeps --noconfirm
           pkg=$(printf '%s\n' ./*.pkg.tar.zst)
-          bsdtar -xOf "$pkg" .PKGINFO | grep -Fx "pkgver = ${GITHUB_REF_NAME#v}-1"
+          bsdtar -xOf "$pkg" .PKGINFO | grep -Fx "pkgver = ${PACKAGE_VERSION#v}-1"
           binary_checksum=$(bsdtar -xOf "$pkg" usr/bin/localcloud | sha256sum)
           test "${binary_checksum%% *}" = "${checksum%% *}"
           desktop_checksum=$(bsdtar -xOf "$pkg" usr/share/applications/localcloud.desktop | sha256sum)
@@ -227,7 +236,7 @@ jobs:
           ARCH
 
       - name: Package AppImage release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.PACKAGE_VERSION != 'dev'
         run: |
           tools=$(mktemp -d)
           trap 'rm -rf -- "$tools"' EXIT
@@ -240,8 +249,8 @@ jobs:
           CHECKSUMS
           )
           chmod +x "$tools/appimagetool"
-          PATH="$tools:$PATH" APPIMAGE_EXTRACT_AND_RUN=1 APPIMAGETOOL_RUNTIME_FILE="$tools/runtime-x86_64" bash localcloud/build/package_appimage.sh "$GITHUB_REF_NAME"
-          (cd "$tools" && "$GITHUB_WORKSPACE/localcloud/build/bin/poorcloud-${GITHUB_REF_NAME#v}-x86_64.AppImage" --appimage-extract >/dev/null)
+          PATH="$tools:$PATH" APPIMAGE_EXTRACT_AND_RUN=1 APPIMAGETOOL_RUNTIME_FILE="$tools/runtime-x86_64" bash localcloud/build/package_appimage.sh "$PACKAGE_VERSION"
+          (cd "$tools" && "$GITHUB_WORKSPACE/localcloud/build/bin/poorcloud-${PACKAGE_VERSION#v}-x86_64.AppImage" --appimage-extract >/dev/null)
           test -x "$tools/squashfs-root/AppRun"
           test -x "$tools/squashfs-root/usr/bin/localcloud"
           cmp localcloud/build/bin/localcloud "$tools/squashfs-root/usr/bin/localcloud"
@@ -292,13 +301,12 @@ jobs:
         run: choco install nsis -y
       - name: Build
         env:
-          RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
+          RELEASE_PUBLIC_KEY: ${{ github.event_name != 'workflow_dispatch' && vars.RELEASE_PUBLIC_KEY || '' }}
         run: |
           cd localcloud
-          $version = 'dev'
-          if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            if ($env:GITHUB_REF_NAME -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected a numeric release tag' }
-            $version = $env:GITHUB_REF_NAME
+          $version = $env:PACKAGE_VERSION
+          if ($version -ne 'dev') {
+            if ($version -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected a numeric release tag' }
             $config = Get-Content wails.json -Raw | ConvertFrom-Json
             if ($null -eq $config.info) { $config | Add-Member -NotePropertyName info -NotePropertyValue ([pscustomobject]@{}) -Force }
             $config.info | Add-Member -NotePropertyName productVersion -NotePropertyValue ($version.Substring(1)) -Force
@@ -363,7 +371,7 @@ jobs:
 
   release:
     needs: [build-linux, build-windows, runtime-arm64]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -392,3 +400,26 @@ jobs:
         with:
           files: release/*
           draft: true
+
+  packaging-rehearsal:
+    needs: [build-linux, build-windows, runtime-arm64]
+    if: github.event_name == 'workflow_dispatch' && inputs.packaging_rehearsal
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: localcloud/go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: localcloud-linux-amd64
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: localcloud-windows-amd64
+          path: release
+      - name: Verify complete package set and disposable signature
+        run: |
+          bash localcloud/build/rehearse_release.sh "$PACKAGE_VERSION" release
