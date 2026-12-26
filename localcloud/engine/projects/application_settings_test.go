@@ -2,6 +2,7 @@ package projects
 
 import (
 	"fmt"
+	"os"
 	"reflect"
 	"runtime"
 	"strings"
@@ -72,8 +73,8 @@ func TestManagedRuntimeSelectionPreservesLegacyEdits(t *testing.T) {
 }
 
 func TestLiveCPUApplyPreservesOwnerAndRollsBackOnSaveFailure(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("requires Windows Job Objects")
+	if runtime.GOOS != "windows" && !(runtime.GOOS == "linux" && os.Getenv("POORCLOUD_TEST_CGROUP") == "1") {
+		t.Skip("requires a Windows Job Object or delegated Linux cgroup")
 	}
 	id, _ := applicationFixture(t, true, nil)
 	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
@@ -121,8 +122,8 @@ func TestLiveCPUApplyPreservesOwnerAndRollsBackOnSaveFailure(t *testing.T) {
 }
 
 func TestRestartWithLimitsKeepsSiblingRunning(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("requires an enforced native limiter")
+	if runtime.GOOS != "windows" && !(runtime.GOOS == "linux" && os.Getenv("POORCLOUD_TEST_CGROUP") == "1") {
+		t.Skip("requires a Windows Job Object or delegated Linux cgroup")
 	}
 	id, _ := applicationFixture(t, true, nil)
 	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {

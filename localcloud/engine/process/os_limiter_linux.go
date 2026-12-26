@@ -3,33 +3,40 @@
 package process
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
-)
+	"time"
 
-// ponytail: three-tier fallback using only exec.Command + /sys/fs/cgroup. No external deps.
+	"github.com/godbus/dbus/v5"
+)
 
 // applyLinuxLimits applies resource limits using the best available method.
 func applyLinuxLimits(pid int, memMB int64, cpuCores float64) LimiterResult {
-	limiterType := detectLinuxLimiter()
+	if pid <= 1 || pid == os.Getpid() || memMB < 0 || memMB == 0 && cpuCores == 0 || uint64(memMB) > math.MaxInt64>>20 || cpuCores < 0 || math.IsNaN(cpuCores) || math.IsInf(cpuCores, 0) || cpuCores > float64(runtime.NumCPU()) {
+		return LimiterResult{Status: "unavailable", Method: "none", Error: fmt.Errorf("invalid cgroup target or limit")}
+	}
+	limiterType := DetectLinuxLimiter()
 
 	switch limiterType {
 	case "cgroupsv2":
-		if err := applyCgroupsV2(pid, memMB, cpuCores); err == nil {
+		scopeErr := applyCgroupsV2(pid, memMB, cpuCores)
+		if scopeErr == nil {
 			return LimiterResult{Status: "enforced", Method: "cgroupsv2"}
 		}
-		if err := applyPosixLimits(pid, memMB, cpuCores); err == nil {
-			return LimiterResult{Status: "partial", Method: "posix"}
-		} else {
-			return LimiterResult{Status: "unavailable", Method: "none", Error: err}
+		if err := applyPosixLimits(pid, memMB, cpuCores); err != nil {
+			return LimiterResult{Status: "unavailable", Method: "none", Error: errors.Join(scopeErr, err)}
 		}
+		return LimiterResult{Status: "partial", Method: "posix", Error: scopeErr}
 	case "cgroupsv1":
-		if err := applyCgroupsV1(pid, memMB, cpuCores); err == nil {
+		if memMB > 0 && cpuCores > 0 && applyCgroupsV1(pid, memMB, cpuCores) == nil {
 			return LimiterResult{Status: "enforced", Method: "cgroupsv1"}
 		}
 		if err := applyPosixLimits(pid, memMB, cpuCores); err == nil {
@@ -55,7 +62,7 @@ func applyLinuxLimits(pid int, memMB int64, cpuCores float64) LimiterResult {
 // detectLinuxLimiter caches the result of detecting the best available limiter.
 func detectLinuxLimiter() string {
 	// Check systemd + cgroups v2
-	if exec.Command("systemctl", "--user", "--version").Run() == nil {
+	if _, err := os.Stat("/run/systemd/system"); err == nil {
 		if data, err := os.ReadFile("/sys/fs/cgroup/cgroup.controllers"); err == nil && len(data) > 0 {
 			return "cgroupsv2"
 		}
@@ -73,27 +80,70 @@ func detectLinuxLimiter() string {
 	return "none"
 }
 
-// applyCgroupsV2 sets memory.max and cpu.max for cgroups v2.
-// Returns nil ONLY when native cgroups v2 limits are actually applied.
-// Does NOT fall back to POSIX — the caller handles fallback with honest method labeling.
+// systemd owns the scope lifetime and removes it after the last process exits.
+// Attach only the launched PID; no service command or child environment crosses D-Bus.
 func applyCgroupsV2(pid int, memMB int64, cpuCores float64) error {
-	userCgroup := "/sys/fs/cgroup" + ownedCgroupPath(pid)
-	if err := os.MkdirAll(userCgroup, 0755); err != nil {
-		return fmt.Errorf("cgroups v2 mkdir failed: %w", err)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, err := dbus.Connect("unix:path=/run/user/"+strconv.Itoa(os.Getuid())+"/bus", dbus.WithContext(ctx))
+	if err != nil {
+		return err
 	}
-	if err := writeCgroupV2Limits(userCgroup, pid, memMB, cpuCores); err != nil {
-		return fmt.Errorf("cgroups v2 limits failed: %w", err)
+	defer conn.Close()
+	type property struct {
+		Name  string
+		Value dbus.Variant
 	}
-	fmt.Printf("[OS Limiter] Linux (cgroups v2 native): Restricted PID %d to %d MB RAM, %0.1f CPU\n", pid, memMB, cpuCores)
-	return nil
+	props := []property{{"PIDs", dbus.MakeVariant([]uint32{uint32(pid)})}}
+	if memMB > 0 {
+		props = append(props, property{"MemoryMax", dbus.MakeVariant(uint64(memMB) << 20)})
+	}
+	if cpuCores > 0 {
+		props = append(props, property{"CPUQuotaPerSecUSec", dbus.MakeVariant(uint64(math.Round(cpuCores * 1e6)))}, property{"CPUQuotaPeriodUSec", dbus.MakeVariant(uint64(100000))})
+	}
+	manager := conn.Object("org.freedesktop.systemd1", "/org/freedesktop/systemd1")
+	var units []struct {
+		Name       string
+		Properties []property
+	}
+	if err := manager.CallWithContext(ctx, "org.freedesktop.systemd1.Manager.StartTransientUnit", 0, scopeName(pid), "fail", props, units).Err; err != nil {
+		return err
+	}
+	// StartTransientUnit queues a job. Never advertise enforcement until the
+	// kernel reports this exact owner and both requested caps.
+	for {
+		group, err := verifyOwnedCgroup(pid)
+		if err == nil {
+			if memMB > 0 {
+				data, err := os.ReadFile(filepath.Join(group, "memory.max"))
+				if err != nil || strings.TrimSpace(string(data)) != strconv.FormatInt(memMB<<20, 10) {
+					return fmt.Errorf("initial memory.max readback failed")
+				}
+			}
+			if cpuCores > 0 {
+				data, err := os.ReadFile(filepath.Join(group, "cpu.max"))
+				if err != nil || strings.TrimSpace(string(data)) != fmt.Sprintf("%d 100000", int64(math.Round(cpuCores*100000))) {
+					return fmt.Errorf("initial cpu.max readback failed")
+				}
+			}
+			return nil
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
-func ownedCgroupPath(pid int) string {
-	return fmt.Sprintf("/user.slice/user-%d.slice/localcloud-%d", os.Getuid(), pid)
-}
+func scopeName(pid int) string { return fmt.Sprintf("poorcloud-%d.scope", pid) }
 
 func verifyOwnedCgroup(pid int) (string, error) {
-	group := ownedCgroupPath(pid)
+	uid := os.Getuid()
+	group := fmt.Sprintf("/user.slice/user-%d.slice/user@%d.service/app.slice/%s", uid, uid, scopeName(pid))
 	membership, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
 	if err != nil {
 		return "", err
@@ -133,8 +183,10 @@ func setLinuxOwnedMemoryCap(pid int, memoryMB int64) error {
 			return err
 		}
 		used, err := strconv.ParseInt(strings.TrimSpace(string(peak)), 10, 64)
-		if err != nil || used > want {
-			return fmt.Errorf("RAM cap is below observed peak cgroup memory, or usage is unavailable")
+		// Moving a process into a scope does not transfer existing page charges.
+		residentMB, _, usageErr := getProcessStats(pid)
+		if err != nil || used > want || usageErr != nil || residentMB >= want>>20 {
+			return fmt.Errorf("RAM cap is below observed use or usage is unavailable")
 		}
 		value := strconv.FormatInt(want, 10)
 		if err := os.WriteFile(path, []byte(value), 0); err != nil {
@@ -155,21 +207,6 @@ func setLinuxOwnedMemoryCap(pid int, memoryMB int64) error {
 			return errors.Join(ErrLimitStateUnknown, err, restore)
 		}
 		return err
-	}
-	return nil
-}
-
-func writeCgroupV2Limits(dir string, pid int, memMB int64, cpuCores float64) error {
-	if err := os.WriteFile(filepath.Join(dir, "memory.max"), []byte(fmt.Sprintf("%dM", memMB)), 0644); err != nil {
-		return fmt.Errorf("write memory.max: %w", err)
-	}
-	period := 100000
-	quota := int(float64(period) * cpuCores)
-	if err := os.WriteFile(filepath.Join(dir, "cpu.max"), []byte(fmt.Sprintf("%d %d", quota, period)), 0644); err != nil {
-		return fmt.Errorf("write cpu.max: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0644); err != nil {
-		return fmt.Errorf("attach pid to cgroup: %w", err)
 	}
 	return nil
 }
@@ -217,26 +254,16 @@ func applyCgroupsV1(pid int, memMB int64, cpuCores float64) error {
 // applyPosixLimits uses taskset for CPU affinity and prlimit for memory.
 func applyPosixLimits(pid int, memMB int64, cpuCores float64) error {
 	pidStr := strconv.Itoa(pid)
-	cores := int(cpuCores)
-	if cores < 1 {
-		cores = 1
+	if cpuCores > 0 {
+		last := max(0, int(math.Ceil(cpuCores))-1)
+		if err := exec.Command("taskset", "-pc", "0-"+strconv.Itoa(last), pidStr).Run(); err != nil {
+			return fmt.Errorf("taskset failed: %w", err)
+		}
 	}
-	coreRange := fmt.Sprintf("0-%d", cores-1)
-
-	// CPU affinity via taskset
-	if err := exec.Command("taskset", "-c", coreRange, "-p", pidStr).Run(); err != nil {
-		return fmt.Errorf("taskset failed: %w", err)
+	if memMB > 0 {
+		if err := exec.Command("prlimit", "--pid="+pidStr, "--as="+strconv.FormatInt(memMB<<20, 10)).Run(); err != nil {
+			return fmt.Errorf("prlimit failed: %w", err)
+		}
 	}
-
-	// Memory limit via prlimit (address space)
-	memBytes := memMB * 1024 * 1024
-	if err := exec.Command("prlimit",
-		fmt.Sprintf("--pid=%s", pidStr),
-		fmt.Sprintf("--as=%d", memBytes),
-	).Run(); err != nil {
-		return fmt.Errorf("prlimit failed: %w", err)
-	}
-
-	fmt.Printf("[OS Limiter] Linux (posix fallback): Restricted PID %d to %d MB RAM, %0.1f CPU\n", pid, memMB, cpuCores)
 	return nil
 }
