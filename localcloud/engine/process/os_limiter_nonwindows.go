@@ -4,6 +4,8 @@ package process
 
 import "fmt"
 
+func cleanupWindowsJob(int) {}
+
 func setWindowsJobCPUCap(_ int, _ float64) error {
 	return fmt.Errorf("Windows Job Objects are unavailable on this platform")
 }

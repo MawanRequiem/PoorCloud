@@ -425,6 +425,10 @@ func WaitCommand(rc *RunningCommand) int {
 func (rc *RunningCommand) markExited() {
 	rc.mu.Lock()
 	rc.exited = true
+	if runtime.GOOS == "windows" {
+		// The leader has exited. Close its job without reopening a potentially reused PID.
+		cleanupWindowsJob(rc.PID)
+	}
 	rc.mu.Unlock()
 }
 
