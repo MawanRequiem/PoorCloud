@@ -118,14 +118,20 @@ func storeSecretDBus(service, key, value string) error {
 
 	// Call CreateItem on default collection
 	// Signature: CreateItem (IN Dict<String, Variant> properties, IN Secret secret, IN Boolean replace, OUT ObjectPath item, OUT ObjectPath prompt)
-	defaultCol := conn.Object("org.freedesktop.secrets", "/org/freedesktop/secrets/collection/default")
+	defaultCol := conn.Object("org.freedesktop.secrets", "/org/freedesktop/secrets/aliases/default")
 	var item dbus.ObjectPath
 	var prompt dbus.ObjectPath
 	createCall := defaultCol.Call("org.freedesktop.Secret.Collection.CreateItem", 0, props, secret, true)
 	if createCall.Err != nil {
 		return fmt.Errorf("CreateItem failed: %w", createCall.Err)
 	}
-	return createCall.Store(&item, &prompt)
+	if err := createCall.Store(&item, &prompt); err != nil {
+		return err
+	}
+	if prompt != "/" || item == "/" {
+		return fmt.Errorf("unlock the default collection before storing credentials")
+	}
+	return nil
 }
 
 func getSecretDBus(service, key string) (string, error) {
@@ -135,7 +141,7 @@ func getSecretDBus(service, key string) (string, error) {
 	}
 
 	// Search items by attributes
-	defaultCol := conn.Object("org.freedesktop.secrets", "/org/freedesktop/secrets/collection/default")
+	defaultCol := conn.Object("org.freedesktop.secrets", "/org/freedesktop/secrets/aliases/default")
 	attributes := map[string]string{
 		"service":     service,
 		"key":         key,
@@ -198,7 +204,7 @@ func deleteSecretDBus(service, key string) error {
 		return nil // D-Bus session bus unavailable; no platform entry
 	}
 
-	defaultCol := conn.Object("org.freedesktop.secrets", "/org/freedesktop/secrets/collection/default")
+	defaultCol := conn.Object("org.freedesktop.secrets", "/org/freedesktop/secrets/aliases/default")
 	attributes := map[string]string{
 		"service":     service,
 		"key":         key,
@@ -226,7 +232,13 @@ func deleteSecretDBus(service, key string) error {
 	if delCall.Err != nil {
 		return delCall.Err
 	}
-	return delCall.Store(&prompt)
+	if err := delCall.Store(&prompt); err != nil {
+		return err
+	}
+	if prompt != "/" {
+		return fmt.Errorf("unlock the default collection before deleting credentials")
+	}
+	return nil
 }
 
 func isDBusMissingEntryError(err error) bool {
