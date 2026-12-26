@@ -20,14 +20,15 @@ vi.mock('../../wailsjs/go/main/App', () => ({
   GetHostSample: vi.fn(async () => ({ cpuPercent: 0, memoryAvailableMB: 0, timestamp: 1 })),
   GetHostHistory: vi.fn(async () => [{dayStartMS: Date.UTC(2026, 0, 2), cpu:{mean:25,peak:50,coverageMS:60000}, memoryAvailable:{mean:0,peak:0,coverageMS:0}}]),
   GetSystemInfo: vi.fn(async () => ({ cpuCores: 8, totalRamMB: 16384, os: "linux", arch: "amd64" })),
-  GetProjectLogs: vi.fn(async () => []), GetServiceLogs: vi.fn(async () => []),
+  GetProjectLogs: vi.fn(async () => []), GetServiceLogs: vi.fn(async (_id:string, service:string) => service==='be' ? [{text:'backend only',seq:1,timestamp:1,serviceId:'be'}] : []),
+  ListVaultSecrets:vi.fn(async()=>[]),ListNotifications:vi.fn(async()=>[{id:'n',projectID:'a',serviceID:'be',kind:'exit',message:'Crashed',count:1,timestamp:1,read:false}]),
   ListProjects: vi.fn(), BringOnline: vi.fn(), RecoverProjects: vi.fn(async () => ({})), ConsumeLoginLaunch: vi.fn(),
   LoadConfig: vi.fn(async () => ({})), SaveConfig: vi.fn(async () => {}), CancelRecovery: vi.fn(async () => {}),
   LoginEnabled: vi.fn(async () => false), SetLoginEnabled: vi.fn(async () => {}),
   ListConnections: vi.fn(async () => [{ provider: 'vercel', connectionID: 'v' }]),
   ConnectFrontend: vi.fn(async () => {}), SyncFrontendDeployment: vi.fn(async () => ({status:'READY'})),
 }));
-vi.mock('../components/Sidebar', () => ({ Sidebar: ({onNavigateDashboard}: {onNavigateDashboard: () => void}) => <button onClick={onNavigateDashboard}>Return to host</button> }));
+vi.mock('../components/Sidebar', () => ({ Sidebar: ({onNavigateDashboard,onOpenVault}: {onNavigateDashboard: () => void;onOpenVault:()=>void}) => <><button onClick={onNavigateDashboard}>Return to host</button><button onClick={onOpenVault}>Vault & alerts</button></> }));
 vi.mock('../components/AddProjectModal', () => ({ AddProjectModal: () => null }));
 vi.mock('../components/EditRunModal', () => ({ EditRunModal: () => null }));
 
@@ -143,6 +144,15 @@ it('expands service rows without changing the saved recovery list', async () => 
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select API for batch actions' }));
   expect(SaveConfig).not.toHaveBeenCalled();
   expect((screen.getByRole('combobox', {name:'Startup priority for API'}) as HTMLSelectElement).value).toBe('');
+});
+
+it('opens the affected service logs from a saved alert', async () => {
+  vi.mocked(ListProjects).mockResolvedValue([{...api, services:[{serviceID:'be',role:'backend',port:8000,status:'failed',health:'unhealthy'}]}] as any);
+  render(view);
+  fireEvent.click(await screen.findByRole('button',{name:'Vault & alerts'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Open service logs'}));
+  expect(await screen.findByRole('combobox',{name:'Log service'})).toHaveProperty('value','be');
+  expect(await screen.findByText('backend only')).toBeTruthy();
 });
 
 it('keeps service logs pinned when navigating back to the host', async () => {

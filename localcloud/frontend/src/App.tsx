@@ -240,6 +240,11 @@ function App() {
     setCurrentView("project-detail");
   };
 
+  const openLogs = (id: string, service?: string) => {
+    handleSelectProject(id, service);
+    setConsoleClosed(false);
+  };
+
   const loading = (
     <div className={`workspace ${sidebarOpen ? 'rail-open' : ''}`} role="status">
       <div className="page-frame space-y-4 text-muted">
@@ -275,7 +280,7 @@ function App() {
         </div>
       )}
       {currentView === "infrastructure" && <Infrastructure sidebarOpen={sidebarOpen} managed={projects} onUpdated={refreshProjects}/>}
-      {currentView === "vault" && <VaultAlerts sidebarOpen={sidebarOpen} projects={projects} onSelect={handleSelectProject}/>}
+      {currentView === "vault" && <VaultAlerts sidebarOpen={sidebarOpen} projects={projects} onSelect={openLogs}/>}
       {currentView === "settings" && (
         <Settings
           sidebarOpen={sidebarOpen}
@@ -308,7 +313,7 @@ function App() {
           onStop={handleStopRequest}
           onRemove={handleRemove}
           onStopBatch={async ids => { for (const id of ids) await handleStop(id); }}
-          onLogs={(id, service) => { handleSelectProject(id, service); setConsoleClosed(false); }}
+          onLogs={openLogs}
           onAddProject={handleAddProject}
         />
       )}
