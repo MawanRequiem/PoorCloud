@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"strings"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -242,15 +241,16 @@ func deleteSecretDBus(service, key string) error {
 }
 
 func isDBusMissingEntryError(err error) bool {
-	if err == nil {
+	// godbus returns a value error; Error() exposes the localized body, not the name.
+	busErr, ok := err.(dbus.Error)
+	if !ok {
 		return false
 	}
-	msg := err.Error()
-	return strings.Contains(msg, "UnknownObject") ||
-		strings.Contains(msg, "ServiceUnknown") ||
-		strings.Contains(msg, "NameHasNoOwner") ||
-		strings.Contains(msg, "does not exist") ||
-		strings.Contains(msg, "No such object")
+	switch busErr.Name {
+	case "org.freedesktop.DBus.Error.UnknownObject", "org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner", "org.freedesktop.Secret.Error.NoSuchObject":
+		return true
+	}
+	return false
 }
 
 // MigrateLegacySecret copies a legacy AES-encrypted file into D-Bus Secret Service,
