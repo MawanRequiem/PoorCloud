@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestDockerContainerDetails(t *testing.T) {
@@ -179,7 +181,23 @@ func TestDockerNativeContainerDetails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := run(ctx, "--host", endpoint, "container", "run", "--detach", "--pull=never", "--network=bridge", "--memory=64m", "--cpus=0.5", "--read-only", "--mount=type=volume,destination=/scratch,readonly", "--publish=127.0.0.1::8080", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint=/bin/sh", "--", image, "-c", "echo detail-stdout; echo detail-stderr >&2; sleep 30")
+	// Docker 28 rejects read-only anonymous volumes.
+	volume := "poorcloud-details-" + uuid.NewString()
+	if _, err := run(ctx, "--host", endpoint, "volume", "create", "--", volume); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if current, err := run.daemonIdentity(ctx, endpoint); err != nil || current != daemon {
+			t.Errorf("fixture volume %s left in place: daemon changed", volume)
+			return
+		}
+		if _, err := run(ctx, "--host", endpoint, "volume", "rm", "--", volume); err != nil {
+			t.Error(err)
+		}
+	})
+	created, err := run(ctx, "--host", endpoint, "container", "run", "--detach", "--pull=never", "--network=bridge", "--memory=64m", "--cpus=0.5", "--read-only", "--mount=type=volume,source="+volume+",destination=/scratch,readonly", "--publish=127.0.0.1::8080", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint=/bin/sh", "--", image, "-c", "echo detail-stdout; echo detail-stderr >&2; sleep 30")
 	if err != nil {
 		t.Fatal(err)
 	}
