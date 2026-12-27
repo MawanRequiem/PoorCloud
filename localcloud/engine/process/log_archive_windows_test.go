@@ -31,7 +31,7 @@ func TestLogArchiveRestrictsInheritedWindowsGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	old := filepath.Join(dir, logArchivePrefix("project")+now.UTC().Format("2006-01-02")+"-old.jsonl")
+	old := filepath.Join(dir, logArchivePrefix("project")+now.UTC().Format("2006-01-02")+"-1.jsonl")
 	if err := os.WriteFile(old, []byte("\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
