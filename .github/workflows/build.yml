@@ -2,16 +2,25 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:
     inputs:
       packaging_rehearsal:
         description: Build and verify release packages with a disposable signing key (no release)
         type: boolean
         default: false
+
+permissions:
+  contents: read
+
+# Same-repository pushes check the head; PRs check the synthetic merge.
+# Never cancel a release or an explicit rehearsal when a branch advances.
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' }}
 
 # Manual runs use a numeric fixture version, never a release tag.
 env:
@@ -20,6 +29,7 @@ env:
 jobs:
   engine-tests:
     name: Engine Tests (Linux)
+    timeout-minutes: 25
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -71,6 +81,7 @@ jobs:
 
   runtime-arm64:
     name: Managed runtimes (Linux ARM64)
+    timeout-minutes: 15
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
@@ -87,6 +98,7 @@ jobs:
 
   frontend-checks:
     name: Frontend Typecheck & Build
+    timeout-minutes: 15
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -123,6 +135,7 @@ jobs:
 
   windows-cross-compile:
     name: Windows Cross-Compile Check
+    timeout-minutes: 15
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -139,6 +152,7 @@ jobs:
 
   build-linux:
     name: Build Linux Desktop
+    timeout-minutes: 30
     needs: [engine-tests, frontend-checks]
     runs-on: ubuntu-24.04
     steps:
@@ -264,6 +278,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: localcloud-linux-amd64
+          if-no-files-found: error
           path: |
             localcloud/build/bin/localcloud
             localcloud/build/bin/*.deb
@@ -273,6 +288,7 @@ jobs:
 
   build-windows:
     name: Build Windows Desktop
+    timeout-minutes: 30
     needs: [engine-tests, frontend-checks]
     runs-on: windows-2022
     steps:
@@ -370,6 +386,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: localcloud-windows-amd64
+          if-no-files-found: error
           path: |
             localcloud/build/bin/*.exe
             localcloud/build/bin/*.zip
