@@ -13,6 +13,88 @@ import (
 	"localcloud/engine/core"
 )
 
+func TestLogArchivePrunesInactiveProjectsOnStartupAndSettingsSave(t *testing.T) {
+	for _, trigger := range []string{"startup", "save"} {
+		t.Run(trigger, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Cleanup(func() {
+				EnableLogArchive("", nil)
+				SetLogRetention(nil)
+				ResetLogStoreForTesting()
+			})
+			now := time.Now()
+			segment := func(project string, hours, mb int) string {
+				t.Helper()
+				at := now.Add(-time.Duration(hours) * time.Hour)
+				f, err := os.CreateTemp(dir, logArchivePrefix(project)+at.UTC().Format(time.DateOnly)+"-*.jsonl")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := errors.Join(f.Truncate(int64(mb)<<20), f.Close()); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(f.Name(), at, at); err != nil {
+					t.Fatal(err)
+				}
+				return f.Name()
+			}
+			expired := segment("expired", 48, 1)
+			oldest := segment("quiet", 6, 1)
+			oldA := segment("a", 4, 3)
+			oldB := segment("b", 3, 2)
+			newA := segment("a", 2, 3)
+			newB := segment("b", 1, 4)
+			limits := &core.LogRetention{Days: 1, ProjectMB: 4, TotalMB: 8}
+			enable := func() { EnableLogArchive(dir, func(err error) { t.Error(err) }) }
+			if trigger == "startup" {
+				SetLogRetention(limits)
+				enable()
+			} else {
+				SetLogRetention(nil)
+				enable()
+				SetLogRetention(limits)
+			}
+			for _, path := range []string{expired, oldest, oldA, oldB} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Errorf("expected removal of %s: %v", path, err)
+				}
+			}
+			for _, path := range []string{newA, newB} {
+				if _, err := os.Stat(path); err != nil {
+					t.Errorf("lost retained segment: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestLogArchiveIgnoresUnrelatedFiles(t *testing.T) {
+	dir := t.TempDir()
+	prefix := logArchivePrefix("project")
+	old := time.Now().AddDate(0, 0, -10)
+	for _, name := range []string{
+		strings.Repeat("z", 64) + "-2026-01-01-1.jsonl",
+		prefix + "2026-02-30-1.jsonl",
+		prefix + "2026-01-01-backup.jsonl",
+		prefix + "2026-01-01-2.jsonl.bak",
+	} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("unrelated"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := (logArchive{dir: dir}).read("project", "", false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 4 {
+		t.Fatalf("unrelated files: %v, %v", files, err)
+	}
+}
+
 func TestLogArchivePrivatePermissionsAndByteBudgets(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "logs")
 	a := logArchive{dir: dir, retention: core.LogRetention{Days: 7, ProjectMB: 4, TotalMB: 8}}
