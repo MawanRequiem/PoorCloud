@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { CloneApplication, ListConnections, PickComposeImport, PickDirectory, PickImportService, ReviewComposeImport, ScanApplication, SaveApplication, SaveComposeImport, StartApplication } from '../../wailsjs/go/main/App';
+import { CloneApplication, ListConnections, ListRuntimeCandidates, LoadConfig, PickComposeImport, PickDirectory, PickImportService, ReviewComposeImport, ScanApplication, SaveApplication, SaveComposeImport, StartApplication } from '../../wailsjs/go/main/App';
 import { OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime';
 import { projects, type core, type scanner } from '../../wailsjs/go/models';
 import { useDialogFocus } from '../lib/useDialogFocus';
@@ -26,13 +26,14 @@ function supportsProduction(service: Pick<projects.ServiceConfig, 'recipe' | 'bu
   return service.recipe?.id === 'go' || !!(service.recipe?.buildScript && service.recipe.previewScript) || !!(service.buildCommand && service.previewCommand);
 }
 
-function serviceDraft(candidate: scanner.ServiceCandidate) {
+function serviceDraft(candidate: scanner.ServiceCandidate, defaults?: {memoryMB?: number; cpuCores?: number; runtime?: 'node' | 'bun'}) {
   return projects.ServiceConfig.createFrom({
     ...candidate, devCommand: candidate.recipe ? undefined : candidate.devCommand,
     buildCommand: candidate.recipe ? undefined : candidate.buildCommand,
     previewCommand: candidate.recipe ? undefined : candidate.previewCommand,
     previewKind: candidate.previewKind === 'static' && candidate.role !== 'backend' && (candidate.recipe?.buildScript || candidate.buildCommand) ? 'static' : candidate.previewKind === 'command' && supportsProduction(candidate) ? 'command' : '',
-    runtimeKind: 'native', bindAddress: '127.0.0.1', memoryMB: 512, cpuCores: 1,
+    runtime: candidate.recipe?.id === 'node-package' && candidate.runtime === 'node' && defaults?.runtime ? defaults.runtime : candidate.runtime,
+    runtimeKind: 'native', bindAddress: '127.0.0.1', memoryMB: defaults?.memoryMB ?? 512, cpuCores: defaults?.cpuCores ?? 1,
     health: {path: '/', expectedStatus: 200, startupSeconds: 45},
   });
 }
@@ -49,6 +50,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
   const [compose, setCompose] = useState('');
   const [dockerReview, setDockerReview] = useState<Record<string, projects.DockerReview>>();
   const [services, setServices] = useState<projects.ServiceConfig[]>([]);
+  const [importDefaults, setImportDefaults] = useState<{memoryMB?: number; cpuCores?: number; runtime?: 'node' | 'bun'}>();
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState(false);
   const [error, setError] = useState('');
@@ -106,18 +108,34 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
     } finally { setBusy(false); }
   };
 
-  const openScan = (result: scanner.ApplicationScanResult) => {
+  const openScan = async (result: scanner.ApplicationScanResult) => {
+    let defaults: {memoryMB?: number; cpuCores?: number; runtime?: 'node' | 'bun'} | undefined;
+    try {
+      const [config, candidates] = await Promise.allSettled([LoadConfig(), ListRuntimeCandidates()]);
+      const saved = config.status === 'fulfilled' ? config.value?.defaultRunConfig : undefined;
+      const runtime = localStorage.getItem('lc-default-runtime');
+      const available = candidates.status === 'fulfilled' ? candidates.value ?? [] : [];
+      const preferred = runtime === 'node' || runtime === 'bun' ? runtime : undefined;
+      defaults = {
+        memoryMB: Number.isInteger(saved?.memoryMB) && saved?.memoryMB !== undefined && saved.memoryMB >= 256 && saved.memoryMB <= 1048576 ? saved.memoryMB : undefined,
+        cpuCores: Number.isFinite(saved?.cpuCores) && saved?.cpuCores !== undefined && saved.cpuCores >= 0.25 && saved.cpuCores <= 128 ? saved.cpuCores : undefined,
+        runtime: available.some(candidate => candidate.product === preferred) ? preferred : undefined,
+      };
+    } catch {
+      defaults = undefined;
+    }
+    setImportDefaults(defaults);
     setRoot(result.rootDir);
     setScan(result);
     setReview(false);
-    setServices(result.services.map(serviceDraft));
+    setServices(result.services.map(service => serviceDraft(service, defaults)));
   };
   const clone = async () => {
     setBusy(true);
     setError('');
     try {
       const result = await CloneApplication(repository.trim(), branch.trim());
-      if (result) openScan(result);
+      if (result) await openScan(result);
     } catch (err) { setError(String(err)); }
     finally { setBusy(false); }
   };
@@ -128,7 +146,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
     try {
       const folder = dropped || (browse ? await PickDirectory() : root.trim());
       if (!folder) return;
-      openScan(await ScanApplication(folder));
+      await openScan(await ScanApplication(folder));
     } catch (err) { setError(String(err)); }
     finally { setBusy(false); }
   };
@@ -143,7 +161,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
     try {
       const extra = await PickImportService();
       if (!extra) return;
-      const next = serviceDraft(extra.services[0]);
+      const next = serviceDraft(extra.services[0], importDefaults);
       const first = services[0];
       if (next.rootDir === first.rootDir) throw new Error('Choose a different service folder.');
       const firstRole = first.role === 'backend' ? 'backend' : 'frontend';
