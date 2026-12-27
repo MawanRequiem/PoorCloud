@@ -6,6 +6,7 @@ Describe the visible change, why it matters and what stays out of scope. Target 
 ## Verification
 - Reproduction or example:
 - Commands, results and platforms:
+- SonarQube gate for this revision (link):
 - Checks skipped and why:
 
 ## User impact

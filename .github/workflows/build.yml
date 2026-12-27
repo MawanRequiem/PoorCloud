@@ -42,7 +42,15 @@ jobs:
       - name: Go Engine Tests (race detector)
         run: |
           cd localcloud
-          go test -race -count=1 -timeout=180s ./engine/...
+          go test -race -count=1 -timeout=180s -coverprofile=go.cover ./engine/...
+
+      - name: Upload Go coverage
+        if: github.event_name == 'push' && github.ref_type == 'branch' && vars.SONAR_HOST_URL != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonar-go-coverage
+          path: localcloud/go.cover
+          if-no-files-found: error
 
       - name: Verify local Docker hosting
         working-directory: localcloud
@@ -120,7 +128,15 @@ jobs:
       - name: Frontend behavior tests
         run: |
           cd localcloud/frontend
-          npm test
+          npm test -- --coverage.enabled --coverage.reporter=lcov
+
+      - name: Upload frontend coverage
+        if: github.event_name == 'push' && github.ref_type == 'branch' && vars.SONAR_HOST_URL != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonar-frontend-coverage
+          path: localcloud/frontend/coverage/lcov.info
+          if-no-files-found: error
 
       - name: Frontend Build
         run: |
@@ -132,6 +148,47 @@ jobs:
         with:
           name: frontend-dist
           path: localcloud/frontend/dist
+
+  sonar:
+    name: SonarQube branch quality gate
+    if: github.event_name == 'push' && github.ref_type == 'branch' && vars.SONAR_HOST_URL != ''
+    needs: [engine-tests, frontend-checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: sonar-analysis
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sonar-go-coverage
+          path: localcloud
+      - uses: actions/download-artifact@v4
+        with:
+          name: sonar-frontend-coverage
+          path: localcloud/frontend/coverage
+      - name: Confirm coverage and scanner credentials
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [[ -z "$SONAR_TOKEN" ]]; then
+            echo 'Configure the project token in the sonar-analysis environment.' >&2
+            exit 1
+          fi
+          test -s localcloud/go.cover
+          test -s localcloud/frontend/coverage/lcov.info
+      - name: Scan and wait for the quality gate
+        uses: SonarSource/sonarqube-scan-action@c7ee0f9df90b7aa20e8dcf9695dcfe2e7da5b4f2 # v7
+        with:
+          skipSignatureVerification: 'false'
+          args: >-
+            -Dsonar.branch.name=${{ github.ref_name }}
+            -Dsonar.scm.revision=${{ github.sha }}
+        env:
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   windows-cross-compile:
     name: Windows Cross-Compile Check
