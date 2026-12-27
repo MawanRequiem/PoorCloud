@@ -5,8 +5,8 @@ import App from '../App';
 import { FrontendConnection } from '../components/FrontendConnection';
 import { LangProvider } from '../i18n';
 import type { ProjectState } from '../types';
-import { core } from '../../wailsjs/go/models';
-import { BringOnline, CheckUpdates, ConsumeLoginLaunch, LoadConfig, RecoverProjects, SaveConfig, SetLoginEnabled, ListProjects, ConnectFrontend, SyncFrontendDeployment } from '../../wailsjs/go/main/App';
+import { core, projects as models } from '../../wailsjs/go/models';
+import { BringOnline, CheckUpdates, ConsumeLoginLaunch, LoadConfig, RecoverProjects, SaveConfig, SetLoginEnabled, ListProjects, ConnectFrontend, SyncFrontendDeployment, PrepareGitDeployment } from '../../wailsjs/go/main/App';
 
 const events = new Map<string, (data: unknown) => void>();
 vi.mock('../../wailsjs/runtime/runtime', () => ({
@@ -17,6 +17,9 @@ vi.mock('../../wailsjs/runtime/runtime', () => ({
 }));
 vi.mock('../../wailsjs/go/main/App', () => ({
   CheckUpdates: vi.fn(async () => ({installed:'dev',packageManaged:false})),
+  PrepareGitDeployment: vi.fn(), PrepareLiveLimits: vi.fn(), ScanProject: vi.fn(async()=>({scripts:{}})),
+  ListRuntimeCandidates: vi.fn(async()=>[]), ListRuntimeCatalog: vi.fn(async()=>[]),
+  ListProjectActivity: vi.fn(async()=>[]),
   GetHostSample: vi.fn(async () => ({ cpuPercent: 0, memoryAvailableMB: 0, timestamp: 1 })),
   GetHostHistory: vi.fn(async () => [{dayStartMS: Date.UTC(2026, 0, 2), cpu:{mean:25,peak:50,coverageMS:60000}, memoryAvailable:{mean:0,peak:0,coverageMS:0}}]),
   GetSystemInfo: vi.fn(async () => ({ cpuCores: 8, totalRamMB: 16384, os: "linux", arch: "amd64" })),
@@ -28,7 +31,8 @@ vi.mock('../../wailsjs/go/main/App', () => ({
   ListConnections: vi.fn(async () => [{ provider: 'vercel', connectionID: 'v' }]),
   ConnectFrontend: vi.fn(async () => {}), SyncFrontendDeployment: vi.fn(async () => ({status:'READY'})),
 }));
-vi.mock('../components/Sidebar', () => ({ Sidebar: ({onNavigateDashboard,onOpenVault}: {onNavigateDashboard: () => void;onOpenVault:()=>void}) => <><button onClick={onNavigateDashboard}>Return to host</button><button onClick={onOpenVault}>Vault & alerts</button></> }));
+vi.mock('../components/Sidebar', () => ({ Sidebar: ({onNavigateDashboard,onOpenVault,onSelectProject}: {onNavigateDashboard: () => void;onOpenVault:()=>void;onSelectProject:(id:string)=>void}) => <><button onClick={onNavigateDashboard}>Return to host</button><button onClick={onOpenVault}>Vault & alerts</button><button onClick={()=>onSelectProject('b')}>Switch to B</button></> }));
+vi.mock('../components/ResourceChart', () => ({ ResourceChart: () => null }));
 vi.mock('../components/AddProjectModal', () => ({ AddProjectModal: () => null }));
 vi.mock('../components/EditRunModal', () => ({ EditRunModal: () => null }));
 
@@ -133,6 +137,28 @@ it('requires explicit opt-in for automatic production deployments', async () => 
   fireEvent.click(screen.getByRole('button', {name:'Update URL & Deploy'}));
   await waitFor(() => expect(ConnectFrontend).toHaveBeenCalledWith('a', expect.objectContaining({autoSync:true})));
   expect(SyncFrontendDeployment).toHaveBeenCalledWith('a');
+});
+
+it.each(['pending', 'completed'])('isolates %s Git reviews and running limit edits across project switches', async (state) => {
+  const service = {serviceID:'api',role:'backend',port:8000,status:'running',health:'healthy',pid:321,runID:'service-run'};
+  const running = {...api,runID:'app-run',processStatus:'running',status:'running',services:[service],config:{...api.config,services:[{...service,cpuCores:1,memoryMB:512}]}};
+  vi.mocked(ListProjects).mockResolvedValue([running,{...running,projectID:'b',name:'Second'}] as any);
+  const pending = Promise.withResolvers<models.GitUpdate>();
+  vi.mocked(PrepareGitDeployment).mockReturnValueOnce(pending.promise);
+  render(view);
+  fireEvent.click(await screen.findByRole('button',{name:'API'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Edit api limits'}));
+  fireEvent.click(screen.getByRole('button',{name:'Fetch and review'}));
+  const finishReview = () => act(async()=>pending.resolve(models.GitUpdate.createFrom({reviewID:'a-review',projectID:'a',serviceIDs:['api'],current:'old',incoming:'new'})));
+  if (state === 'completed') {
+    await finishReview();
+    expect(screen.getByRole('button',{name:'Approve pull and deploy'})).toBeTruthy();
+  }
+  fireEvent.click(screen.getByRole('button',{name:'Switch to B'}));
+  await screen.findByRole('heading',{name:'Second'});
+  if (state === 'pending') await finishReview();
+  expect(screen.queryByText('Limits for api')).toBeNull();
+  expect(screen.queryByRole('button',{name:'Approve pull and deploy'})).toBeNull();
 });
 
 it('expands service rows without changing the saved recovery list', async () => {
