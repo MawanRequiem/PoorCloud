@@ -1,8 +1,12 @@
 ## What changed and why?
-Related issue:
+Refs #
+
+Describe the visible change, why it matters and what stays out of scope. Target `develop` for focused work.
 
 ## Verification
-Commands run, results, platforms tested, and checks skipped:
+- Reproduction or example:
+- Commands, results and platforms:
+- Checks skipped and why:
 
 ## User impact
 Mention changes to saved settings, public exposure, provider writes, or recovery steps.
