@@ -9,10 +9,10 @@ PoorCloud (desktop app: LocalCloud) helps you host web apps on your own computer
 | Setup | What works today |
 | --- | --- |
 | Local API, frontend on Vercel | Publish the API through a temporary `https://…trycloudflare.com` address. Update a Vercel environment variable and redeploy manually or automatically. |
-| Frontend and API on your computer | The Go engine supports paired services, static builds, and a local gateway. The desktop setup and editing flow is incomplete. Vercel is not required for local hosting. |
+| Frontend and API on your computer | Start paired services privately through a local gateway. Serve a static build or start a frontend process. Local hosting does not require Vercel. |
 | Local only | Start a development server, inspect logs and resource usage, and stop it without exposing it publicly. |
 
-The computer must be on and connected for remote access. Closing the app stops managed services. A temporary URL is not authentication. Never expose an unprotected admin panel, debug server, or private data.
+The computer must be on and connected for remote access. Closing the window can leave services running in the tray. Use Quit to stop managed services. A temporary URL is not authentication. Never expose an unprotected admin panel, debug server, or private data.
 
 ## Run from source
 
@@ -33,7 +33,7 @@ npm --prefix frontend ci
 wails dev -tags webkit2_41
 ```
 
-For a Linux build, run `wails build -tags webkit2_41` from `localcloud`. On Windows, install WebView2, make sure the Go binary directory is on `PATH`, and use `wails dev` or `wails build` without the Linux tag. Native Windows acceptance is still pending.
+For a Linux build, run `wails build -tags webkit2_41` from `localcloud`. On Windows, install WebView2, make sure the Go binary directory is on `PATH`, and use `wails dev` or `wails build` without the Linux tag.
 
 For a local smoke test, run `node test-note-app/server.js` from the repository root and open [localhost:3000](http://localhost:3000). Stop it with Ctrl+C before using the same port in PoorCloud. This tests the sample server, not the tunnel or Vercel.
 
@@ -62,7 +62,7 @@ Automatic Vercel sync follows the **frontend connection**, independently of the 
 
 [Wails startup](localcloud/main.go) loads saved projects and binds the [React/TypeScript desktop UI](localcloud/frontend/src) to Go. The [project registry](localcloud/engine/projects) coordinates [processes](localcloud/engine/process), [gateway routing](localcloud/engine/gateway), and [tunnel readiness](localcloud/engine/tunnel). The [deployment bridge](localcloud/app_frontend.go) retrieves credentials from the OS keyring and calls the [Vercel client](localcloud/engine/vercel/sync.go). No separate database server is required.
 
-The [execution checklist](docs/flexible-hosting-execution-plan.md#20-execution-checklist-and-completion-accounting) records Linux milestones R00–R09, partial PHP support, and remaining desktop and provider checks. Local fixture tests do not prove live Cloudflare or Vercel behavior.
+See the [release acceptance report](docs/flexible-hosting-acceptance.md) for Windows and Linux desktop checks, package rehearsals and remaining [release gates](docs/flexible-hosting-execution-plan.md#20-execution-checklist-and-completion-accounting). Local tests do not verify live Cloudflare or Vercel deployments.
 
 ## Contribute
 

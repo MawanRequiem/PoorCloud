@@ -50,7 +50,10 @@ git diff --check
 
 For native Windows acceptance, build and run on Windows with WebView2, verify lifecycle/limits/keyring/tray and complete the Linux-equivalent acceptance matrix. A compile is not a pass for native behavior. For visual acceptance, capture 1024×768, 1280×720, 1366×768, 1440×900, 1920×1080, 2560×1440 in both themes with the approved failure story and console open. Check main/document overflow, clipped controls, keyboard order, status text, focus, reduced motion, and idle CPU. Record device, window size, build revision and fixture/real status. Use a independent visual reviewer when available; otherwise request human comparison. No blanket release claim while a required gate is unverified.
 
+
 ## Progress checkpoint
+
+[2026-12-27 acceptance update at 74a9d04](../flexible-hosting-acceptance.md) supersedes earlier pending notes for the Linux picker, warning dialog, tray recovery, package rehearsals and automated visual checks. The remaining release gates are still open.
 
 - P01 host overview and console are implemented. Host capacity comes from the engine, as do project state, configured service caps, and session logs. A missing RAM probe returns unknown. No host live CPU/RAM/disk graphs, per-service usage, persistent log storage, or placeholder provider tabs were added. Existing per-service lifecycle controls remain on the project page. Batch start/stop is separate from saved recovery.
 - Linux Go race suite passed before the final host-capacity change; the changed core package passed its race tests again. TypeScript, 18 frontend tests, Vite, Linux desktop compilation, and Windows cross-compilation passed. Production overview rendered against mock Wails bindings in WebKit at six desktop sizes plus 390 px, in both themes, with no page-level horizontal overflow or covered controls. This was the initial P01 slice, before later packages.

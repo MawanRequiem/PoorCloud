@@ -1037,7 +1037,7 @@ This checklist was created on 2026-09-13. All entries below describe remaining w
 | R11 | [ ] | Optional owned Docker execution |
 | R12 | [ ] | Complete UI journey and functional settings |
 | R13 | [ ] | Tray, single instance, recoverable close and Quit |
-| R14 | [ ] | Platform/provider/performance acceptance evidence |
+| R14 | [/] | [Desktop, packaging and local load evidence](flexible-hosting-acceptance.md) (2026-12-27). Complete the remaining native matrix and authorized live provider checks before release. |
 
 Track H completion mapping:
 
