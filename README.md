@@ -4,6 +4,10 @@ PoorCloud (desktop app: LocalCloud) helps you host web apps on your own computer
 
 **Alpha. No domain purchase required.** Choose projects once and click **Bring online** after an outage. Optionally start them at desktop login and redeploy a Git-linked Vercel frontend when Cloudflare assigns a new URL. Both options are off by default.
 
+**Start privately.** Choose **Add project**, select a trusted folder, then review the commands, ports and resource limits. **Save only** runs nothing. **Start locally** runs the selected services without opening a tunnel. Use **Stop** to end a project. Publishing and automatic deployment are separate choices.
+
+This guide describes the [development panel](https://github.com/MawanRequiem/PoorCloud/tree/develop). The default `main` branch does not include it yet. See the [implementation checklist](https://github.com/MawanRequiem/PoorCloud/issues/3) and [release evidence](docs/flexible-hosting-acceptance.md) before relying on a specific platform or provider.
+
 ## Choose a hosting setup
 
 | Setup | What works today |
@@ -24,7 +28,7 @@ sudo apt-get install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-d
 ```
 
 ```sh
-git clone https://github.com/MawanRequiem/PoorCloud.git
+git clone --branch develop https://github.com/MawanRequiem/PoorCloud.git
 cd PoorCloud/localcloud
 go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 export PATH="$(go env GOPATH)/bin:$PATH"
@@ -48,7 +52,7 @@ For a local smoke test, run `node test-note-app/server.js` from the repository r
 
 ## Recover after a power cut
 
-1. On the dashboard, check **Recovery** on each project to restore. Selection is saved in this desktop profile. Choose only trusted projects: starting them executes their configured commands and can expose them publicly.
+1. On the dashboard, set **Startup priority** to anything other than **Off** for each project to restore. This choice is saved in your desktop profile. Batch selection is temporary. Choose only trusted projects: recovery runs configured commands and can publish services.
 2. Open PoorCloud and click **Bring online**. Stopped projects start with saved publishing settings. Running projects keep their processes; missing publications can retry. Check partially running services individually. Local-only projects stay private.
 3. Optional: enable **Start selected projects at desktop login** from a built executable in a stable location. Linux uses XDG autostart; Windows uses the current user's Run key. This is not a boot service. Disable the option before moving or deleting the executable. Ordinary manual launches still wait for the button.
 
