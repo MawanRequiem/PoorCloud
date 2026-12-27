@@ -114,11 +114,12 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
       const [config, candidates] = await Promise.allSettled([LoadConfig(), ListRuntimeCandidates()]);
       const saved = config.status === 'fulfilled' ? config.value?.defaultRunConfig : undefined;
       const runtime = localStorage.getItem('lc-default-runtime');
-      const hasBun = candidates.status === 'fulfilled' && (candidates.value ?? []).some(candidate => candidate.product === 'bun');
+      const available = candidates.status === 'fulfilled' ? candidates.value ?? [] : [];
+      const preferred = runtime === 'node' || runtime === 'bun' ? runtime : undefined;
       defaults = {
-        memoryMB: Number.isFinite(saved?.memoryMB) && saved?.memoryMB !== undefined && saved.memoryMB >= 256 && saved.memoryMB <= 1048576 ? saved.memoryMB : undefined,
+        memoryMB: Number.isInteger(saved?.memoryMB) && saved?.memoryMB !== undefined && saved.memoryMB >= 256 && saved.memoryMB <= 1048576 ? saved.memoryMB : undefined,
         cpuCores: Number.isFinite(saved?.cpuCores) && saved?.cpuCores !== undefined && saved.cpuCores >= 0.25 && saved.cpuCores <= 128 ? saved.cpuCores : undefined,
-        runtime: runtime === 'node' ? 'node' : hasBun ? 'bun' : undefined,
+        runtime: available.some(candidate => candidate.product === preferred) ? preferred : undefined,
       };
     } catch {
       defaults = undefined;

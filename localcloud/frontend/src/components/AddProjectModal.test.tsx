@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CloneApplication, LoadConfig, ListRuntimeCandidates, ListRuntimeCatalog, PickImportService, SaveApplication, SaveComposeImport, ScanApplication, StartApplication } from '../../wailsjs/go/main/App';
 import { LangProvider } from '../i18n';
 import { core, runtimes, scanner } from '../../wailsjs/go/models';
@@ -34,17 +34,23 @@ vi.mock('../../wailsjs/go/main/App', () => ({
   StartApplication: vi.fn(),
 }));
 
+const dialog = HTMLDialogElement.prototype;
+const original = Object.getOwnPropertyDescriptor(dialog, 'showModal');
+
 beforeEach(() => {
+  Object.defineProperty(dialog, 'showModal', {configurable:true, value(this: HTMLDialogElement) { this.open = true; }});
   vi.clearAllMocks();
   vi.mocked(LoadConfig).mockResolvedValue(core.AppConfig.createFrom({defaultRunConfig:core.RunConfigSave.createFrom({memoryMB:2048,cpuCores:3})}));
   localStorage.setItem('lc-lang', 'en');
 });
 
+afterEach(() => {
+  localStorage.removeItem('lc-default-runtime');
+  if (original) Object.defineProperty(dialog, 'showModal', original);
+  else Reflect.deleteProperty(dialog, 'showModal');
+});
+
 it('reviews manifest recipes without submitting a conflicting command or launching on save', async () => {
-  const prototype = HTMLDialogElement.prototype;
-  const original = Object.getOwnPropertyDescriptor(prototype, 'showModal');
-  Object.defineProperty(prototype, 'showModal', {configurable: true, value(this: HTMLDialogElement) { this.open = true; }});
-  try {
     render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
     fireEvent.click(screen.getByRole('button',{name:'Browse folders'}));
     const runtime = await screen.findByLabelText('api runtime version');
@@ -58,21 +64,14 @@ it('reviews manifest recipes without submitting a conflicting command or launchi
     fireEvent.click(screen.getByRole('button',{name:'Save only'}));
     await waitFor(()=>expect(SaveApplication).toHaveBeenCalledWith('/workspace',expect.objectContaining({services:[expect.objectContaining({recipe:expect.objectContaining({id:'node-package'}),devCommand:undefined,runtimeSelection:expect.objectContaining({source:'managed',catalogID:'node-20'})})]})));
     expect(StartApplication).not.toHaveBeenCalled();
-  } finally {
-    if (original) Object.defineProperty(prototype, 'showModal', original);
-    else Reflect.deleteProperty(prototype, 'showModal');
-  }
 });
 
 it('applies saved resource and compatible Bun preferences to folder and added-service imports', async () => {
-  const previous = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
-  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {configurable:true,value(this:HTMLDialogElement){this.open=true;}});
   vi.mocked(ListRuntimeCandidates).mockResolvedValueOnce([
     runtimes.SystemCandidate.createFrom({product:'node',version:'22.0.0',source:'system',path:'/usr/bin/node'}),
     runtimes.SystemCandidate.createFrom({product:'bun',version:'1.2.0',source:'system',path:'/usr/bin/bun'}),
   ]);
   localStorage.setItem('lc-default-runtime', 'bun');
-  try {
     render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
     fireEvent.click(screen.getByRole('button',{name:'Browse folders'}));
     expect((await screen.findByLabelText('RAM (MB)') as HTMLInputElement).value).toBe('2048');
@@ -85,18 +84,10 @@ it('applies saved resource and compatible Bun preferences to folder and added-se
     expect((screen.getAllByLabelText('CPU cores')[0] as HTMLInputElement).value).toBe('4');
     expect((screen.getAllByLabelText('CPU cores')[1] as HTMLInputElement).value).toBe('3');
     expect((screen.getByRole('group',{name:'frontend'}).querySelectorAll('select')[1] as HTMLSelectElement).value).toBe('bun');
-  } finally {
-    localStorage.removeItem('lc-default-runtime');
-    if(previous)Object.defineProperty(HTMLDialogElement.prototype,'showModal',previous);
-    else Reflect.deleteProperty(HTMLDialogElement.prototype,'showModal');
-  }
 });
 
 it('uses saved limits for clone imports and falls back when preferred Bun is unavailable', async () => {
-  const previous = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
-  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {configurable:true,value(this:HTMLDialogElement){this.open=true;}});
-  localStorage.setItem('lc-default-runtime', 'node');
-  try {
+  localStorage.setItem('lc-default-runtime', 'bun');
     vi.mocked(LoadConfig).mockResolvedValueOnce(core.AppConfig.createFrom({defaultRunConfig:core.RunConfigSave.createFrom({memoryMB:2048,cpuCores:3})}));
     vi.mocked(CloneApplication).mockResolvedValueOnce(scanner.ApplicationScanResult.createFrom({name:'Cloned API',rootDir:'/clone',services:[scanner.ServiceCandidate.createFrom({serviceID:'clone',rootDir:'/clone',role:'backend',runtime:'node',port:8081,recipe:{id:'node-package',devScript:'dev'},devCommand:{executable:'npm',args:['run','dev']}})]}));
     render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
@@ -105,17 +96,9 @@ it('uses saved limits for clone imports and falls back when preferred Bun is una
     expect((await screen.findByLabelText('RAM (MB)') as HTMLInputElement).value).toBe('2048');
     expect((screen.getByLabelText('CPU cores') as HTMLInputElement).value).toBe('3');
     expect((screen.getByRole('group',{name:'clone'}).querySelectorAll('select')[1] as HTMLSelectElement).value).toBe('node');
-  } finally {
-    localStorage.removeItem('lc-default-runtime');
-    if(previous)Object.defineProperty(HTMLDialogElement.prototype, 'showModal', previous);
-    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
-  }
 });
 
 it('keeps safe limits when saved settings or runtime detection are unavailable', async () => {
-  const previous = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
-  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {configurable:true,value(this:HTMLDialogElement){this.open=true;}});
-  try {
     vi.mocked(ListRuntimeCandidates).mockRejectedValueOnce(new Error('Runtime detection unavailable'));
     vi.mocked(LoadConfig).mockRejectedValueOnce(new Error('Configuration unavailable'));
     render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
@@ -123,18 +106,11 @@ it('keeps safe limits when saved settings or runtime detection are unavailable',
     expect((await screen.findByLabelText('RAM (MB)') as HTMLInputElement).value).toBe('512');
     expect((screen.getByLabelText('CPU cores') as HTMLInputElement).value).toBe('1');
     expect((screen.getByRole('group',{name:'api'}).querySelectorAll('select')[1] as HTMLSelectElement).value).toBe('node');
-  } finally {
-    if(previous)Object.defineProperty(HTMLDialogElement.prototype, 'showModal', previous);
-    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
-  }
 });
 it('does not approve hosted PHP launch on a host without FrankenPHP support', async () => {
   vi.mocked(ScanApplication).mockResolvedValueOnce(scanner.ApplicationScanResult.createFrom({name:'PHP',rootDir:'/workspace',services:[{serviceID:'web',rootDir:'/workspace',role:'web',runtime:'php',port:8080,recipe:{id:'php',phpDocumentRoot:'.',phpEntryPoint:'index.php'}}]}));
   vi.mocked(ListRuntimeCandidates).mockResolvedValueOnce([runtimes.SystemCandidate.createFrom({product:'php',version:'8.5.11',path:'C:/php.exe'}),runtimes.SystemCandidate.createFrom({product:'frankenphp',version:'1.12.7',path:'C:/frankenphp.exe',probeOutput:'FrankenPHP v1.12.7 PHP 8.5.11 Caddy v2.11.7 fixture'})]);
   vi.mocked(ListRuntimeCatalog).mockResolvedValueOnce([runtimes.RuntimeStatus.createFrom({catalogEntry:{id:'php-linux',product:'frankenphp',version:'1.12.7'},available:false,installed:false})]);
-  const previous = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype,'showModal');
-  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value(this:HTMLDialogElement){this.open=true;}});
-  try {
     render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
     fireEvent.click(screen.getByRole('button',{name:'Browse folders'}));
     await screen.findByRole('option',{name:'System FrankenPHP (not detected or unsupported)'});
@@ -142,16 +118,9 @@ it('does not approve hosted PHP launch on a host without FrankenPHP support', as
     expect((screen.getByRole('button',{name:'Start locally'}) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button',{name:'Save only'}) as HTMLButtonElement).disabled).toBe(false);
     expect(StartApplication).not.toHaveBeenCalled();
-  } finally {
-    if(previous)Object.defineProperty(HTMLDialogElement.prototype,'showModal',previous);
-    else Reflect.deleteProperty(HTMLDialogElement.prototype,'showModal');
-  }
 });
 
 it('saves a reviewed Compose service without launching', async () => {
-  const previous = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
-  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {configurable:true,value(this:HTMLDialogElement){this.open=true;}});
-  try {
     render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
     fireEvent.click(screen.getByRole('button',{name:'Import Docker Compose'}));
     fireEvent.change(await screen.findByLabelText('Compose service'),{target:{value:'web'}});
@@ -167,16 +136,9 @@ it('saves a reviewed Compose service without launching', async () => {
       runtimeKind:'docker', docker:expect.objectContaining({selectedService:'web',reviewFingerprint:'reviewed',writableMountSubpaths:['uploads']}),
     })]));
     expect(StartApplication).not.toHaveBeenCalled();
-  } finally {
-    if (previous) Object.defineProperty(HTMLDialogElement.prototype,'showModal',previous);
-    else Reflect.deleteProperty(HTMLDialogElement.prototype,'showModal');
-  }
 });
 
 it('reviews custom build and production argv before launching', async () => {
-  const previous = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
-  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {configurable:true,value(this:HTMLDialogElement){this.open=true;}});
-  try {
     render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
     fireEvent.click(screen.getByRole('button',{name:'Browse folders'}));
     fireEvent.click(await screen.findByRole('button',{name:'Use custom command'}));
@@ -190,8 +152,4 @@ it('reviews custom build and production argv before launching', async () => {
     fireEvent.click(screen.getByRole('button',{name:'Build and start locally'}));
     await waitFor(()=>expect(StartApplication).toHaveBeenCalledWith('p'));
     expect(SaveApplication).toHaveBeenCalledWith('/workspace',expect.objectContaining({services:[expect.objectContaining({previewKind:'command',buildCommand:expect.objectContaining({executable:'compiler',args:['--out','path with spaces']}),previewCommand:expect.objectContaining({executable:'server'}),devCommand:undefined})]}));
-  } finally {
-    if (previous) Object.defineProperty(HTMLDialogElement.prototype,'showModal',previous);
-    else Reflect.deleteProperty(HTMLDialogElement.prototype,'showModal');
-  }
 });
