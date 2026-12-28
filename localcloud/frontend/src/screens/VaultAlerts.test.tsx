@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { LangProvider } from '../i18n';
 import { VaultAlerts } from './VaultAlerts';
-import { BindVaultSecret, ListNotifications, ListVaultSecrets } from '../../wailsjs/go/main/App';
+import { BindVaultSecret, CreateVaultSecret, ListNotifications, ListVaultSecrets, RevokeVaultSecret, RotateVaultSecret } from '../../wailsjs/go/main/App';
 import { projects } from '../../wailsjs/go/models';
 
 vi.mock('../../wailsjs/go/main/App', () => ({
@@ -37,6 +37,35 @@ it('provides translated vault actions with explicit non-submit controls', async 
   expect(screen.getByRole('heading', { name: 'Rotasi Deploy token' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Batal' }).getAttribute('type')).toBe('button');
   expect(screen.getByRole('button', { name: 'Setujui rotasi' }).getAttribute('type')).toBe('submit');
+});
+
+it('stores credentials and approves a rotation using Indonesian labels', async () => {
+  render(<LangProvider><VaultAlerts sidebarOpen={false} projects={[]} onSelect={() => {}} /></LangProvider>);
+
+  await screen.findByText('Deploy token', { selector: 'span' });
+  fireEvent.change(screen.getByLabelText('Nama'), { target: { value: 'Release token' } });
+  fireEvent.change(screen.getByLabelText('Rahasia'), { target: { value: 'fake-secret-store' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Simpan kredensial' }));
+  await waitFor(() => expect(CreateVaultSecret).toHaveBeenCalledWith('Release token', 'fake-secret-store', 'secure'));
+
+  fireEvent.click(within(screen.getByText('Deploy token', { selector: 'span' }).parentElement!).getByRole('button', { name: 'Tinjau rotasi' }));
+  fireEvent.change(screen.getByLabelText('Rahasia baru'), { target: { value: 'fake-secret-rotation' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Setujui rotasi' }));
+  await waitFor(() => expect(RotateVaultSecret).toHaveBeenCalledWith('secret-1', 'fake-secret-rotation', 1, []));
+});
+
+it('requires Indonesian confirmation before revoking an authorized credential', async () => {
+  const consumer = { projectID: 'project-1', serviceID: 'api', envKey: 'DEPLOY_TOKEN' };
+  vi.mocked(ListVaultSecrets).mockResolvedValue([projects.VaultItem.createFrom({ id: 'secret-1', name: 'Deploy token', storageMode: 'secure', version: 1, consumers: [consumer] })]);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  render(<LangProvider><VaultAlerts sidebarOpen={false} projects={[]} onSelect={() => {}} /></LangProvider>);
+
+  await screen.findByText('Deploy token', { selector: 'span' });
+  fireEvent.click(screen.getByText('Layanan yang diizinkan'));
+  fireEvent.click(within(screen.getByText(/Deploy token.*project-1.*api.*DEPLOY_TOKEN/).parentElement!).getByRole('button', { name: 'Cabut' }));
+  expect(confirm).toHaveBeenCalledWith('Cabut DEPLOY_TOKEN dari api?');
+  expect(RevokeVaultSecret).not.toHaveBeenCalled();
+  confirm.mockRestore();
 });
 
 it('binds a selected credential to its selected project and service', async () => {

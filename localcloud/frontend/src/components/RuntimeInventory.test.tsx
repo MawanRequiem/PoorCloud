@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { CancelOperation, GetOperation, InstallRuntime, RemoveManagedRuntime } from '../../wailsjs/go/main/App';
+import { CancelOperation, GetOperation, InstallRuntime, ListRuntimeCandidates, ListRuntimeCatalog, RemoveManagedRuntime } from '../../wailsjs/go/main/App';
 import { operations, runtimes } from '../../wailsjs/go/models';
 import { LangProvider, useLang } from '../i18n';
 import type { ProjectState } from '../types';
@@ -86,6 +86,44 @@ it('blocks leased removal and requires explicit consent for a stopped project re
   expect(RemoveManagedRuntime).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole('button',{name:'Remove version'}));
   await waitFor(()=>expect(RemoveManagedRuntime).toHaveBeenCalledWith('node-old'));
+});
+
+it('installs after consent and reports verified success', async () => {
+  vi.mocked(InstallRuntime).mockResolvedValue(operations.OperationState.createFrom({id:'op-success',runtimeCatalogID:'go-1',phase:'complete',status:'succeeded'}));
+  vi.mocked(GetOperation).mockResolvedValue(operations.OperationState.createFrom({id:'op-success',runtimeCatalogID:'go-1',phase:'complete',status:'succeeded'}));
+  render(<LangProvider><RuntimeInventory projects={[]}/></LangProvider>);
+  fireEvent.click(await screen.findByRole('button',{name:'Install Go 1.23.1'}));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button',{name:'Install version'}));
+  await waitFor(()=>expect(InstallRuntime).toHaveBeenCalledWith('go-1'));
+  expect(await screen.findByText('Verified runtime installed.')).toBeTruthy();
+});
+
+it('retries a failed operation poll', async () => {
+  vi.mocked(InstallRuntime).mockResolvedValue(operations.OperationState.createFrom({id:'op-retry',runtimeCatalogID:'go-1',phase:'installing',status:'running'}));
+  vi.mocked(GetOperation).mockRejectedValueOnce(new Error('temporary poll failure')).mockResolvedValueOnce(operations.OperationState.createFrom({id:'op-retry',runtimeCatalogID:'go-1',phase:'complete',status:'succeeded'}));
+  render(<LangProvider><RuntimeInventory projects={[]}/></LangProvider>);
+  fireEvent.click(await screen.findByRole('button',{name:'Install Go 1.23.1'}));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button',{name:'Install version'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Retry status'}));
+  expect(await screen.findByText('Verified runtime installed.')).toBeTruthy();
+});
+
+it('shows unavailable host and translated system detection error', async () => {
+  vi.mocked(ListRuntimeCatalog).mockResolvedValue([
+    runtimes.RuntimeStatus.createFrom({catalogEntry:{id:'node-other',product:'node',version:'99.0.0',os:'other',arch:'other'},available:false,installed:false,inUse:false,diskSizeBytes:0}),
+  ]);
+  vi.mocked(ListRuntimeCandidates).mockRejectedValue(new Error('probe failed'));
+  localStorage.setItem('lc-lang','id');
+  render(<LangProvider><RuntimeInventory projects={[]}/></LangProvider>);
+  fireEvent.click(await screen.findByText('Tidak tersedia di host ini (1)'));
+  expect(screen.getByText(/Node.js 99.0.0 · other \/ other/)).toBeTruthy();
+  expect((await screen.findByRole('alert')).textContent).toContain('Deteksi sistem gagal: Error: probe failed');
+  vi.mocked(ListRuntimeCatalog).mockResolvedValue([
+    runtimes.RuntimeStatus.createFrom({catalogEntry:{id:'node-active',product:'node',version:'22.0.0',os:'linux',arch:'amd64'},available:true,installed:true,inUse:true,diskSizeBytes:1048576}),
+    runtimes.RuntimeStatus.createFrom({catalogEntry:{id:'node-old',product:'node',version:'20.18.0',os:'linux',arch:'amd64'},available:true,installed:true,inUse:false,diskSizeBytes:1048576}),
+    runtimes.RuntimeStatus.createFrom({catalogEntry:{id:'go-1',product:'go',version:'1.23.1',os:'linux',arch:'amd64'},available:true,installed:false,inUse:false,diskSizeBytes:0}),
+  ]);
+  vi.mocked(ListRuntimeCandidates).mockResolvedValue([]);
 });
 
 it('requires installation consent and recovers a cancellable operation after remount',async()=>{
