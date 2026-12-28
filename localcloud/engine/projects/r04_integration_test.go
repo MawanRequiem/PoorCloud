@@ -95,7 +95,7 @@ func r04StaticConfig(t *testing.T, root string, pair bool) ProjectConfig {
 		cfg.Services = append(cfg.Services, ServiceConfig{
 			ServiceID: "backend", Role: ServiceRoleBackend, RootDir: root, RuntimeKind: RuntimeKindNative,
 			Runtime: ServiceRuntimeCustom, DevCommand: &StructuredCommand{Executable: executable, Args: []string{"-test.run=^TestApplicationHTTPHelper$"}},
-			Port: r04FreePort(t), BindAddress: "127.0.0.1", Health: HealthConfig{Path: "/health", ExpectedStatus: 200, StartupSeconds: 5},
+			Port: applicationFreePort(t), BindAddress: "127.0.0.1", Health: HealthConfig{Path: "/health", ExpectedStatus: 200, StartupSeconds: 5},
 			MemoryMB: 512, CPUCores: 1, EnvBindings: map[string]string{"POORCLOUD_HTTP_HELPER": "1", "POORCLOUD_ROLE": "backend"},
 		})
 	}
@@ -106,7 +106,7 @@ func r04StaticConfig(t *testing.T, root string, pair bool) ProjectConfig {
 	cfg.Services = append(cfg.Services, ServiceConfig{
 		ServiceID: "static", Role: role, RootDir: root, RuntimeKind: RuntimeKindNative, Runtime: ServiceRuntimeCustom,
 		BuildCommand: &StructuredCommand{Executable: executable, Args: []string{"-test.run=^TestR04BuildHelper$"}},
-		PreviewKind:  PreviewKindStatic, OutputDir: "dist", Port: r04FreePort(t), BindAddress: "127.0.0.1",
+		PreviewKind:  PreviewKindStatic, OutputDir: "dist", Port: applicationFreePort(t), BindAddress: "127.0.0.1",
 		Health: DefaultHealthConfig(), MemoryMB: 512, CPUCores: 1,
 		EnvBindings: map[string]string{"POORCLOUD_R04_BUILD": "1"},
 	})
@@ -115,16 +115,6 @@ func r04StaticConfig(t *testing.T, root string, pair bool) ProjectConfig {
 	}
 	cfg.Run.ProjectPath, cfg.Run.Port = root, cfg.Services[0].Port
 	return cfg
-}
-
-func r04FreePort(t *testing.T) int {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	return listener.Addr().(*net.TCPAddr).Port
 }
 
 func r04Register(t *testing.T, cfg ProjectConfig) string {
@@ -522,14 +512,14 @@ func TestR04SSRPreviewRequiresBuildAndPerformsBackendFetch(t *testing.T) {
 		{
 			ServiceID: "backend", Role: ServiceRoleBackend, RootDir: root, RuntimeKind: RuntimeKindNative,
 			Runtime: ServiceRuntimeCustom, DevCommand: &StructuredCommand{Executable: executable, Args: []string{"-test.run=^TestApplicationHTTPHelper$"}},
-			Port: r04FreePort(t), BindAddress: "127.0.0.1", Health: HealthConfig{Path: "/health", ExpectedStatus: 200, StartupSeconds: 5},
+			Port: applicationFreePort(t), BindAddress: "127.0.0.1", Health: HealthConfig{Path: "/health", ExpectedStatus: 200, StartupSeconds: 5},
 			MemoryMB: 512, CPUCores: 1, EnvBindings: map[string]string{"POORCLOUD_HTTP_HELPER": "1", "POORCLOUD_ROLE": "backend"},
 		},
 		{
 			ServiceID: "ssr", Role: ServiceRoleFrontend, RootDir: root, RuntimeKind: RuntimeKindNative, Runtime: ServiceRuntimeCustom,
 			BuildCommand:   &StructuredCommand{Executable: executable, Args: []string{"-test.run=^TestR04BuildHelper$"}},
 			PreviewCommand: &StructuredCommand{Executable: executable, Args: []string{"-test.run=^TestR04SSRHelper$"}},
-			PreviewKind:    PreviewKindCommand, Port: r04FreePort(t), BindAddress: "127.0.0.1",
+			PreviewKind:    PreviewKindCommand, Port: applicationFreePort(t), BindAddress: "127.0.0.1",
 			Health: HealthConfig{Path: "/", ExpectedStatus: 200, StartupSeconds: 5}, MemoryMB: 512, CPUCores: 1,
 			EnvBindings: map[string]string{"POORCLOUD_R04_BUILD": "1", "POORCLOUD_R04_SSR": "1"},
 		},

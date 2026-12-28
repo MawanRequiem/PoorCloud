@@ -3,10 +3,13 @@ package projects
 import (
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -46,13 +49,38 @@ func TestApplicationHTTPHelper(t *testing.T) {
 
 func applicationFreePort(t *testing.T) int {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	if runtime.GOOS != "linux" {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := listener.Addr().(*net.TCPAddr).Port
+		listener.Close()
+		return port
 	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	listener.Close()
-	return port
+
+	data, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range")
+	if err != nil {
+		t.Fatalf("read Linux ephemeral port range: %v", err)
+	}
+	var first, last int
+	if _, err := fmt.Sscanf(string(data), "%d %d", &first, &last); err != nil || first < 1 || last > 65535 || first > last {
+		t.Fatalf("invalid Linux ephemeral port range %q", data)
+	}
+	for range 128 {
+		port := 1025 + rand.IntN(65535-1025+1)
+		if port >= first && port <= last {
+			continue
+		}
+		listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			continue
+		}
+		listener.Close()
+		return port
+	}
+	t.Fatal("could not find a free loopback port outside Linux ephemeral range after 128 attempts")
+	return 0
 }
 
 func applicationFixture(t *testing.T, pair bool, frontendEnv map[string]string) (string, ProjectConfig) {
