@@ -143,6 +143,8 @@ func dockerComposeStackAction(ctx context.Context, object DockerObject, action s
 }
 
 func dockerComposeStackActionWithAdmission(ctx context.Context, object DockerObject, action string, run dockerRunner, receipt func(context.Context, string, string, string) error, useAdmission bool) error {
+	dockerLinkMu.Lock()
+	defer dockerLinkMu.Unlock()
 	leases := make(map[string]*ProjectAdmissionToken)
 	defer func() {
 		for _, token := range leases {
@@ -199,6 +201,11 @@ func dockerComposeStackActionWithAdmission(ctx context.Context, object DockerObj
 	ids, err := discoverDockerComposeMembers(ctx, object, object.Daemon, run, verifyReceipt)
 	if err != nil {
 		return err
+	}
+	for _, id := range ids {
+		if err := checkDockerActionTarget(DockerObject{Kind: "container", ID: id, Daemon: object.Daemon}, action); err != nil {
+			return err
+		}
 	}
 	if err := verifyDaemon(); err != nil {
 		return err
