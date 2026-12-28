@@ -480,6 +480,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     }
     try {
       await RemoveProject(project.projectID);
+      await onUpdated?.();
       onBack();
     } catch (err: any) {
       alert(`Failed to remove project: ${err?.message || String(err)}`);

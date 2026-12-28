@@ -2,15 +2,19 @@ package projects
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"localcloud/engine/core"
 	"localcloud/engine/gateway"
 	"localcloud/engine/keyring"
 	"localcloud/engine/process"
@@ -290,8 +294,13 @@ func UnregisterProject(projectID string) error {
 	if !ok {
 		return fmt.Errorf("project %s not found", projectID)
 	}
+	if p.Status == StatusLaunching || p.Status == StatusRunning || p.ProcessStatus == "starting" || p.ProcessStatus == "running" || p.ProcessStatus == "partial" || p.ProcessStatus == "stopping" {
+		return fmt.Errorf("project %s is still active", projectID)
+	}
 	if p.Deployment != nil && (p.Deployment.Status == "creating" || p.Deployment.Status == "creating_project" || p.Deployment.Status == "unknown") {
-		_ = recordDeploymentTombstone(projectID, *p.Deployment)
+		if err := recordDeploymentTombstone(projectID, *p.Deployment); err != nil {
+			return fmt.Errorf("preserve unresolved deployment before project removal: %w", err)
+		}
 	}
 	if err := registry.persistCandidate(projectID, nil); err != nil {
 		return err
@@ -1099,30 +1108,333 @@ func ShutdownAllProjects(ctx context.Context) error {
 	return stopErr
 }
 
-func RemoveProject(projectID string) error {
-	if err := StopProject(projectID); err != nil {
-		return err
-	}
-	p, err := SnapshotProject(projectID)
+func removeProjectRecoveryReference(projectID string) error {
+	config, err := core.LoadConfig()
 	if err != nil {
 		return err
 	}
-	if err := UnregisterProject(projectID); err != nil {
+	if config.Recovery == nil {
+		return nil
+	}
+	projects := config.Recovery.Projects
+	filtered := projects[:0]
+	for _, member := range projects {
+		if member.ProjectID != projectID {
+			filtered = append(filtered, member)
+		}
+	}
+	if len(filtered) == len(projects) {
+		return nil
+	}
+	config.Recovery.Projects = filtered
+	return core.SaveConfig(config)
+}
+
+func RemoveProject(projectID string) error {
+	if projectID == "" || uuid.Validate(projectID) != nil {
+		return fmt.Errorf("invalid project ID")
+	}
+	token, err := AcquireProjectAdmission(projectID, "project removal")
+	if err != nil {
 		return err
 	}
-	for serviceID, build := range p.Builds {
-		if build.ArtifactID != "" {
-			directory, err := buildArtifactDirectory(projectID, serviceID)
-			if err != nil {
-				return err
+	defer token.Release()
+	registry.mu.RLock()
+	_, exists := registry.projects[projectID]
+	registry.mu.RUnlock()
+	pending, err := pendingProjectRemovals()
+	if err != nil {
+		return err
+	}
+	if !exists && !containsProjectID(pending, projectID) {
+		return fmt.Errorf("project %s not found", projectID)
+	}
+	if !exists {
+		return finishPendingProjectRemoval(projectID)
+	}
+	// Read both external stores before stopping or unregistering the project.
+	// Each cleanup reloads under its own write lock, preserving concurrent edits.
+	if _, err := core.LoadConfig(); err != nil {
+		return fmt.Errorf("preflight startup recovery cleanup: %w", err)
+	}
+	vaultMu.Lock()
+	_, _, vaultErr := loadVault()
+	vaultMu.Unlock()
+	if vaultErr != nil {
+		return fmt.Errorf("preflight vault reference cleanup: %w", vaultErr)
+	}
+	p, err := SnapshotProject(projectID)
+	if err == nil {
+		if err := StopProject(projectID); err != nil {
+			return err
+		}
+		p, err = SnapshotProject(projectID)
+		if err != nil {
+			return err
+		}
+		// Admission remains held through unregister and cleanup.
+		artifacts := pendingRemovalArtifacts(p)
+		artifactDirectories := make(map[string]string, len(p.Builds))
+		goBuildDirectories := make(map[string]string, len(p.Builds))
+		for serviceID, build := range p.Builds {
+			if build.ArtifactID != "" {
+				directory, err := buildArtifactDirectory(projectID, serviceID)
+				if err != nil {
+					return fmt.Errorf("preflight static artifact cache for %s: %w", serviceID, err)
+				}
+				artifactDirectories[serviceID] = directory
 			}
+			directory, err := goBuildDirectory(projectID, serviceID)
+			if err != nil {
+				return fmt.Errorf("preflight Go build artifacts for %s: %w", serviceID, err)
+			}
+			goBuildDirectories[serviceID] = directory
+		}
+		if err := recordPendingProjectRemoval(projectID, artifacts); err != nil {
+			return fmt.Errorf("record project cleanup before unregister: %w", err)
+		}
+		if err := UnregisterProject(projectID); err != nil {
+			if clearErr := clearPendingProjectRemoval(projectID); clearErr != nil {
+				return errors.Join(err, clearErr)
+			}
+			return err
+		}
+		for serviceID, directory := range artifactDirectories {
 			if err := process.RemoveStaticArtifactCache(directory); err != nil {
-				return err
+				return fmt.Errorf("project unregistered; retry static artifact cleanup for %s: %w", serviceID, err)
 			}
 		}
-		directory, err := goBuildDirectory(projectID, serviceID)
-		if err == nil {
-			_ = os.RemoveAll(directory)
+		for serviceID, directory := range goBuildDirectories {
+			if err := os.RemoveAll(directory); err != nil {
+				return fmt.Errorf("project unregistered; retry Go build artifact cleanup for %s: %w", serviceID, err)
+			}
+		}
+	} else if _, lookupErr := GetProject(projectID); lookupErr == nil {
+		return err
+	}
+	return finishPendingProjectRemoval(projectID)
+}
+
+func pendingRemovalPath() (string, error) {
+	dir, err := core.GetStorageDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "pending-project-removals.json"), nil
+}
+
+func pendingProjectRemovals() ([]string, error) {
+	records, err := readPendingProjectRemovals()
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(records))
+	for i := range records {
+		ids[i] = records[i].ProjectID
+	}
+	return ids, nil
+}
+
+type pendingRemovalArtifact struct {
+	ServiceID string `json:"serviceID"`
+	Kind      string `json:"kind"`
+}
+
+const (
+	pendingArtifactStatic  = "static"
+	pendingArtifactGoBuild = "go-build"
+)
+
+type pendingProjectRemoval struct {
+	ProjectID string                   `json:"projectID"`
+	Artifacts []pendingRemovalArtifact `json:"artifacts,omitempty"`
+}
+
+func readPendingProjectRemovals() ([]pendingProjectRemoval, error) {
+	path, err := pendingRemovalPath()
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var raw []json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	records := make([]pendingProjectRemoval, 0, len(raw))
+	for _, item := range raw {
+		var record pendingProjectRemoval
+		if err := json.Unmarshal(item, &record); err != nil {
+			return nil, err
+		}
+		if record.ProjectID == "" {
+			if err := json.Unmarshal(item, &record.ProjectID); err != nil {
+				return nil, err
+			}
+		}
+		if uuid.Validate(record.ProjectID) != nil {
+			return nil, fmt.Errorf("invalid pending project removal ID")
+		}
+		seen := make(map[string]bool, len(record.Artifacts))
+		for _, artifact := range record.Artifacts {
+			key := artifact.ServiceID + "\x00" + artifact.Kind
+			if !validPendingRemovalArtifact(artifact) || seen[key] {
+				return nil, fmt.Errorf("invalid pending artifact cleanup")
+			}
+			seen[key] = true
+		}
+		records = append(records, record)
+	}
+	return records, nil
+}
+
+func validPendingRemovalArtifact(artifact pendingRemovalArtifact) bool {
+	return artifact.ServiceID != "" && !strings.ContainsRune(artifact.ServiceID, 0) && (artifact.Kind == pendingArtifactStatic || artifact.Kind == pendingArtifactGoBuild)
+}
+
+func writePendingRemovals(records []pendingProjectRemoval) error {
+	for _, record := range records {
+		seen := make(map[string]bool, len(record.Artifacts))
+		for _, artifact := range record.Artifacts {
+			key := artifact.ServiceID + "\x00" + artifact.Kind
+			if !validPendingRemovalArtifact(artifact) || seen[key] {
+				return fmt.Errorf("invalid pending artifact cleanup")
+			}
+			seen[key] = true
+		}
+	}
+	path, err := pendingRemovalPath()
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(records)
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".pending-removals-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if _, err := file.Write(data); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}
+
+func pendingRemovalArtifacts(p *Project) []pendingRemovalArtifact {
+	artifacts := make([]pendingRemovalArtifact, 0, len(p.Builds))
+	for serviceID, build := range p.Builds {
+		if serviceID == "" || build.ServiceID != serviceID {
+			continue
+		}
+		if build.ArtifactID != "" {
+			artifacts = append(artifacts, pendingRemovalArtifact{ServiceID: serviceID, Kind: pendingArtifactStatic})
+		}
+		artifacts = append(artifacts, pendingRemovalArtifact{ServiceID: serviceID, Kind: pendingArtifactGoBuild})
+	}
+	return artifacts
+}
+
+func containsProjectID(ids []string, id string) bool {
+	for _, candidate := range ids {
+		if candidate == id {
+			return true
+		}
+	}
+	return false
+}
+
+func recordPendingProjectRemoval(id string, artifacts []pendingRemovalArtifact) error {
+	records, err := readPendingProjectRemovals()
+	if err != nil {
+		return err
+	}
+	for i := range records {
+		if records[i].ProjectID == id {
+			records[i].Artifacts = artifacts
+			return writePendingRemovals(records)
+		}
+	}
+	return writePendingRemovals(append(records, pendingProjectRemoval{ProjectID: id, Artifacts: artifacts}))
+}
+
+func clearPendingProjectRemoval(id string) error {
+	records, err := readPendingProjectRemovals()
+	if err != nil {
+		return err
+	}
+	filtered := records[:0]
+	for _, record := range records {
+		if record.ProjectID != id {
+			filtered = append(filtered, record)
+		}
+	}
+	if len(filtered) == len(records) {
+		return nil
+	}
+	return writePendingRemovals(filtered)
+}
+
+func finishPendingProjectRemoval(id string) error {
+	records, err := readPendingProjectRemovals()
+	if err != nil {
+		return err
+	}
+	for _, record := range records {
+		if record.ProjectID != id {
+			continue
+		}
+		for _, artifact := range record.Artifacts {
+			var cleanupErr error
+			switch artifact.Kind {
+			case pendingArtifactStatic:
+				var directory string
+				directory, cleanupErr = buildArtifactDirectory(id, artifact.ServiceID)
+				if cleanupErr == nil {
+					cleanupErr = process.RemoveStaticArtifactCache(directory)
+				}
+			case pendingArtifactGoBuild:
+				var directory string
+				directory, cleanupErr = goBuildDirectory(id, artifact.ServiceID)
+				if cleanupErr == nil {
+					cleanupErr = os.RemoveAll(directory)
+				}
+			}
+			if cleanupErr != nil {
+				return fmt.Errorf("retry artifact cleanup for %s: %w", artifact.ServiceID, cleanupErr)
+			}
+		}
+	}
+	if err := removeProjectRecoveryReference(id); err != nil {
+		return fmt.Errorf("retry startup recovery cleanup: %w", err)
+	}
+	if err := removeProjectVaultConsumers(id); err != nil {
+		return fmt.Errorf("retry vault reference cleanup: %w", err)
+	}
+	return clearPendingProjectRemoval(id)
+}
+func retryPendingProjectRemovals() error {
+	ids, err := pendingProjectRemovals()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := finishPendingProjectRemoval(id); err != nil {
+			return err
 		}
 	}
 	return nil

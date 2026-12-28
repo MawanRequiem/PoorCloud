@@ -369,7 +369,7 @@ func (r *ProjectRegistry) LoadPersisted() (loadErr error) {
 	}
 	r.revision = envelope.Revision
 
-	return nil
+	return retryPendingProjectRemovals()
 }
 
 func (r *ProjectRegistry) migrateLegacyProjects(path string, data []byte) error {

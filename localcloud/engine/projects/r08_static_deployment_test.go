@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"localcloud/engine/core"
+	"localcloud/engine/process"
+	"localcloud/engine/vercel"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,9 +15,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"localcloud/engine/process"
-	"localcloud/engine/vercel"
 )
 
 func setupStaticServiceWithArtifact(t *testing.T, projectID, serviceID string, port int, files map[string]string) (ServiceConfig, *process.StaticArtifact) {
@@ -444,6 +444,8 @@ func TestR08RebuildWhileUploadHoldsOldLease(t *testing.T) {
 func TestR08ProjectRemovalDuringUploadTombstone(t *testing.T) {
 	dir := t.TempDir()
 	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
 
 	id, err := RegisterProject(testScan("r08-tomb"), testConfig(3305, 512))
 	if err != nil {

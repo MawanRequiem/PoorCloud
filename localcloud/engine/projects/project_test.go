@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"localcloud/engine/core"
+	"localcloud/engine/keyring"
 	"localcloud/engine/process"
 	"localcloud/engine/scanner"
 )
@@ -178,9 +180,343 @@ func TestUpdateProjectConfig(t *testing.T) {
 
 // Projects must survive an app restart: saved on change, removed on delete.
 // Uses injected storage directory; works on Linux and Windows without mutating HOME.
+func TestRemoveProjectRejectsUnknownID(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	if err := RemoveProject("not-a-project"); err == nil {
+		t.Fatal("expected unknown project rejection")
+	}
+}
+
+// Projects must survive an app restart: saved on change, removed on delete.
+// Uses injected storage directory; works on Linux and Windows without mutating HOME.
+func TestPendingRemovalRetriesOwnedArtifactAfterRestart(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+	id := "9f893d92-5f69-4f74-8834-f8ae154bd940"
+	serviceID := "backend"
+	artifactDir, err := goBuildDirectory(id, serviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(artifactDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	owned := filepath.Join(artifactDir, "binary")
+	if err := os.WriteFile(owned, []byte("build"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	staticDir, err := buildArtifactDirectory(id, serviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := t.TempDir()
+	output := filepath.Join(source, "dist")
+	if err := os.Mkdir(output, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(output, "index.html"), []byte("artifact"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	artifact, err := process.StageStaticArtifact(source, output, staticDir, process.ArtifactLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := process.CacheStaticArtifact(artifact); err != nil {
+		t.Fatal(err)
+	}
+	store, err := process.NewStaticArtifactStore(staticDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Discard(artifact); err != nil {
+		t.Fatal(err)
+	}
+	staticOwned := artifact.Root
+	pending := []pendingProjectRemoval{{ProjectID: id, Artifacts: []pendingRemovalArtifact{{ServiceID: serviceID, Kind: pendingArtifactGoBuild}, {ServiceID: serviceID, Kind: pendingArtifactStatic}}}}
+	data, err := json.Marshal(pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := pendingRemovalPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ResetForTesting(dir)
+	if err := retryPendingProjectRemovals(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(artifactDir); !os.IsNotExist(err) {
+		t.Fatalf("owned build directory remains: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(staticDir, ".localcloud-cache.json")); !os.IsNotExist(err) {
+		t.Fatalf("static artifact restart reference remains: %v", err)
+	}
+	if _, err := os.Stat(staticOwned); !os.IsNotExist(err) {
+		t.Fatalf("owned static artifact remains: %v", err)
+	}
+	if ids, err := pendingProjectRemovals(); err != nil || len(ids) != 0 {
+		t.Fatalf("pending removals = %v, error = %v", ids, err)
+	}
+}
+
+func TestPendingRemovalCleansSlashServiceIDByDigest(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+	id := "9f893d92-5f69-4f74-8834-f8ae154bd940"
+	serviceID := "nested/service"
+	artifactDir, err := goBuildDirectory(id, serviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(artifactDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artifactDir, "binary"), []byte("owned"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(dir, "go-builds", "nested", "service")
+	if err := os.MkdirAll(sentinel, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(sentinel, "keep")
+	if err := os.WriteFile(marker, []byte("unrelated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pending := []pendingProjectRemoval{{ProjectID: id, Artifacts: []pendingRemovalArtifact{{ServiceID: serviceID, Kind: pendingArtifactGoBuild}}}}
+	data, err := json.Marshal(pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := pendingRemovalPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := retryPendingProjectRemovals(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(artifactDir); !os.IsNotExist(err) {
+		t.Fatalf("owned build directory remains: %v", err)
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "unrelated" {
+		t.Fatalf("unrelated sentinel changed: data=%q error=%v", data, err)
+	}
+}
+
+func TestPendingRemovalRejectsNULArtifactServiceID(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	path, err := pendingRemovalPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(`[{"projectID":"9f893d92-5f69-4f74-8834-f8ae154bd940","artifacts":[{"serviceID":"bad\u0000id","kind":"go-build"}]}]`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pendingProjectRemovals(); err == nil {
+		t.Fatal("accepted NUL service ID in pending cleanup")
+	}
+	if err := writePendingRemovals([]pendingProjectRemoval{{ProjectID: "9f893d92-5f69-4f74-8834-f8ae154bd940", Artifacts: []pendingRemovalArtifact{{ServiceID: "bad\x00id", Kind: pendingArtifactGoBuild}}}}); err == nil {
+		t.Fatal("wrote NUL service ID in pending cleanup")
+	}
+}
+
+func TestRemoveProjectClearsRecoveryAndVaultReferences(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+
+	source := filepath.Join(dir, "source")
+	if err := os.Mkdir(source, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(source, "app.js")
+	if err := os.WriteFile(marker, []byte("user source"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	scan := testScan("remove-references")
+	scan.ProjectPath = source
+	id, err := RegisterProject(scan, testConfig(3402, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedConsumer := VaultConsumer{ProjectID: "another-project", ServiceID: "backend", EnvKey: "DATABASE_URL"}
+	item, err := CreateVaultSecret("shared database", "shared-secret", keyring.StorageModeSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = keyring.DeleteSecret(vaultNamespace, vaultKey(item)) })
+	consumer := VaultConsumer{ProjectID: id, ServiceID: "backend", EnvKey: "DATABASE_URL"}
+	for _, authorized := range []VaultConsumer{consumer, sharedConsumer} {
+		if _, err := authorizeVaultConsumer(item.ID, authorized); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := core.SaveConfig(&core.AppConfig{Recovery: &core.RecoveryConfig{
+		DelaySeconds: 5,
+		Projects:     []core.RecoveryProject{{ProjectID: id, Priority: "high"}, {ProjectID: "another-project", Priority: "normal"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RemoveProject(id); err != nil {
+		t.Fatal(err)
+	}
+	ResetForTesting(dir)
+	if err := LoadPersisted(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SnapshotProject(id); err == nil {
+		t.Fatal("removed project returned after restart")
+	}
+	config, err := core.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Recovery.Projects) != 1 || config.Recovery.Projects[0].ProjectID != "another-project" {
+		t.Fatalf("recovery membership = %+v", config.Recovery.Projects)
+	}
+	vault, err := ListVaultSecrets()
+	if err != nil || len(vault) != 1 || len(vault[0].Consumers) != 1 || vault[0].Consumers[0] != sharedConsumer {
+		t.Fatalf("remaining vault consumers = %+v, error = %v", vault, err)
+	}
+	if value, err := resolveVaultSecret(item.ID, sharedConsumer.ProjectID, sharedConsumer.ServiceID, sharedConsumer.EnvKey); err != nil || value != "shared-secret" {
+		t.Fatalf("shared credential lost: value=%q error=%v", value, err)
+	}
+	if _, err := keyring.GetSecret(vaultNamespace, vaultKey(item)); err != nil {
+		t.Fatalf("vault secret was deleted: %v", err)
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "user source" {
+		t.Fatalf("project source changed during removal: data=%q error=%v", data, err)
+	}
+}
+
+func TestRemoveProjectRegistryWriteFailurePreservesCleanupReferences(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+	id, err := RegisterProject(testScan("remove-persist-failure"), testConfig(3405, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumer := VaultConsumer{ProjectID: id, ServiceID: "backend", EnvKey: "DATABASE_URL"}
+	item, err := CreateVaultSecret("database", "still-authorized", keyring.StorageModeSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = keyring.DeleteSecret(vaultNamespace, vaultKey(item)) })
+	if _, err := authorizeVaultConsumer(item.ID, consumer); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.SaveConfig(&core.AppConfig{Recovery: &core.RecoveryConfig{Projects: []core.RecoveryProject{{ProjectID: id, Priority: "high"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blocker, []byte("blocker"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	SetStorageDir(filepath.Join(blocker, "projects"))
+
+	if err := RemoveProject(id); err == nil {
+		t.Fatal("removal ignored project persistence failure")
+	}
+	if _, err := SnapshotProject(id); err != nil {
+		t.Fatalf("project was unregistered after registry write failure: %v", err)
+	}
+	config, err := core.LoadConfig()
+	if err != nil || len(config.Recovery.Projects) != 1 || config.Recovery.Projects[0].ProjectID != id {
+		t.Fatalf("recovery references changed after registry write failure: config=%+v error=%v", config, err)
+	}
+	if _, err := resolveVaultSecret(item.ID, id, consumer.ServiceID, consumer.EnvKey); err != nil {
+		t.Fatalf("vault authorization changed after registry write failure: %v", err)
+	}
+}
+
+func TestRemoveProjectPreservesProjectAndVaultReferencesWhenRecoveryConfigIsUnreadable(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+	id, err := RegisterProject(testScan("remove-failure"), testConfig(3403, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumer := VaultConsumer{ProjectID: id, ServiceID: "backend", EnvKey: "DATABASE_URL"}
+	item, err := CreateVaultSecret("database", "retained-secret", keyring.StorageModeSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authorizeVaultConsumer(item.ID, consumer); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RemoveProject(id); err == nil {
+		t.Fatal("removal ignored unreadable recovery config")
+	}
+	if _, err := SnapshotProject(id); err != nil {
+		t.Fatalf("project was unregistered after cleanup failure: %v", err)
+	}
+	if _, err := resolveVaultSecret(item.ID, id, consumer.ServiceID, consumer.EnvKey); err != nil {
+		t.Fatalf("vault authorization was removed after cleanup failure: %v", err)
+	}
+}
+
+func TestRemoveProjectPreservesProjectWhenVaultMetadataIsUnreadable(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+	id, err := RegisterProject(testScan("remove-vault-failure"), testConfig(3404, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumer := VaultConsumer{ProjectID: id, ServiceID: "backend", EnvKey: "DATABASE_URL"}
+	item, err := CreateVaultSecret("database", "retained-secret", keyring.StorageModeSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = keyring.DeleteSecret(vaultNamespace, vaultKey(item)) })
+	if _, err := authorizeVaultConsumer(item.ID, consumer); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "vault.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RemoveProject(id); err == nil {
+		t.Fatal("removal ignored unreadable vault metadata")
+	}
+	if _, err := SnapshotProject(id); err != nil {
+		t.Fatalf("project was unregistered after cleanup failure: %v", err)
+	}
+	if _, err := core.LoadConfig(); err != nil {
+		t.Fatalf("recovery config became unreadable after vault cleanup failure: %v", err)
+	}
+	if value, err := keyring.GetSecret(vaultNamespace, vaultKey(item)); err != nil || value != "retained-secret" {
+		t.Fatalf("vault credential was deleted: value=%q error=%v", value, err)
+	}
+}
+
 func TestPersistenceRoundTrip(t *testing.T) {
 	testDir := t.TempDir()
 	ResetForTesting(testDir)
+	core.SetStorageDir(testDir)
+	t.Cleanup(core.ResetStorageDir)
 
 	id, err := RegisterProject(testScan("persist"), testConfig(3401, 768))
 	if err != nil {
