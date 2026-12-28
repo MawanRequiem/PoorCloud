@@ -889,6 +889,7 @@ export namespace projects {
 	    id: string;
 	    kind: string;
 	    image?: string;
+	    registry?: string;
 	    context?: string;
 	    dockerfile?: string;
 	    dockerfileSHA256?: string;
@@ -905,6 +906,7 @@ export namespace projects {
 	        this.id = source["id"];
 	        this.kind = source["kind"];
 	        this.image = source["image"];
+	        this.registry = source["registry"];
 	        this.context = source["context"];
 	        this.dockerfile = source["dockerfile"];
 	        this.dockerfileSHA256 = source["dockerfileSHA256"];
