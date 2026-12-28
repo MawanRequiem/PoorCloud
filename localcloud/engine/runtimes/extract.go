@@ -58,7 +58,7 @@ func extractRawBinary(ctx context.Context, entry *CatalogEntry, archivePath, tar
 	}
 
 	destPath := filepath.Join(targetDir, filepath.FromSlash(entry.RelativeExecutable))
-	if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(destPath), 0700); err != nil {
 		return fmt.Errorf("create binary directory: %w", err)
 	}
 
@@ -68,7 +68,7 @@ func extractRawBinary(ctx context.Context, entry *CatalogEntry, archivePath, tar
 	}
 	defer src.Close()
 
-	dest, err := os.OpenFile(destPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
+	dest, err := os.OpenFile(destPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return fmt.Errorf("create target binary %s: %w", destPath, err)
 	}
@@ -87,7 +87,9 @@ func extractRawBinary(ctx context.Context, entry *CatalogEntry, archivePath, tar
 		return fmt.Errorf("sync binary: %w", err)
 	}
 	if runtime.GOOS != "windows" {
-		_ = os.Chmod(destPath, 0755)
+		if err := dest.Chmod(0700); err != nil {
+			return fmt.Errorf("set binary permissions: %w", err)
+		}
 	}
 	return nil
 }
@@ -154,11 +156,11 @@ func extractTarGz(ctx context.Context, entry *CatalogEntry, archivePath, targetD
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(fullPath, 0755); err != nil {
+			if err := os.MkdirAll(fullPath, 0700); err != nil {
 				return fmt.Errorf("create directory %s: %w", relPath, err)
 			}
 		case tar.TypeReg, tar.TypeRegA:
-			if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(fullPath), 0700); err != nil {
 				return fmt.Errorf("create parent directory for %s: %w", relPath, err)
 			}
 			written, err := writeExtractedFile(tarReader, fullPath, header.Mode, entry.MaxExtractedBytes-totalExtracted)
@@ -242,7 +244,7 @@ func extractZip(ctx context.Context, entry *CatalogEntry, archivePath, targetDir
 		}
 
 		if file.FileInfo().IsDir() {
-			if err := os.MkdirAll(fullPath, 0755); err != nil {
+			if err := os.MkdirAll(fullPath, 0700); err != nil {
 				return fmt.Errorf("create directory %s: %w", relPath, err)
 			}
 			continue
@@ -261,7 +263,7 @@ func extractZip(ctx context.Context, entry *CatalogEntry, archivePath, targetDir
 			continue
 		}
 
-		if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(fullPath), 0700); err != nil {
 			return fmt.Errorf("create parent directory for %s: %w", relPath, err)
 		}
 
@@ -377,12 +379,14 @@ func writeExtractedFile(r io.Reader, fullPath string, mode int64, remainingBudge
 	// Minimal safe permissions: mask out setuid/setgid
 	cleanPerm := os.FileMode(mode & 0777)
 	if cleanPerm&0111 != 0 {
-		cleanPerm = 0755
+		cleanPerm = 0700
 	} else {
-		cleanPerm = 0644
+		cleanPerm = 0600
 	}
 	if runtime.GOOS != "windows" {
-		_ = os.Chmod(fullPath, cleanPerm)
+		if err := dest.Chmod(cleanPerm); err != nil {
+			return written, err
+		}
 	}
 
 	return written, nil

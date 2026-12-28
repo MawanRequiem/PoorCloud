@@ -260,7 +260,11 @@ func TestInstallCloudflaredSuccessAndProbe(t *testing.T) {
 	if !progressCalled {
 		t.Fatal("expected progress callback to be invoked")
 	}
-	if _, err := os.Stat(installedPath); err != nil {
+	info, err := os.Stat(installedPath)
+	if err != nil {
 		t.Fatalf("installed binary not found: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0700 {
+		t.Fatalf("installed binary mode = %04o, want owner-only 0700", got)
 	}
 }
