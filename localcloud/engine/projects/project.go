@@ -587,10 +587,17 @@ func SetProjectRunningWithRunID(projectID, runID string, rp *process.RunningProc
 	project.StartedAt = &now
 }
 
-func StartProject(projectID string, onLog func(projectID string, lines []string), onResource func(projectID string, ramMB int64, cpuPercent float64, timestamp int64), onOOM func(projectID string, memoryLimit int64), onTunnelStatus func(projectID, status, url string, err error), onLifecycle func(projectID, event string, data map[string]interface{}), confirmation ...func(string) bool) error {
-	return startProjectWithResource(projectID, onLog, func(id, _ string, ram int64, cpu float64, timestamp int64, _ bool) {
+func adaptResourceCallback(onResource func(projectID string, ramMB int64, cpuPercent float64, timestamp int64)) func(projectID, runID string, ramMB int64, cpuPercent float64, timestamp int64, cpuAvailable bool) {
+	if onResource == nil {
+		return nil
+	}
+	return func(id, _ string, ram int64, cpu float64, timestamp int64, _ bool) {
 		onResource(id, ram, cpu, timestamp)
-	}, onOOM, onTunnelStatus, onLifecycle, confirmation...)
+	}
+}
+
+func StartProject(projectID string, onLog func(projectID string, lines []string), onResource func(projectID string, ramMB int64, cpuPercent float64, timestamp int64), onOOM func(projectID string, memoryLimit int64), onTunnelStatus func(projectID, status, url string, err error), onLifecycle func(projectID, event string, data map[string]interface{}), confirmation ...func(string) bool) error {
+	return startProjectWithResource(projectID, onLog, adaptResourceCallback(onResource), onOOM, onTunnelStatus, onLifecycle, confirmation...)
 }
 
 func StartProjectWithResourceIdentity(projectID string, onLog func(projectID string, lines []string), onResource func(projectID, runID string, ramMB int64, cpuPercent float64, timestamp int64, cpuAvailable bool), onOOM func(projectID string, memoryLimit int64), onTunnelStatus func(projectID, status, url string, err error), onLifecycle func(projectID, event string, data map[string]interface{}), confirmation ...func(string) bool) error {
@@ -826,22 +833,8 @@ func startProjectWithResource(projectID string, onLog func(projectID string, lin
 	})
 
 	go process.StartResourceMonitorForService(projectID, serviceID, runID, runCtx, rp.PID, runCfg.MemoryMB, int(runCfg.CPUCores*100), func(eventName string, data interface{}) {
-		d, ok := data.(map[string]interface{})
-		if !ok {
-			return
-		}
-		ram, ramOK := d["ramMB"].(int64)
-		cpu, cpuOK := d["cpuPercent"].(float64)
-		timestamp, timeOK := d["timestamp"].(int64)
-		if !ramOK || !cpuOK || !timeOK {
-			return
-		}
-		cpuAvailable, _ := d["cpuAvailable"].(bool)
-		if !updateProjectStatsForRun(projectID, runID, runCtx, ram, cpu, cpuAvailable) {
-			return
-		}
-		onResource(projectID, runID, ram, cpu, timestamp, cpuAvailable)
-	})
+	handleResourceMonitorEvent(projectID, runID, runCtx, data, onResource)
+})
 
 	// Local health probe: checks the loopback port with configured HealthConfig
 	probeInterval := 5 * time.Second
@@ -864,6 +857,24 @@ func startProjectWithResource(projectID string, onLog func(projectID string, lin
 		onLifecycle(projectID, "server-health", map[string]interface{}{"alive": alive})
 	})
 	return nil
+}
+
+func handleResourceMonitorEvent(projectID, runID string, runCtx context.Context, data interface{}, onResource func(projectID, runID string, ramMB int64, cpuPercent float64, timestamp int64, cpuAvailable bool)) {
+	d, ok := data.(map[string]interface{})
+	if !ok {
+		return
+	}
+	ram, ramOK := d["ramMB"].(int64)
+	cpu, cpuOK := d["cpuPercent"].(float64)
+	timestamp, timeOK := d["timestamp"].(int64)
+	if !ramOK || !cpuOK || !timeOK {
+		return
+	}
+	cpuAvailable, _ := d["cpuAvailable"].(bool)
+	if !updateProjectStatsForRun(projectID, runID, runCtx, ram, cpu, cpuAvailable) {
+		return
+	}
+	onResource(projectID, runID, ram, cpu, timestamp, cpuAvailable)
 }
 
 func startPublishingWithIO(project *Project, localHealthyCh <-chan struct{}, onTunnelStatus func(string, string, string, error), network publicBackendProbeIO, client *tunnel.CloudflareClient) {

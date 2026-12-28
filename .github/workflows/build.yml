@@ -2,16 +2,25 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:
     inputs:
       packaging_rehearsal:
         description: Build and verify release packages with a disposable signing key (no release)
         type: boolean
         default: false
+
+permissions:
+  contents: read
+
+# Same-repository pushes check the head; PRs check the synthetic merge.
+# Never cancel a release or an explicit rehearsal when a branch advances.
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' }}
 
 # Manual runs use a numeric fixture version, never a release tag.
 env:
@@ -20,6 +29,7 @@ env:
 jobs:
   engine-tests:
     name: Engine Tests (Linux)
+    timeout-minutes: 25
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +42,15 @@ jobs:
       - name: Go Engine Tests (race detector)
         run: |
           cd localcloud
-          go test -race -count=1 -timeout=180s ./engine/...
+          go test -race -count=1 -timeout=180s -coverprofile=go.cover ./engine/...
+
+      - name: Upload Go coverage
+        if: github.event_name == 'push' && github.ref_type == 'branch' && vars.SONAR_HOST_URL != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonar-go-coverage
+          path: localcloud/go.cover
+          if-no-files-found: error
 
       - name: Verify local Docker hosting
         working-directory: localcloud
@@ -71,6 +89,7 @@ jobs:
 
   runtime-arm64:
     name: Managed runtimes (Linux ARM64)
+    timeout-minutes: 15
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
@@ -87,6 +106,7 @@ jobs:
 
   frontend-checks:
     name: Frontend Typecheck & Build
+    timeout-minutes: 15
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -108,7 +128,15 @@ jobs:
       - name: Frontend behavior tests
         run: |
           cd localcloud/frontend
-          npm test
+          npm test -- --coverage.enabled --coverage.reporter=lcov
+
+      - name: Upload frontend coverage
+        if: github.event_name == 'push' && github.ref_type == 'branch' && vars.SONAR_HOST_URL != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonar-frontend-coverage
+          path: localcloud/frontend/coverage/lcov.info
+          if-no-files-found: error
 
       - name: Frontend Build
         run: |
@@ -121,8 +149,50 @@ jobs:
           name: frontend-dist
           path: localcloud/frontend/dist
 
+  sonar:
+    name: SonarQube branch quality gate
+    if: github.event_name == 'push' && github.ref_type == 'branch' && vars.SONAR_HOST_URL != ''
+    needs: [engine-tests, frontend-checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: sonar-analysis
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sonar-go-coverage
+          path: localcloud
+      - uses: actions/download-artifact@v4
+        with:
+          name: sonar-frontend-coverage
+          path: localcloud/frontend/coverage
+      - name: Confirm coverage and scanner credentials
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [[ -z "$SONAR_TOKEN" ]]; then
+            echo 'Configure the project token in the sonar-analysis environment.' >&2
+            exit 1
+          fi
+          test -s localcloud/go.cover
+          test -s localcloud/frontend/coverage/lcov.info
+      - name: Scan and wait for the quality gate
+        uses: SonarSource/sonarqube-scan-action@c7ee0f9df90b7aa20e8dcf9695dcfe2e7da5b4f2 # v7
+        with:
+          skipSignatureVerification: 'false'
+          args: >-
+            -Dsonar.branch.name=${{ github.ref_name }}
+            -Dsonar.scm.revision=${{ github.sha }}
+        env:
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
   windows-cross-compile:
     name: Windows Cross-Compile Check
+    timeout-minutes: 15
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -139,6 +209,7 @@ jobs:
 
   build-linux:
     name: Build Linux Desktop
+    timeout-minutes: 30
     needs: [engine-tests, frontend-checks]
     runs-on: ubuntu-24.04
     steps:
@@ -264,6 +335,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: localcloud-linux-amd64
+          if-no-files-found: error
           path: |
             localcloud/build/bin/localcloud
             localcloud/build/bin/*.deb
@@ -273,6 +345,7 @@ jobs:
 
   build-windows:
     name: Build Windows Desktop
+    timeout-minutes: 30
     needs: [engine-tests, frontend-checks]
     runs-on: windows-2022
     steps:
@@ -370,6 +443,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: localcloud-windows-amd64
+          if-no-files-found: error
           path: |
             localcloud/build/bin/*.exe
             localcloud/build/bin/*.zip

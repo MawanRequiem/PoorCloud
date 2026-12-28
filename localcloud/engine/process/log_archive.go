@@ -55,6 +55,11 @@ func EnableLogArchive(dir string, report func(error)) {
 			if report != nil {
 				report(err)
 			}
+		} else if _, err := (logArchive{dir: dir, retention: retainedLogs.retention}).prune("", 0, time.Now()); err != nil {
+			retainedLogs.dir = ""
+			if report != nil {
+				report(err)
+			}
 		}
 	}
 	globalLogStore.nextSeq.Store(time.Now().UnixMicro())
@@ -66,6 +71,13 @@ func SetLogRetention(retention *core.LogRetention) {
 	retainedLogs.retention = defaultLogRetention
 	if retention != nil && retention.Validate() == nil {
 		retainedLogs.retention = *retention
+	}
+	if retainedLogs.dir != "" {
+		_, err := (logArchive{dir: retainedLogs.dir, retention: retainedLogs.retention}).prune("", 0, time.Now())
+		if err != nil && !retainedLogs.failed && retainedLogs.report != nil {
+			retainedLogs.report(err)
+		}
+		retainedLogs.failed = err != nil
 	}
 }
 
@@ -139,7 +151,27 @@ func (a logArchive) append(project string, entries []LogLineEntry, now time.Time
 
 func isLogSegment(entry os.DirEntry) bool {
 	name := entry.Name()
-	return entry.Type().IsRegular() && len(name) > 71 && name[64] == '-' && strings.HasSuffix(name, ".jsonl")
+	if !entry.Type().IsRegular() || len(name) < 64+1+10+1+1+len(".jsonl") || name[64] != '-' || name[75] != '-' || !strings.HasSuffix(name, ".jsonl") {
+		return false
+	}
+	if _, err := time.Parse(time.DateOnly, name[65:75]); err != nil {
+		return false
+	}
+	for _, digit := range name[:64] {
+		if !(digit >= '0' && digit <= '9' || digit >= 'a' && digit <= 'f') {
+			return false
+		}
+	}
+	suffix := name[76 : len(name)-len(".jsonl")]
+	if suffix == "" {
+		return false
+	}
+	for _, digit := range suffix {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func (a logArchive) prune(prefix string, extra int64, now time.Time) ([]os.FileInfo, error) {
@@ -150,37 +182,34 @@ func (a logArchive) prune(prefix string, extra int64, now time.Time) ([]os.FileI
 	if err != nil {
 		return nil, err
 	}
-	var all, project int64
+	var all int64
+	projects := make(map[string]int64)
+	projects[prefix] = extra
 	var files []os.FileInfo
 	for _, entry := range entries {
 		if !isLogSegment(entry) {
 			continue
 		}
-		name := entry.Name()
 		info, err := entry.Info()
 		if err != nil {
 			return nil, err
 		}
 		files = append(files, info)
 		all += info.Size()
-		if strings.HasPrefix(name, prefix) {
-			project += info.Size()
-		}
+		projects[entry.Name()[:64]] += info.Size()
 	}
 	slices.SortFunc(files, func(a, b os.FileInfo) int { return a.ModTime().Compare(b.ModTime()) })
 	kept := files[:0]
 	limits := a.limits()
 	cutoff := now.Add(-time.Duration(limits.Days) * 24 * time.Hour)
 	for _, file := range files {
-		matches := strings.HasPrefix(file.Name(), prefix)
-		if file.ModTime().Before(cutoff) || all+extra > limits.TotalMB<<20 || matches && project+extra > limits.ProjectMB<<20 {
+		projectPrefix := file.Name()[:64]
+		if file.ModTime().Before(cutoff) || all+extra > limits.TotalMB<<20 || projects[projectPrefix] > limits.ProjectMB<<20 {
 			if err := os.Remove(filepath.Join(a.dir, file.Name())); err != nil {
 				return nil, err
 			}
 			all -= file.Size()
-			if matches {
-				project -= file.Size()
-			}
+			projects[projectPrefix] -= file.Size()
 			continue
 		}
 		kept = append(kept, file)

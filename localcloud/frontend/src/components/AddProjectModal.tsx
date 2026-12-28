@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { CloneApplication, ListConnections, PickComposeImport, PickDirectory, PickImportService, ReviewComposeImport, ScanApplication, SaveApplication, SaveComposeImport, StartApplication } from '../../wailsjs/go/main/App';
+import { CloneApplication, ListConnections, ListRuntimeCandidates, LoadConfig, PickComposeImport, PickDirectory, PickImportService, ReviewComposeImport, ScanApplication, SaveApplication, SaveComposeImport, StartApplication } from '../../wailsjs/go/main/App';
 import { OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime';
 import { projects, type core, type scanner } from '../../wailsjs/go/models';
 import { useDialogFocus } from '../lib/useDialogFocus';
@@ -26,13 +26,14 @@ function supportsProduction(service: Pick<projects.ServiceConfig, 'recipe' | 'bu
   return service.recipe?.id === 'go' || !!(service.recipe?.buildScript && service.recipe.previewScript) || !!(service.buildCommand && service.previewCommand);
 }
 
-function serviceDraft(candidate: scanner.ServiceCandidate) {
+function serviceDraft(candidate: scanner.ServiceCandidate, defaults?: {memoryMB?: number; cpuCores?: number; runtime?: 'node' | 'bun'}) {
   return projects.ServiceConfig.createFrom({
     ...candidate, devCommand: candidate.recipe ? undefined : candidate.devCommand,
     buildCommand: candidate.recipe ? undefined : candidate.buildCommand,
     previewCommand: candidate.recipe ? undefined : candidate.previewCommand,
     previewKind: candidate.previewKind === 'static' && candidate.role !== 'backend' && (candidate.recipe?.buildScript || candidate.buildCommand) ? 'static' : candidate.previewKind === 'command' && supportsProduction(candidate) ? 'command' : '',
-    runtimeKind: 'native', bindAddress: '127.0.0.1', memoryMB: 512, cpuCores: 1,
+    runtime: candidate.recipe?.id === 'node-package' && candidate.runtime === 'node' && defaults?.runtime ? defaults.runtime : candidate.runtime,
+    runtimeKind: 'native', bindAddress: '127.0.0.1', memoryMB: defaults?.memoryMB ?? 512, cpuCores: defaults?.cpuCores ?? 1,
     health: {path: '/', expectedStatus: 200, startupSeconds: 45},
   });
 }
@@ -49,6 +50,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
   const [compose, setCompose] = useState('');
   const [dockerReview, setDockerReview] = useState<Record<string, projects.DockerReview>>();
   const [services, setServices] = useState<projects.ServiceConfig[]>([]);
+  const [importDefaults, setImportDefaults] = useState<{memoryMB?: number; cpuCores?: number; runtime?: 'node' | 'bun'}>();
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState(false);
   const [error, setError] = useState('');
@@ -106,18 +108,34 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
     } finally { setBusy(false); }
   };
 
-  const openScan = (result: scanner.ApplicationScanResult) => {
+  const openScan = async (result: scanner.ApplicationScanResult) => {
+    let defaults: {memoryMB?: number; cpuCores?: number; runtime?: 'node' | 'bun'} | undefined;
+    try {
+      const [config, candidates] = await Promise.allSettled([LoadConfig(), ListRuntimeCandidates()]);
+      const saved = config.status === 'fulfilled' ? config.value?.defaultRunConfig : undefined;
+      const runtime = localStorage.getItem('lc-default-runtime');
+      const available = candidates.status === 'fulfilled' ? candidates.value ?? [] : [];
+      const preferred = runtime === 'node' || runtime === 'bun' ? runtime : undefined;
+      defaults = {
+        memoryMB: Number.isInteger(saved?.memoryMB) && saved?.memoryMB !== undefined && saved.memoryMB >= 256 && saved.memoryMB <= 1048576 ? saved.memoryMB : undefined,
+        cpuCores: Number.isFinite(saved?.cpuCores) && saved?.cpuCores !== undefined && saved.cpuCores >= 0.25 && saved.cpuCores <= 128 ? saved.cpuCores : undefined,
+        runtime: available.some(candidate => candidate.product === preferred) ? preferred : undefined,
+      };
+    } catch {
+      defaults = undefined;
+    }
+    setImportDefaults(defaults);
     setRoot(result.rootDir);
     setScan(result);
     setReview(false);
-    setServices(result.services.map(serviceDraft));
+    setServices(result.services.map(service => serviceDraft(service, defaults)));
   };
   const clone = async () => {
     setBusy(true);
     setError('');
     try {
       const result = await CloneApplication(repository.trim(), branch.trim());
-      if (result) openScan(result);
+      if (result) await openScan(result);
     } catch (err) { setError(String(err)); }
     finally { setBusy(false); }
   };
@@ -128,7 +146,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
     try {
       const folder = dropped || (browse ? await PickDirectory() : root.trim());
       if (!folder) return;
-      openScan(await ScanApplication(folder));
+      await openScan(await ScanApplication(folder));
     } catch (err) { setError(String(err)); }
     finally { setBusy(false); }
   };
@@ -143,7 +161,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
     try {
       const extra = await PickImportService();
       if (!extra) return;
-      const next = serviceDraft(extra.services[0]);
+      const next = serviceDraft(extra.services[0], importDefaults);
       const first = services[0];
       if (next.rootDir === first.rootDir) throw new Error('Choose a different service folder.');
       const firstRole = first.role === 'backend' ? 'backend' : 'frontend';
@@ -206,7 +224,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
           <p className="text-muted">{text('Pick an empty destination folder. Private HTTPS repositories use your configured Git credential helper. No project commands run during import.', 'Pilih folder tujuan kosong. Repositori HTTPS privat memakai kredensial Git lokal. Impor tidak menjalankan perintah proyek.')}</p>
           <label className="grid gap-1">{text('Repository HTTPS URL','URL HTTPS repositori')}<input className="panel-input" type="url" required value={repository} onChange={e=>setRepository(e.target.value)} disabled={busy}/></label>
           <label className="grid gap-1">{text('Branch','Cabang')}<input className="panel-input" required value={branch} onChange={e=>setBranch(e.target.value)} disabled={busy}/></label>
-          <button className="panel-button" disabled={busy}>{text('Choose destination and clone','Pilih tujuan dan klon')}</button>
+          <button type="submit" className="panel-button" disabled={busy}>{text('Choose destination and clone','Pilih tujuan dan klon')}</button>
         </form>
       </details>}
       {compose && <form className="space-y-4" onSubmit={e=>{e.preventDefault();if(!dockerReview)void reviewCompose();}}>
@@ -241,7 +259,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
         </section>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className="panel-button" disabled={busy||!!saved} onClick={()=>{setCompose('');setDockerReview(undefined);setServices([]);setError('');}}>{t.back}</button>
-          {!dockerReview ? <button className="panel-button panel-primary" disabled={busy}>{text('Review settings','Tinjau pengaturan')}</button> : <>
+          {!dockerReview ? <button type="submit" className="panel-button panel-primary" disabled={busy}>{text('Review settings','Tinjau pengaturan')}</button> : <>
             <button type="button" className="panel-button" disabled={busy} onClick={()=>void saveCompose(false)}>{text('Save only','Simpan saja')}</button>
             <button type="button" className="panel-button panel-primary" disabled={busy} onClick={()=>void saveCompose(true)}>{text('Start locally','Jalankan lokal')}</button>
           </>}
@@ -290,7 +308,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
           const choice = runtimeChoice(service,runtimeInventory);
           return <li key={service.serviceID} className="break-all"><p className="font-mono">{service.serviceID}: {service.recipe?.id === 'go' ? `go ${service.previewKind === 'command' ? `build ${service.recipe.goPackage} / run built executable` : `run ${service.recipe.goPackage}`}` : service.recipe ? `${service.recipe.id} ${[service.previewKind ? service.recipe.buildScript : service.recipe.devScript, service.previewKind === 'command' ? service.recipe.previewScript : undefined].filter(Boolean).join(' / ')}` : (service.previewKind === 'static' ? [service.buildCommand] : service.previewKind === 'command' ? [service.buildCommand, service.previewCommand] : [service.devCommand]).filter(command=>!!command).map(command=>JSON.stringify([command.executable,...(command.args??[])])).join(' / ')}{service.previewKind==='static' ? ` · ${service.outputDir}` : ''}</p><p className={choice.unavailable?'text-warn-fg':'text-muted'}>Runtime: {choice.label}{choice.unavailable?text(' — not available. Choose another runtime to start.',' — tidak tersedia. Pilih runtime lain untuk memulai.'):''}</p></li>;
         })}</ul><p className="text-muted">{text('Only this computer can access the project. Static and production modes may run a build first. Setup won’t open a public tunnel or change your provider settings.', 'Proyek hanya bisa diakses dari komputer ini. Mode statis dan produksi dapat menjalankan build terlebih dahulu. Penyiapan tidak membuka tunnel publik atau mengubah pengaturan penyedia.')}</p>{linked && <p className="text-warn-fg">{text(`To share this API later, start a Quick Tunnel and link Vercel preview project ${vercel.projectID} separately.`, `Untuk membagikan API nanti, jalankan Quick Tunnel dan hubungkan proyek pratinjau Vercel ${vercel.projectID} secara terpisah.`)}</p>}</section>}
-        <div className="flex flex-wrap gap-2"><button type="button" className="panel-button" disabled={busy||!!saved} onClick={()=>{setScan(undefined);setReview(false);}}>{t.back}</button>{!review?<button className="panel-button panel-primary" disabled={busy}>{text('Review settings','Tinjau pengaturan')}</button>:<><button type="button" className="panel-button" disabled={busy} onClick={()=>void save(false)}>{text('Save only','Simpan saja')}</button><button type="button" className="panel-button panel-primary" disabled={busy||services.some(service=>runtimeChoice(service,runtimeInventory).unavailable)} onClick={()=>void save(true)}>{busy?text('Working…','Memproses…'):requiresBuild?text('Build and start locally','Build dan jalankan lokal'):text('Start locally','Jalankan lokal')}</button></>}</div>
+        <div className="flex flex-wrap gap-2"><button type="button" className="panel-button" disabled={busy||!!saved} onClick={()=>{setScan(undefined);setReview(false);}}>{t.back}</button>{!review?<button type="submit" className="panel-button panel-primary" disabled={busy}>{text('Review settings','Tinjau pengaturan')}</button>:<><button type="button" className="panel-button" disabled={busy} onClick={()=>void save(false)}>{text('Save only','Simpan saja')}</button><button type="button" className="panel-button panel-primary" disabled={busy||services.some(service=>runtimeChoice(service,runtimeInventory).unavailable)} onClick={()=>void save(true)}>{busy?text('Working…','Memproses…'):requiresBuild?text('Build and start locally','Build dan jalankan lokal'):text('Start locally','Jalankan lokal')}</button></>}</div>
       </form>}
       {error&&<p role="alert" className="break-words text-bad-fg">{error}</p>}
     </div>
