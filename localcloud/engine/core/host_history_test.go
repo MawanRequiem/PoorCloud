@@ -7,6 +7,20 @@ import (
 	"time"
 )
 
+func TestReadDailyHistoryRejectsExcessObservations(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(dir, now.Format(hostDayLayout)+".jsonl")
+	if err := os.WriteFile(path, []byte("first\nsecond\nthird\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	err := readDailyHistoryBounded(dir, now, 1024, 2, func([]byte) { count++ })
+	if err == nil || count != 2 {
+		t.Fatalf("read count=%d, err=%v; want limit error after 2 observations", count, err)
+	}
+}
+
 func TestHostHistoryDoesNotGrowPastDailyBudget(t *testing.T) {
 	dir := t.TempDir()
 	at := time.Date(2026, 1, 8, 12, 0, 0, 0, time.UTC)
@@ -27,7 +41,7 @@ func TestHostHistorySurvivesPartialWritesAndExpiresOldDays(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 1, 8, 12, 0, 0, 0, time.UTC)
 	cpu := 25.0
-	for _, at := range []time.Time{now.AddDate(0, 0, -7), now.Add(-2*time.Minute)} {
+	for _, at := range []time.Time{now.AddDate(0, 0, -7), now.Add(-2 * time.Minute)} {
 		if err := appendHostHistory(dir, HostSample{Timestamp: at.UnixMilli(), CPUPercent: &cpu}); err != nil {
 			t.Fatal(err)
 		}

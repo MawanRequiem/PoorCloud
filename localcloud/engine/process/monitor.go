@@ -74,7 +74,7 @@ func StartResourceMonitorForService(projectID, serviceID, runID string, parentCt
 					measuredCPU = &cpuPercent
 				}
 				if projectID != "" && serviceID != "" && runID != "" && !now.Before(nextHistorySample) {
-					nextHistorySample = now.Add(time.Minute)
+					nextHistorySample = now.Add(time.Second)
 					_ = core.RecordServiceSample(projectID, serviceID, runID, now, measuredCPU, ramMB)
 				}
 

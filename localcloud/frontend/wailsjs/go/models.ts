@@ -411,6 +411,77 @@ export namespace core {
 		    return a;
 		}
 	}
+	export class ServiceHistoryBucket {
+	    startMS: number;
+	    cpu: MetricRollup;
+	    memory: MetricRollup;
+
+	    static createFrom(source: any = {}) {
+	        return new ServiceHistoryBucket(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.startMS = source["startMS"];
+	        this.cpu = this.convertValues(source["cpu"], MetricRollup);
+	        this.memory = this.convertValues(source["memory"], MetricRollup);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ServiceHistory {
+	    fiveMinutes: ServiceHistoryBucket[];
+	    oneHour: ServiceHistoryBucket[];
+	    twentyFourHours: ServiceHistoryBucket[];
+	    sevenDays: ServiceHistoryBucket[];
+
+	    static createFrom(source: any = {}) {
+	        return new ServiceHistory(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.fiveMinutes = this.convertValues(source["fiveMinutes"], ServiceHistoryBucket);
+	        this.oneHour = this.convertValues(source["oneHour"], ServiceHistoryBucket);
+	        this.twentyFourHours = this.convertValues(source["twentyFourHours"], ServiceHistoryBucket);
+	        this.sevenDays = this.convertValues(source["sevenDays"], ServiceHistoryBucket);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
 	export class SystemInfo {
 	    totalRamMB: number;
 	    cpuCores: number;
@@ -842,23 +913,57 @@ export namespace projects {
 	        this.name = source["name"];
 	    }
 	}
-	export class DockerLink {
-	    daemon: string;
-	    containerID: string;
-	    name: string;
+	export class DockerBindMount {
+	    source: string;
+	    target: string;
+	    readOnly: boolean;
 	
 	    static createFrom(source: any = {}) {
-	        return new DockerLink(source);
+	        return new DockerBindMount(source);
 	    }
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.daemon = source["daemon"];
-	        this.containerID = source["containerID"];
-	        this.name = source["name"];
+	        this.source = source["source"];
+	        this.target = source["target"];
+	        this.readOnly = source["readOnly"];
 	    }
 	}
-	export interface DockerContainerDetails {
+	export class DockerContainerMount {
+	    type: string;
+	    source: string;
+	    destination: string;
+	    readOnly: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new DockerContainerMount(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.type = source["type"];
+	        this.source = source["source"];
+	        this.destination = source["destination"];
+	        this.readOnly = source["readOnly"];
+	    }
+	}
+	export class DockerContainerPort {
+	    containerPort: string;
+	    hostIP: string;
+	    hostPort: string;
+
+	    static createFrom(source: any = {}) {
+	        return new DockerContainerPort(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.containerPort = source["containerPort"];
+	        this.hostIP = source["hostIP"];
+	        this.hostPort = source["hostPort"];
+	    }
+	}
+	export class DockerContainerDetails {
 	    logs: string;
 	    logsTruncated: boolean;
 	    logsUnavailable: boolean;
@@ -870,8 +975,65 @@ export namespace projects {
 	    configuredNanoCPUs: number;
 	    configuredCPUQuota: number;
 	    configuredCPUPeriod: number;
-	    ports: {containerPort:string; hostIP:string; hostPort:string}[];
-	    mounts: {type:string; source:string; destination:string; readOnly:boolean}[];
+	    ports: DockerContainerPort[];
+	    mounts: DockerContainerMount[];
+
+	    static createFrom(source: any = {}) {
+	        return new DockerContainerDetails(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.logs = source["logs"];
+	        this.logsTruncated = source["logsTruncated"];
+	        this.logsUnavailable = source["logsUnavailable"];
+	        this.statsAvailable = source["statsAvailable"];
+	        this.cpuPercent = source["cpuPercent"];
+	        this.memoryUsageBytes = source["memoryUsageBytes"];
+	        this.memoryLimitBytes = source["memoryLimitBytes"];
+	        this.configuredMemoryBytes = source["configuredMemoryBytes"];
+	        this.configuredNanoCPUs = source["configuredNanoCPUs"];
+	        this.configuredCPUQuota = source["configuredCPUQuota"];
+	        this.configuredCPUPeriod = source["configuredCPUPeriod"];
+	        this.ports = this.convertValues(source["ports"], DockerContainerPort);
+	        this.mounts = this.convertValues(source["mounts"], DockerContainerMount);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+
+	export class DockerLink {
+	    daemon: string;
+	    containerID: string;
+	    name: string;
+
+	    static createFrom(source: any = {}) {
+	        return new DockerLink(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.daemon = source["daemon"];
+	        this.containerID = source["containerID"];
+	        this.name = source["name"];
+	    }
 	}
 	export class DockerObject {
 	    id: string;
@@ -897,22 +1059,6 @@ export namespace projects {
 	        this.daemon = source["daemon"];
 	        this.linkedProjects = source["linkedProjects"];
 	        this.owned = source["owned"];
-	    }
-	}
-	export class DockerBindMount {
-	    source: string;
-	    target: string;
-	    readOnly: boolean;
-	
-	    static createFrom(source: any = {}) {
-	        return new DockerBindMount(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.source = source["source"];
-	        this.target = source["target"];
-	        this.readOnly = source["readOnly"];
 	    }
 	}
 	export class DockerVolumeMount {
