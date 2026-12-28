@@ -35,6 +35,84 @@ func testConfig(port int, memMB int64) process.RunConfig {
 	}
 }
 
+func TestIsProjectRunCurrentRejectsReplacedRun(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	id, err := RegisterProject(testScan("monitor-current"), testConfig(3100, 256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer RemoveProject(id)
+	registry.mu.Lock()
+	registry.projects[id].RunID = "run-new"
+	registry.mu.Unlock()
+	if IsProjectRunCurrent(id, "run-old") {
+		t.Fatal("replaced run accepted")
+	}
+	if !IsProjectRunCurrent(id, "run-new") {
+		t.Fatal("current run rejected")
+	}
+}
+
+func TestUpdateProjectStatsForRunGuardsSamples(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	id, err := RegisterProject(testScan("monitor-stats"), testConfig(3100, 256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer RemoveProject(id)
+	registry.mu.Lock()
+	registry.projects[id].RunID = "run-current"
+	registry.projects[id].RamMB = 12
+	registry.projects[id].CpuPercent = 8
+	registry.projects[id].RamAvailable = true
+	registry.projects[id].CpuAvailable = true
+	registry.mu.Unlock()
+
+	t.Run("genuine zero", func(t *testing.T) {
+		if !updateProjectStatsForRun(id, "run-current", context.Background(), 0, 0, true) {
+			t.Fatal("current sample rejected")
+		}
+		p, _ := SnapshotProject(id)
+		if p.RamMB != 0 || !p.RamAvailable || p.CpuPercent != 0 || !p.CpuAvailable {
+			t.Fatalf("zero sample not retained: %+v", p)
+		}
+	})
+	t.Run("CPU unavailable", func(t *testing.T) {
+		if !updateProjectStatsForRun(id, "run-current", context.Background(), 23, 0, false) {
+			t.Fatal("first CPU sample rejected")
+		}
+		p, _ := SnapshotProject(id)
+		if p.RamMB != 23 || !p.RamAvailable || p.CpuPercent != 0 || p.CpuAvailable {
+			t.Fatalf("CPU availability lost: %+v", p)
+		}
+	})
+	for _, tc := range []struct {
+		name  string
+		runID string
+		ctx   context.Context
+	}{
+		{name: "stale run", runID: "run-old", ctx: context.Background()},
+		{name: "canceled context", runID: "run-current", ctx: canceledContext(t)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if updateProjectStatsForRun(id, tc.runID, tc.ctx, 99, 99, true) {
+				t.Fatal("inactive sample accepted")
+			}
+			p, _ := SnapshotProject(id)
+			if p.RamMB != 23 || p.CpuPercent != 0 || p.CpuAvailable {
+				t.Fatalf("inactive sample changed stats: %+v", p)
+			}
+		})
+	}
+}
+
+func canceledContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
 // Regression: when a dev server exited, nothing updated the registry, so the
 // project stayed "running" forever and the frontend never learned of the exit.
 func TestApplyProcessExitTransitionsStatus(t *testing.T) {

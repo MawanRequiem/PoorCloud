@@ -47,7 +47,7 @@ type ApplicationCallbacks struct {
 	cloudflareClient   *tunnel.CloudflareClient
 	healthInterval     time.Duration // overridden by readiness fixtures
 	OnLog              func(projectID, serviceID string, lines []string)
-	OnResource         func(projectID, serviceID string, ramMB int64, cpuPercent float64, timestamp int64)
+	OnResource         func(projectID, serviceID, appRunID, serviceRunID string, ramMB int64, cpuPercent float64, timestamp int64)
 	OnOOM              func(projectID, serviceID string, memoryLimit int64)
 	OnTunnelStatus     func(projectID, status, publicURL string, err error)
 	OnLifecycle        func(projectID, serviceID, event string, data map[string]interface{})
@@ -73,7 +73,9 @@ type managedService struct {
 	startedAt      *time.Time
 	stopping       bool
 	ramMB          int64
+	ramAvailable   bool
 	cpuPercent     float64
+	cpuAvailable   bool
 	limitsStatus   string
 	wasReady       bool
 	healthySince   time.Time
@@ -276,7 +278,7 @@ func normalizeApplicationCallbacks(cb ApplicationCallbacks) ApplicationCallbacks
 		cb.OnLog = func(string, string, []string) {}
 	}
 	if cb.OnResource == nil {
-		cb.OnResource = func(string, string, int64, float64, int64) {}
+		cb.OnResource = func(string, string, string, string, int64, float64, int64) {}
 	}
 	if cb.OnOOM == nil {
 		cb.OnOOM = func(string, string, int64) {}
@@ -463,18 +465,23 @@ func ownsServiceLocked(p *Project, appRunID string, run *managedService) bool {
 	return p != nil && p.RunID == appRunID && p.serviceRuns[run.config.ServiceID] == run
 }
 
-func refreshApplicationStateLocked(p *Project) {
-	if p.ProcessStatus == "stopping" || p.ProcessStatus == "stopped" {
-		return
-	}
-	running, healthy := 0, 0
+func aggregateResourcesLocked(p *Project) (running, healthy int) {
 	p.RamMB, p.CpuPercent = 0, 0
+	p.RamAvailable, p.CpuAvailable = true, true
 	p.LimitsStatus = "enforced"
 	for _, run := range p.serviceRuns {
 		if run.status == "running" {
 			running++
-			p.RamMB += run.ramMB
-			p.CpuPercent += run.cpuPercent
+			if run.ramAvailable {
+				p.RamMB += run.ramMB
+			} else {
+				p.RamAvailable = false
+			}
+			if run.cpuAvailable {
+				p.CpuPercent += run.cpuPercent
+			} else {
+				p.CpuAvailable = false
+			}
 			if run.health == "healthy" {
 				healthy++
 			}
@@ -483,6 +490,17 @@ func refreshApplicationStateLocked(p *Project) {
 			}
 		}
 	}
+	if running == 0 {
+		p.RamAvailable, p.CpuAvailable = false, false
+	}
+	return running, healthy
+}
+
+func refreshApplicationStateLocked(p *Project) {
+	if p.ProcessStatus == "stopping" || p.ProcessStatus == "stopped" {
+		return
+	}
+	running, healthy := aggregateResourcesLocked(p)
 	if running > 0 && running == len(p.Config.Services) && healthy == running {
 		p.Status, p.ProcessStatus, p.HealthStatus = StatusRunning, "running", "healthy"
 		p.NeedsAttention, p.AttentionReason = false, ""
@@ -653,32 +671,27 @@ func startManagedService(projectID string, cfg ServiceConfig, purpose ServiceCom
 		}
 		ram, rok := d["ramMB"].(int64)
 		cpu, cok := d["cpuPercent"].(float64)
+		cpuAvailable, _ := d["cpuAvailable"].(bool)
 		ts, tok := d["timestamp"].(int64)
 		if !rok || !cok || !tok {
 			return
 		}
-		if recordManagedResource(projectID, appRunID, run, ram, cpu) {
-			cb.OnResource(projectID, cfg.ServiceID, ram, cpu, ts)
+		if recordManagedResource(projectID, appRunID, run, ram, cpu, cpuAvailable) {
+			cb.OnResource(projectID, cfg.ServiceID, appRunID, run.runID, ram, cpu, ts)
 		}
 	})
 	return run, nil
 }
 
-func recordManagedResource(projectID, appRunID string, run *managedService, ram int64, cpu float64) bool {
+func recordManagedResource(projectID, appRunID string, run *managedService, ram int64, cpu float64, cpuAvailable bool) bool {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 	p := registry.projects[projectID]
 	if !ownsServiceLocked(p, appRunID, run) || p.stopDone != nil || run.stopping || run.status != "running" || run.ctx.Err() != nil {
 		return false
 	}
-	run.ramMB, run.cpuPercent = ram, cpu
-	p.RamMB, p.CpuPercent = 0, 0
-	for _, service := range p.serviceRuns {
-		if service.status == "running" {
-			p.RamMB += service.ramMB
-			p.CpuPercent += service.cpuPercent
-		}
-	}
+	run.ramMB, run.ramAvailable, run.cpuPercent, run.cpuAvailable = ram, true, cpu, cpuAvailable
+	aggregateResourcesLocked(p)
 	return true
 }
 
@@ -1134,8 +1147,9 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 	p.serviceRuns = make(map[string]*managedService)
 	p.Status, p.ProcessStatus, p.HealthStatus = StatusLaunching, "starting", "checking"
 	p.TunnelStatus, p.TunnelURL, p.BackendEndpointURL = "DISCONNECTED", "", ""
-	p.PublishingStatus = string(config.Publishing.Mode)
 	p.RamMB, p.CpuPercent = 0, 0
+	p.RamAvailable, p.CpuAvailable = false, false
+	p.PublishingStatus = string(config.Publishing.Mode)
 	now := time.Now()
 	p.StartedAt = &now
 	p.Revision++
@@ -1628,6 +1642,7 @@ func stopApplicationRun(projectID, runID string) error {
 		p.PublishingStatus = string(p.Config.Publishing.Mode)
 		p.Running, p.StartedAt, p.stopDone = nil, nil, nil
 		p.RamMB, p.CpuPercent = 0, 0
+		p.RamAvailable, p.CpuAvailable = false, false
 		p.Revision++
 	}
 	stop.err = stopErr

@@ -19,25 +19,33 @@ interface ResourceChartProps {
   type: "ram" | "cpu";
   limit: number;
   projectID?: string;
+  runID?: string;
   title: string;
   limitLabel: string;
+  limitsStatus?: string;
 }
 
 interface ResourceEvent {
   projectID: string;
+  runID?: string;
   ramMB: number;
-  ramPercent: number;
   cpuPercent: number;
+  ramAvailable?: boolean;
+  cpuAvailable?: boolean;
   timestamp: number;
 }
 
-export const ResourceChart: React.FC<ResourceChartProps> = ({ type, limit, projectID, title, limitLabel }) => {
+export const ResourceChart: React.FC<ResourceChartProps> = ({ type, limit, projectID, runID, title, limitLabel, limitsStatus }) => {
   const [data, setData] = useState<DataPoint[]>([]);
 
   useEffect(() => {
     setData([]);
+    let active = true;
     const unsubscribe = EventsOn("resource-usage", (usage: ResourceEvent) => {
+      if (!active) return;
       if (projectID && usage.projectID !== projectID) return;
+      if (runID && usage.runID !== runID) return;
+      if (type === "ram" && usage.ramAvailable === false || type === "cpu" && usage.cpuAvailable === false) return;
 
       setData((prev) => {
         const dateObj = new Date(usage.timestamp);
@@ -57,8 +65,11 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({ type, limit, proje
       });
     });
 
-    return () => unsubscribe();
-  }, [type, projectID]);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [type, projectID, runID]);
 
   const isRAM = type === "ram";
   const latest = data.length > 0 ? data[data.length - 1].value.toFixed(1) : "—";
@@ -77,6 +88,7 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({ type, limit, proje
           {latest} {isRAM ? "MB" : "%"}
         </span>
       </div>
+      {limitsStatus && limitsStatus !== "pending" && <p className="mb-2 text-xs text-muted">Limits: {limitsStatus}</p>}
 
       <div className="h-[140px] w-full select-none">
         <ResponsiveContainer width="100%" height="100%">

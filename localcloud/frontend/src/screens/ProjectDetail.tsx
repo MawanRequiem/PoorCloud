@@ -174,7 +174,10 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     } catch {}
   };
 
-  const cpuLimitPct = Math.round((project.cpuCores || project.config?.run?.cpuCores || 1) * 100);
+  const services = project.config?.services;
+  const memoryLimitMB = services?.length ? services.reduce((total, service) => total + service.memoryMB, 0) : project.memoryLimitMB;
+  const cpuCores = services?.length ? services.reduce((total, service) => total + service.cpuCores, 0) : project.cpuCores;
+  const cpuLimitPct = (cpuCores ?? 0) * 100;
 
   // --- Project Settings State ---
   const [cfConnections, setCfConnections] = useState<core.ProviderConnection[]>([]);
@@ -754,7 +757,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               </div>
             </section>
             <dl className="grid grid-cols-2 gap-4 rounded-2xl border border-line bg-surface px-5 py-4 md:grid-cols-4">
-              {[[t.portLabel, `:${project.port}`], [t.devScript, project.scriptName || "dev"], [t.memoryLimit, `${project.memoryLimitMB || 1024} MB`], [t.cpuCores, `${project.cpuCores || 1} cores`]].map(([label,value]) => (
+              {[[t.portLabel, `:${project.port}`], [t.devScript, project.scriptName || "dev"], [t.memoryLimit, `${memoryLimitMB ?? "—"} MB`], [t.cpuCores, `${cpuCores ?? "—"} cores`]].map(([label,value]) => (
                 <div key={label}><dt className="text-xs text-muted">{label}</dt><dd className="mt-1 font-mono font-medium tabular-nums">{value}</dd></div>
               ))}
             </dl>
@@ -765,17 +768,21 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <ResourceChart
                   type="ram"
-                  limit={project.memoryLimitMB || 1024}
+                  limit={memoryLimitMB}
                   projectID={project.projectID}
+                  runID={project.runID}
                   title={t.memoryChart}
-                  limitLabel={t.limitLabelMb(project.memoryLimitMB || 1024)}
+                  limitLabel={t.limitLabelMb(memoryLimitMB)}
+                  limitsStatus={project.limitsStatus}
                 />
                 <ResourceChart
                   type="cpu"
                   limit={cpuLimitPct}
                   projectID={project.projectID}
+                  runID={project.runID}
                   title={t.cpuChart}
                   limitLabel={t.limitLabelPct(cpuLimitPct)}
+                  limitsStatus={project.limitsStatus}
                 />
               </div>
             )}

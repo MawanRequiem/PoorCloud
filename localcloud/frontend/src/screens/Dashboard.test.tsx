@@ -5,7 +5,7 @@ import App from '../App';
 import { FrontendConnection } from '../components/FrontendConnection';
 import { LangProvider } from '../i18n';
 import type { ProjectState } from '../types';
-import { core } from '../../wailsjs/go/models';
+import { core, projects as models } from '../../wailsjs/go/models';
 import { BringOnline, CheckUpdates, ConsumeLoginLaunch, LoadConfig, RecoverProjects, SaveConfig, SetLoginEnabled, ListProjects, ConnectFrontend, SyncFrontendDeployment } from '../../wailsjs/go/main/App';
 
 const events = new Map<string, (data: unknown) => void>();
@@ -37,6 +37,18 @@ const api = { projectID: 'a', name: 'API', status: 'stopped', framework: 'unknow
 } as unknown as ProjectState;
 const projects = [api, {...api, projectID:'b', name:'Web'}];
 const view = <StrictMode><LangProvider><App /></LangProvider></StrictMode>;
+
+it('shows aggregate service caps and unknown resource readings without fabricating zero', async () => {
+ const paired = models.ProjectState.createFrom({...api, status:'running', processStatus:'running', ramMB:1536, ramAvailable:false, cpuPercent:75, cpuAvailable:true, memoryLimitMB:1536, cpuCores:1.5, services:[], config:models.ProjectConfig.createFrom({...api.config, services:[
+  {serviceID:'web',role:'frontend',runtimeKind:'native',memoryMB:1536,cpuCores:1.5},
+  {serviceID:'api',role:'backend',runtimeKind:'native',memoryMB:512,cpuCores:0.25},
+ ]})});
+ vi.mocked(ListProjects).mockResolvedValue([paired]);
+ render(view);
+ await screen.findByText('75.0%');
+ expect(screen.getByText('1.75 core limit')).toBeTruthy();
+ expect(screen.getByText('— / 2048 MB')).toBeTruthy();
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

@@ -19,12 +19,30 @@ vi.mock('../../wailsjs/go/main/App',()=>({
  ListRuntimeCatalog:vi.fn(async()=>[{catalogEntry:{id:'node-20',product:'node',version:'20.18.0'},available:true,installed:true}]),
 }));
 vi.mock('../../wailsjs/runtime/runtime',()=>({BrowserOpenURL:vi.fn()}));
-vi.mock('../components/ResourceChart',()=>({ResourceChart:()=>null}));
+vi.mock('../components/ResourceChart',()=>({ResourceChart:(props:Record<string,unknown>)=><output data-testid={`chart-${props.type}`} data-limit={props.limit} data-limits-status={props.limitsStatus} /> }));
 vi.mock('../components/LogTerminal',()=>({LogTerminal:()=>null}));
 vi.mock('../components/FrontendConnection',()=>({FrontendConnection:()=>null}));
 const project={projectID:'p1',revision:1,configRevision:1,name:'Fixture',framework:'vite',status:'stopped',processStatus:'stopped',projectPath:'/fixture',port:5173,scriptName:'dev',runtime:'node',memoryLimitMB:512,cpuCores:1,config:{run:{framework:'vite'},publishing:{mode:'off'},health:{path:'/',expectedStatus:200,startupSeconds:45}}} as unknown as ProjectState;
 const View=({p}:{p:ProjectState})=><LangProvider><ProjectDetail project={p} sidebarOpen={false} onBack={()=>{}} onStart={()=>{}} onStop={()=>{}} /></LangProvider>;
 beforeEach(()=>{localStorage.setItem('lc-lang','en');vi.clearAllMocks()});
+
+it('uses native service totals for chart caps and displays enforcement status', () => {
+ const services = [
+  {serviceID:'web',runtimeKind:'native',memoryMB:1536,cpuCores:1.5},
+  {serviceID:'api',runtimeKind:'native',memoryMB:512,cpuCores:0.25},
+ ];
+ render(<View p={{...project,runID:'app-run',status:'running',processStatus:'running',limitsStatus:'partial',config:{...project.config,services,dockerLinks:[{daemon:'local',containerID:'linked',name:'linked'}]}} as unknown as ProjectState} />);
+ expect(screen.getByTestId('chart-ram').getAttribute('data-limit')).toBe('2048');
+ expect(screen.getByTestId('chart-cpu').getAttribute('data-limit')).toBe('175');
+ expect(screen.getByTestId('chart-ram').getAttribute('data-limits-status')).toBe('partial');
+ expect(screen.getByTestId('chart-cpu').getAttribute('data-limits-status')).toBe('partial');
+});
+
+it('retains legacy chart caps without a service pair', () => {
+ render(<View p={{...project,runID:'app-run',status:'running',processStatus:'running',memoryLimitMB:640,cpuCores:1.5,config:{...project.config,services:undefined}} as unknown as ProjectState} />);
+ expect(screen.getByTestId('chart-ram').getAttribute('data-limit')).toBe('640');
+ expect(screen.getByTestId('chart-cpu').getAttribute('data-limit')).toBe('150');
+});
 
 it('requires a file review before retrying an interrupted environment update',async()=>{
  const p={...project,config:{...project.config,urlActions:[{id:'a',kind:'env',key:'API_URL',path:'/fixture/.env'}]}} as ProjectState;
