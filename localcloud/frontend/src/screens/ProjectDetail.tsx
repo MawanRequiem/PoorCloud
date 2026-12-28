@@ -98,6 +98,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [activeTab, setActiveTab] = useState<DetailTab>("overview");
   const runtimeInventory = useRuntimeInventory(activeTab === 'settings' && !!project.config?.services?.length);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState("");
   const [showQR, setShowQR] = useState(false);
   const [showFrontendModal, setShowFrontendModal] = useState(false);
   const [previewAction, setPreviewAction] = useState<string | null>(null);
@@ -171,7 +172,9 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
       await navigator.clipboard.writeText(project.tunnelURL);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {}
+    } catch (err) {
+      setCopyError(String(err));
+    }
   };
 
   const cpuLimitPct = Math.round((project.cpuCores || project.config?.run?.cpuCores || 1) * 100);
@@ -293,13 +296,14 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   useEffect(() => {
     ListConnections()
       .then((conns) => {
+        setSettingsError(null);
         const cfs = (conns || []).filter((c) => c.provider === "cloudflare");
         setCfConnections(cfs);
         if (cfs.length > 0 && !draftPubConn) {
           setDraftPubConn(cfs[0].connectionID);
         }
       })
-      .catch(() => {});
+      .catch((err) => setSettingsError(String(err)));
   }, []);
 
   // Rescan scripts on mount / folder change
@@ -312,7 +316,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
             if (keys.length > 0) setAvailableScripts(keys);
           }
         })
-        .catch(() => {});
+        .catch((err) => setSettingsError(String(err)));
     }
   }, [project.projectPath]);
 
@@ -661,7 +665,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 <fieldset disabled={gitBusy} className="grid gap-1"><legend>Services to deploy</legend>{project.config.services.map(service=><label key={service.serviceID} className="flex items-center gap-2"><input type="checkbox" checked={gitServices.includes(service.serviceID)} onChange={e=>{setGitReview(undefined);setGitServices(old=>e.target.checked?[...old,service.serviceID]:old.filter(id=>id!==service.serviceID));}}/>{service.serviceID}</label>)}</fieldset>
                 <label className="grid gap-1">Remote<input className="panel-input" required disabled={gitBusy} value={gitRemote} onChange={e=>{setGitReview(undefined);setGitRemote(e.target.value);}}/></label>
                 <label className="grid gap-1">Branch<input className="panel-input" required disabled={gitBusy} value={gitBranch} onChange={e=>{setGitReview(undefined);setGitBranch(e.target.value);}}/></label>
-                <button className="panel-button" disabled={gitBusy||!gitServices.length}>{gitBusy?'Working…':'Fetch and review'}</button>
+                <button type="submit" className="panel-button" disabled={gitBusy||!gitServices.length}>{gitBusy?'Working…':'Fetch and review'}</button>
               </form>
               {gitReview && <div className="space-y-2 border-t border-line pt-3">
                 <p className="text-muted break-all">{gitReview.root} · {gitReview.branch}</p>
@@ -728,12 +732,13 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                   </div>
                   {publicReady && <>
                     <div className="flex flex-wrap gap-2">
-                      <button onClick={handleCopy} className={action}>
+                      <button type="button" onClick={handleCopy} className={action}>
                         {copied ? <Check className="size-4 text-ok-fg" aria-hidden /> : <Copy className="size-4" aria-hidden />}{copied ? t.copied : t.copy}
                       </button>
-                      <button onClick={() => BrowserOpenURL(project.tunnelURL)} className={action}><ExternalLink className="size-4" aria-hidden />{t.open}</button>
-                      <button onClick={() => setShowQR(!showQR)} aria-expanded={showQR} className={action}><QrCode className="size-4" aria-hidden />Share QR</button>
+                      <button type="button" onClick={() => BrowserOpenURL(project.tunnelURL)} className={action}><ExternalLink className="size-4" aria-hidden />{t.open}</button>
+                      <button type="button" onClick={() => setShowQR(!showQR)} aria-expanded={showQR} className={action}><QrCode className="size-4" aria-hidden />Share QR</button>
                     </div>
+                    {copyError && <p role="alert" className="w-full text-bad-fg">{copyError}</p>}
                     {showQR && <figure className="flex w-full flex-col items-center gap-2 py-2">
                       <QRCodeSVG value={project.tunnelURL} size={156} marginSize={4} title="Public URL" />
                       <figcaption className="text-xs text-muted">Scan to open on mobile</figcaption>
