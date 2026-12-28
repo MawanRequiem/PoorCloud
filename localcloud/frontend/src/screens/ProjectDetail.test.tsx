@@ -13,7 +13,7 @@ vi.mock('../../wailsjs/go/main/App',()=>({
  GetServiceHistory:vi.fn(async () => [{dayStartMS:Date.UTC(2026,0,2),cpu:{coverageMS:60000,mean:125,peak:200},memory:{coverageMS:0,mean:0,peak:0}}]),
  GetSystemInfo:vi.fn(async () => ({os:'windows'})),
  LoadConfig:vi.fn(async () => ({environment:{app_mode:'global'}})),
-BuildService:vi.fn().mockResolvedValue({id:'build-1',phase:'queued'}),GetOperation:vi.fn().mockResolvedValue({id:'build-1',status:'running',phase:'building'}),CancelOperation:vi.fn().mockResolvedValue(undefined),
+BuildService:vi.fn().mockResolvedValue({id:'build-1',phase:'queued'}),GetOperation:vi.fn().mockResolvedValue({id:'build-1',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'}),CancelOperation:vi.fn().mockResolvedValue(undefined),
  UpdateProjectSettings:vi.fn().mockResolvedValue(undefined),RemoveProject:vi.fn(),
  ScanProject:vi.fn().mockResolvedValue({scripts:{dev:'vite'}}),ListConnections:vi.fn().mockResolvedValue([]),
  ListRuntimeCandidates:vi.fn(async()=>[{product:'node',version:'22.0.0',path:'/usr/bin/node',source:'system'}]),
@@ -168,22 +168,60 @@ it('edits backend endpoint routing in settings without changing publication', as
   publishing:expect.objectContaining({mode:'off'}),
  }),1));
 });
-it('keeps long builds cancellable and preserves the active preview on failure',async()=>{
+it('restores only the matching project service build after remount', async () => {
+ vi.mocked(GetOperation).mockImplementation(async (id: string) => ({id,kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'} as never));
+ vi.mocked(BuildService).mockResolvedValue({id:'build-remount',phase:'queued'} as never);
+ const service={serviceID:'frontend',role:'frontend',previewKind:'static',status:'stopped',health:'unknown',port:5173};
+ const {unmount}=render(<View p={{...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Build'}));
+ await waitFor(()=>expect(BuildService).toHaveBeenCalled());
+ unmount();
+ const other={...project,projectID:'p2'} as ProjectState;
+ const isolated=render(<View p={{...other,services:[service],config:{...other.config,services:[service]}} as unknown as ProjectState}/>);
+ expect(screen.queryByRole('button',{name:'Cancel build'})).toBeNull();
+ isolated.unmount();
+ const restored=render(<View p={{...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Cancel build'})).toBeTruthy());
+ fireEvent.click(screen.getByRole('button',{name:'Cancel build'}));
+ expect(CancelOperation).toHaveBeenCalledWith('build-remount');
+ vi.mocked(GetOperation).mockResolvedValue({id:'build-remount',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'failed',phase:'failed'} as never);
+ await waitFor(()=>expect(screen.queryByRole('button',{name:'Cancel build'})).toBeNull());
+ expect(screen.getByRole('button',{name:'Build'})).toBeTruthy();
+ restored.unmount();
+});
+
+it('keeps long builds cancellable across delayed remounts and clears them at completion',async()=>{
  vi.useFakeTimers();
  try {
-  vi.mocked(GetOperation).mockResolvedValue({id:'build-exact',status:'running',phase:'building'} as never);
-  vi.mocked(BuildService).mockResolvedValue({id:'build-exact',phase:'queued'} as never);
-  const service={serviceID:'frontend',role:'frontend',previewKind:'static',artifact:{createdAt:Date.UTC(2026,0,1)},status:'running',health:'healthy',port:5173,runID:'frontend-run',pid:123};
+  const {promise,resolve}=Promise.withResolvers<{id:string;phase:string}>();
+  vi.mocked(BuildService).mockReturnValue(promise as never);
+  vi.mocked(GetOperation).mockResolvedValue({id:'build-exact',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'} as never);
+  const service={serviceID:'frontend',role:'frontend',previewKind:'static',status:'running',health:'healthy',port:5173,runID:'frontend-run',pid:123,artifact:{path:'/fixture/dist',createdAt:'2025-01-01T00:00:00.000Z'}};
+  const view=render(<View p={{...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+  fireEvent.click(screen.getByRole('button',{name:/Build ·/}));
+  expect(BuildService).toHaveBeenCalledWith('p1','frontend',project.configRevision);
+  view.unmount();
+  const other={...project,projectID:'p2'} as ProjectState;
+  const isolated=render(<View p={{...other,services:[service],config:{...other.config,services:[service]}} as unknown as ProjectState}/>);
+  expect(screen.queryByRole('button',{name:'Cancel build'})).toBeNull();
+  isolated.unmount();
   render(<View p={{...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
-  await act(async()=>{fireEvent.click(screen.getByRole('button',{name:/Build ·/}));});
+  await act(async()=>{ resolve({id:'build-exact',phase:'queued'}); await promise; await Promise.resolve(); });
   expect(screen.getByRole('button',{name:'Cancel build'})).toBeTruthy();
-  await act(async()=>{await vi.advanceTimersByTimeAsync(10_100);});
+  expect(BuildService).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button',{name:'Cancel build'}));
   expect(CancelOperation).toHaveBeenCalledWith('build-exact');
-  vi.mocked(GetOperation).mockResolvedValue({id:'build-exact',status:'failed',phase:'failed',message:'compile error'} as never);
-  await act(async()=>{await vi.advanceTimersByTimeAsync(100);});
+  vi.mocked(GetOperation).mockResolvedValueOnce({id:'build-exact',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'} as never).mockResolvedValueOnce({id:'build-exact',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'failed',phase:'failed',message:'compile error'} as never);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(100); await Promise.resolve();});
+  await act(async()=>{await vi.advanceTimersByTimeAsync(100); await Promise.resolve();});
   expect(screen.getByText(/Static build failed; the previous preview remains active/)).toBeTruthy();
   expect(screen.getByText(/Build ·/)).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Cancel build'})).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+  view.unmount();
+  const fresh=render(<View p={{...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+  expect(screen.queryByRole('button',{name:'Cancel build'})).toBeNull();
+  fresh.unmount();
  } finally { vi.useRealTimers(); }
 });
 

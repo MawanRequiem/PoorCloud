@@ -55,7 +55,7 @@ import {
 } from "../../wailsjs/go/main/App";
 import { useLang } from "../i18n";
 import type { ProjectState } from "../types";
-import { projects, type core } from "../../wailsjs/go/models";
+import { projects, core } from "../../wailsjs/go/models";
 
 interface ProjectDetailProps {
   project: ProjectState;
@@ -68,6 +68,8 @@ interface ProjectDetailProps {
 }
 
 type DetailTab = "overview" | "settings";
+
+const activeBuilds = new Map<string, {serviceID:string;id?:string;phase?:string;previewKind?:string;pending?:Promise<{id:string;phase?:string}>}>();
 
 function ProjectActivity({projectID}: {projectID:string}) {
   const [journal,setJournal] = useState<'events'|'deployments'>();
@@ -107,7 +109,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [buildOperation, setBuildOperation] = useState<{serviceID:string;id:string;phase?:string}>();
   const mounted = useRef(true);
   const operationPollTimer = useRef<number | undefined>(undefined);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearTimeout(operationPollTimer.current); operationPollTimer.current = undefined; }; }, []);
+  const operationPollResolve = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearTimeout(operationPollTimer.current); operationPollTimer.current = undefined; operationPollResolve.current?.(); operationPollResolve.current = undefined; }; }, []);
 
   const isRunning = project.processStatus === "running" || project.status === "running";
   const isPartial = project.processStatus === "partial";
@@ -152,18 +155,58 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const isStarting = project.processStatus === "starting" || project.status === "launching";
   const isStopping = project.processStatus === "stopping";
 
+  useEffect(() => {
+    let active = true;
+    const saved = activeBuilds.get(project.projectID);
+    if (!saved) return;
+    setPreviewAction(saved.serviceID);
+    const restore = async () => {
+      try {
+        const started = saved.pending ? await saved.pending : saved;
+        if (!active) return;
+        const current = activeBuilds.get(project.projectID);
+        if (current !== saved || !started.id) return;
+        const operation = await GetOperation(started.id);
+        if (!active || activeBuilds.get(project.projectID) !== saved) return;
+        if (started.id !== saved.id || operation.id !== started.id || operation.kind !== "service-build" || operation.projectID !== project.projectID || operation.serviceID !== saved.serviceID) {
+          if (activeBuilds.get(project.projectID) === saved) activeBuilds.delete(project.projectID);
+          setPreviewAction(null);
+          return;
+        }
+        if (operation.status !== "running") {
+          if (activeBuilds.get(project.projectID) === saved) activeBuilds.delete(project.projectID);
+          setPreviewAction(null);
+          return;
+        }
+        const known = {...saved,id:started.id,phase:operation.phase};
+        setBuildOperation(known);
+        const finished = await waitForOperation(started.id);
+        if (finished.status === "failed") setServiceError(saved.previewKind === "static"
+          ? `Static build failed; the previous preview remains active. ${finished.message}`
+          : `Command build failed; the service remains stopped and logs are retained. ${finished.message}`);
+        if (active) { if (activeBuilds.get(project.projectID) === saved) activeBuilds.delete(project.projectID); setBuildOperation(undefined); setPreviewAction(null); }
+      } catch {
+        if (active) { if (activeBuilds.get(project.projectID) === saved) activeBuilds.delete(project.projectID); setBuildOperation(undefined); setPreviewAction(null); }
+      }
+    };
+    void restore();
+    return () => { active = false; };
+  }, [project.projectID]);
+
   const waitForOperation = async (operationID: string) => {
     for (;;) {
       const operation = await GetOperation(operationID);
-      if (!mounted.current) return operation;
+      if (!mounted.current || operation.status !== "running") return operation;
       setBuildOperation(current => current?.id === operationID ? {...current,phase:operation.phase} : current);
-      if (operation.status !== "running") return operation;
-      await new Promise<void>(resolve => {
-        operationPollTimer.current = window.setTimeout(() => {
-          operationPollTimer.current = undefined;
-          resolve();
-        }, 100);
-      });
+      const {promise, resolve} = Promise.withResolvers<void>();
+      operationPollResolve.current = resolve;
+      operationPollTimer.current = window.setTimeout(() => {
+        operationPollTimer.current = undefined;
+        operationPollResolve.current = undefined;
+        resolve();
+      }, 100);
+      await promise;
+      if (!mounted.current) return operation;
     }
   };
 
@@ -623,9 +666,22 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                           <button type="button" disabled={!!previewAction || isStopping}
                             className={action}
                             onClick={async () => {
+                              let entry: {serviceID:string;id?:string;phase?:string;previewKind?:string;pending?:Promise<{id:string;phase?:string}>} | undefined;
                               setPreviewAction(service.serviceID); setServiceError("");
                               try {
-                                const operation = await BuildService(project.projectID, service.serviceID, project.configRevision);
+                                entry = activeBuilds.get(project.projectID);
+                                if (!entry) {
+                                  entry = {serviceID:service.serviceID,previewKind};
+                                  const scheduled = entry;
+                                  scheduled.pending = BuildService(project.projectID, service.serviceID, project.configRevision).then(operation => {
+                                    if (activeBuilds.get(project.projectID) === scheduled) { scheduled.id = operation.id; scheduled.phase = operation.phase; }
+                                    return operation;
+                                  });
+                                  activeBuilds.set(project.projectID,scheduled);
+                                }
+                                const operation = entry.pending ? await entry.pending : {id:entry.id!,phase:entry.phase};
+                                if (!mounted.current || activeBuilds.get(project.projectID) !== entry) return;
+                                entry.id = operation.id; entry.phase = operation.phase; entry.pending = undefined;
                                 setBuildOperation({serviceID:service.serviceID,id:operation.id,phase:operation.phase});
                                 const finished = await waitForOperation(operation.id);
                                 if (finished.status === "failed") {
@@ -635,7 +691,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                                 }
                                 onUpdated?.();
                               } catch (error) { setServiceError(String(error)); }
-                              finally { if (mounted.current) { setPreviewAction(null); setBuildOperation(undefined); } }
+                              finally { if (mounted.current) { if (entry && activeBuilds.get(project.projectID) === entry) activeBuilds.delete(project.projectID); setPreviewAction(null); setBuildOperation(undefined); } }
                             }}>
                             {previewAction === service.serviceID ? `Building… ${buildOperation?.phase || ''}` : service.artifact ? `Build · ${new Date(service.artifact.createdAt).toLocaleString()}` : "Build"}
                           </button>
