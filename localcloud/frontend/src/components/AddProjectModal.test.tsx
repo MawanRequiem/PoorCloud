@@ -138,6 +138,18 @@ it('saves a reviewed Compose service without launching', async () => {
     expect(StartApplication).not.toHaveBeenCalled();
 });
 
+it('saves backend route settings without enabling publication', async () => {
+  vi.mocked(ScanApplication).mockResolvedValueOnce(scanner.ApplicationScanResult.createFrom({name:'Backend',rootDir:'/workspace',hasBun:false,services:[scanner.ServiceCandidate.createFrom({serviceID:'api',rootDir:'/workspace',role:'backend',runtime:'node',port:8080,recipe:{id:'node-package',devScript:'dev'},devCommand:{executable:'npm',args:['run','dev']}})]}));
+  render(<LangProvider><AddProjectModal open onComplete={()=>{}} onClose={()=>{}}/></LangProvider>);
+  fireEvent.click(screen.getByRole('button',{name:'Browse folders'}));
+  await screen.findByText('Backend');
+  fireEvent.click(screen.getByRole('button',{name:'Review settings'}));
+  fireEvent.change(await screen.findByLabelText('API prefix'),{target:{value:'/v2'}});
+  fireEvent.click(await screen.findByRole('button',{name:'Save only'}));
+  await waitFor(()=>expect(SaveApplication).toHaveBeenCalledWith('/workspace',expect.objectContaining({
+    backendEndpoint:expect.objectContaining({mode:'local',apiPrefix:'/v2'}),publishing:expect.objectContaining({mode:'off'}),
+  })));
+});
 it('reviews custom build and production argv before launching', async () => {
     render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
     fireEvent.click(screen.getByRole('button',{name:'Browse folders'}));
