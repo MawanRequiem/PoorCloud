@@ -415,7 +415,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
             </label>
             <select id="vercel-selectedConnectionID"
               value={selectedConnectionID}
-                onChange={(e) => { setSelectedConnectionID(e.target.value); setPreparation(null); }}
+                onChange={(e) => { setSelectedConnectionID(e.target.value); invalidateReview(); }}
               className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
             >
               {vercelConnections.map((c) => (
@@ -454,7 +454,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                 type="text"
                 placeholder="prj_..."
                 value={projectID}
-                onChange={(e) => { setProjectID(e.target.value); setPreparation(null); }}
+                onChange={(e) => { setProjectID(e.target.value); invalidateReview(); }}
                 className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               />
             </div>
@@ -466,7 +466,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                 type="text"
                 placeholder="team_..."
                 value={teamID}
-                onChange={(e) => { setTeamID(e.target.value); setPreparation(null); }}
+                onChange={(e) => { setTeamID(e.target.value); invalidateReview(); }}
                 className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               />
             </div>
@@ -518,7 +518,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                   if (next !== "preview" && next !== "production") return;
                   setTarget(next);
                   setAutoSync(false);
-                  setPreparation(null);
+                  invalidateReview();
                 }}
                 className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               >
@@ -533,7 +533,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
               <input id="vercel-envKey"
                 type="text"
                 value={envKey}
-                onChange={(e) => { setEnvKey(e.target.value); setPreparation(null); }}
+                onChange={(e) => { setEnvKey(e.target.value); invalidateReview(); }}
                 className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               />
             </div>
@@ -550,7 +550,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                 aria-label="Preview Git branch"
                 required
                 value={branch}
-                onChange={(e) => { setBranch(e.target.value); setPreparation(null); }}
+                onChange={(e) => { setBranch(e.target.value); invalidateReview(); }}
                 className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               />
             </div>

@@ -129,15 +129,20 @@ it("invalidates a reviewed preparation when auto-deploy consent changes", async 
   expect(screen.queryByRole("button", {name:/approve and deploy/i})).toBeNull();
 });
 
-it("does not restore approval after auto-deploy consent changes during preparation", async () => {
+it.each([
+  ["team", () => fireEvent.change(screen.getByLabelText(/Team ID/), {target:{value:"team_new"}})],
+  ["auto-sync consent", () => fireEvent.click(screen.getByRole("checkbox"))],
+])("does not restore approval after %s changes during preparation", async (_change, changeInputs) => {
   const { promise, resolve } = Promise.withResolvers<vercel.DeploymentPreparation>();
   vi.mocked(PrepareVercelDeployment).mockReturnValue(promise);
   view();
   await screen.findByRole("option", {name:"v"});
   fireEvent.click(screen.getByRole("button", {name:/review deployment/i}));
-  fireEvent.click(screen.getByRole("checkbox"));
+  expect(PrepareVercelDeployment).toHaveBeenCalledWith("local-1", 8);
+  changeInputs();
   await act(async () => resolve(prep));
   expect(screen.queryByRole("button", {name:/approve and deploy/i})).toBeNull();
+  expect(DeployFrontend).not.toHaveBeenCalled();
 });
 
 it("prepares static artifact delivery with the current revision", async () => {
