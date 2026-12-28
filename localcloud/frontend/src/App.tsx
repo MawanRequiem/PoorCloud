@@ -348,7 +348,7 @@ function App() {
         open={oomRecovery !== null}
         memoryLimit={oomRecovery?.memoryLimit || 0}
         onRestart={() => {
-          if (oomRecovery) handleStart(oomRecovery.projectID);
+          if (oomRecovery) void handleStart(oomRecovery.projectID);
           setOomRecovery(null);
         }}
         onChangeSettings={() => {
