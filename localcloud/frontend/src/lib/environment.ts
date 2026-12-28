@@ -1,7 +1,6 @@
 export function formatEnvironment(values?: Record<string, string>) {
   return Object.entries(values ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => `${key}=${value}`).join('\n');
 }
-
 export function parseEnvironment(text: string): Record<string, string> {
   const entries: [string, string][] = [];
   const keys = new Set<string>();
@@ -15,4 +14,29 @@ export function parseEnvironment(text: string): Record<string, string> {
     entries.push([key, line.slice(separator + 1)]);
   }
   return Object.fromEntries(entries);
+}
+
+export type EnvironmentSource = {source: string; values?: Record<string, string>; keys?: string[]};
+export type EnvironmentReviewRow = {key: string; sources: string[]; effectiveSource: string};
+export function reviewEnvironment(sources: EnvironmentSource[], caseInsensitive = false): EnvironmentReviewRow[] {
+  const rows = new Map<string, EnvironmentReviewRow>();
+  for (const {source, values = {}, keys = []} of sources) {
+    for (const key of [...Object.keys(values), ...keys]) {
+      const id = caseInsensitive ? key.toUpperCase() : key;
+      const existing = rows.get(id);
+      if (existing) {
+        existing.sources.push(source);
+        existing.effectiveSource = source;
+      } else rows.set(id, {key, sources: [source], effectiveSource: source});
+    }
+  }
+  return [...rows.values()].sort((a, b) => a.key.localeCompare(b.key));
+}
+
+export function mergeEnvironmentEdits(current: Record<string, string>, text: string, protectedKeys: string[], endpointKeys: string[], authorized: boolean): Record<string, string> {
+  if (!authorized) throw new Error('Environment edits require project settings authorization.');
+  const edits = parseEnvironment(text);
+  const protectedSet = new Set([...protectedKeys, ...endpointKeys].map(key => key.toUpperCase()));
+  for (const key of Object.keys(edits)) if (protectedSet.has(key.toUpperCase())) throw new Error(`${key} is an engine-managed or secret variable and cannot be bulk edited.`);
+  return {...current, ...edits};
 }
