@@ -2,6 +2,7 @@ package projects
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -189,6 +190,156 @@ func TestRemoveProjectRejectsUnknownID(t *testing.T) {
 
 // Projects must survive an app restart: saved on change, removed on delete.
 // Uses injected storage directory; works on Linux and Windows without mutating HOME.
+func TestRemoveProjectRejectsValidUnknownID(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+	if err := RemoveProject("9f893d92-5f69-4f74-8834-f8ae154bd940"); err == nil {
+		t.Fatal("expected unknown project rejection")
+	}
+}
+
+func TestRemoveProjectPendingJournalFlushFailure(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+	id, err := RegisterProject(testScan("pending-journal-failure"), testConfig(3406, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := pendingRemovalPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(journal, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RemoveProject(id); err == nil {
+		t.Fatal("removal ignored pending journal flush failure")
+	}
+	if _, err := SnapshotProject(id); err != nil {
+		t.Fatalf("project unregistered before journal flush: %v", err)
+	}
+}
+
+func TestRetryPendingRemovalMalformedRecord(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+	journal, err := pendingRemovalPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	malformed := []byte(`[{"projectID":"not-a-uuid","artifacts":[]}]`)
+	if err := os.WriteFile(journal, malformed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := retryPendingProjectRemovals(); err == nil {
+		t.Fatal("accepted malformed pending removal record")
+	}
+	got, err := os.ReadFile(journal)
+	if err != nil || string(got) != string(malformed) {
+		t.Fatalf("malformed journal changed: data=%q error=%v", got, err)
+	}
+}
+
+func TestRetryPendingRemovalCleanupFailurePreservesJournalAndProjectChecksum(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+	id := "9f893d92-5f69-4f74-8834-f8ae154bd940"
+	serviceID := "backend"
+	artifactDir, err := buildArtifactDirectory(id, serviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(artifactDir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(artifactDir, []byte("blocks owned cache directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RegisterProject(testScan("checksum-safe-retry"), testConfig(3407, 512)); err != nil {
+		t.Fatal(err)
+	}
+	projectsPath := filepath.Join(dir, "projects.json")
+	projectsBefore, err := os.ReadFile(projectsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := pendingRemovalPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePendingRemovals([]pendingProjectRemoval{{ProjectID: id, Artifacts: []pendingRemovalArtifact{{ServiceID: serviceID, Kind: pendingArtifactStatic}}}}); err != nil {
+		t.Fatal(err)
+	}
+	journalBefore, err := os.ReadFile(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := retryPendingProjectRemovals(); err == nil {
+		t.Fatal("cleanup succeeded despite blocked owned cache directory")
+	}
+	projectsAfter, err := os.ReadFile(projectsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sha256.Sum256(projectsBefore) != sha256.Sum256(projectsAfter) {
+		t.Fatal("failed cleanup changed projects.json checksum")
+	}
+	journalAfter, err := os.ReadFile(journal)
+	if err != nil || string(journalAfter) != string(journalBefore) {
+		t.Fatalf("failed cleanup changed retry journal: data=%q error=%v", journalAfter, err)
+	}
+	if err := os.Remove(artifactDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := retryPendingProjectRemovals(); err != nil {
+		t.Fatalf("retry after removing cleanup blocker: %v", err)
+	}
+}
+
+func TestRetryPendingRemovalRepeatedOwnedCleanup(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+	id := "9f893d92-5f69-4f74-8834-f8ae154bd940"
+	serviceID := "backend"
+	artifactDir, err := goBuildDirectory(id, serviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(artifactDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	owned := filepath.Join(artifactDir, "binary")
+	if err := os.WriteFile(owned, []byte("owned"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePendingRemovals([]pendingProjectRemoval{{ProjectID: id, Artifacts: []pendingRemovalArtifact{{ServiceID: serviceID, Kind: pendingArtifactGoBuild}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := retryPendingProjectRemovals(); err != nil {
+		t.Fatal(err)
+	}
+	if err := retryPendingProjectRemovals(); err != nil {
+		t.Fatalf("repeated cleanup failed: %v", err)
+	}
+	if _, err := os.Stat(owned); !os.IsNotExist(err) {
+		t.Fatalf("owned artifact remains: %v", err)
+	}
+	if ids, err := pendingProjectRemovals(); err != nil || len(ids) != 0 {
+		t.Fatalf("pending removals = %v, error = %v", ids, err)
+	}
+}
+
 func TestPendingRemovalRetriesOwnedArtifactAfterRestart(t *testing.T) {
 	dir := t.TempDir()
 	ResetForTesting(dir)

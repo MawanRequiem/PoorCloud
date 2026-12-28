@@ -1174,21 +1174,17 @@ func RemoveProject(projectID string) error {
 		}
 		// Admission remains held through unregister and cleanup.
 		artifacts := pendingRemovalArtifacts(p)
-		artifactDirectories := make(map[string]string, len(p.Builds))
-		goBuildDirectories := make(map[string]string, len(p.Builds))
 		for serviceID, build := range p.Builds {
 			if build.ArtifactID != "" {
-				directory, err := buildArtifactDirectory(projectID, serviceID)
+				_, err := buildArtifactDirectory(projectID, serviceID)
 				if err != nil {
 					return fmt.Errorf("preflight static artifact cache for %s: %w", serviceID, err)
 				}
-				artifactDirectories[serviceID] = directory
 			}
-			directory, err := goBuildDirectory(projectID, serviceID)
+			_, err := goBuildDirectory(projectID, serviceID)
 			if err != nil {
 				return fmt.Errorf("preflight Go build artifacts for %s: %w", serviceID, err)
 			}
-			goBuildDirectories[serviceID] = directory
 		}
 		if err := recordPendingProjectRemoval(projectID, artifacts); err != nil {
 			return fmt.Errorf("record project cleanup before unregister: %w", err)
@@ -1198,16 +1194,6 @@ func RemoveProject(projectID string) error {
 				return errors.Join(err, clearErr)
 			}
 			return err
-		}
-		for serviceID, directory := range artifactDirectories {
-			if err := process.RemoveStaticArtifactCache(directory); err != nil {
-				return fmt.Errorf("project unregistered; retry static artifact cleanup for %s: %w", serviceID, err)
-			}
-		}
-		for serviceID, directory := range goBuildDirectories {
-			if err := os.RemoveAll(directory); err != nil {
-				return fmt.Errorf("project unregistered; retry Go build artifact cleanup for %s: %w", serviceID, err)
-			}
 		}
 	} else if _, lookupErr := GetProject(projectID); lookupErr == nil {
 		return err
