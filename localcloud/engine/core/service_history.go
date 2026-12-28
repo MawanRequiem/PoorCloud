@@ -57,23 +57,10 @@ func RecordServiceSample(project, service, run string, at time.Time, cpu *float6
 }
 
 func LoadServiceHistory(project, service string) ([]ServiceDayRollup, error) {
-	dir, err := serviceHistoryDir(project, service)
+	samples, now, err := loadServiceSamples(project, service)
 	if err != nil {
 		return nil, err
 	}
-	serviceHistoryMu.Lock()
-	defer serviceHistoryMu.Unlock()
-	now := time.Now()
-	var samples []serviceSample
-	if err := readDailyHistoryBounded(dir, now, maxServiceDayBytes, maxServiceHistoryObservations, func(line []byte) {
-		var sample serviceSample
-		if json.Unmarshal(line, &sample) == nil && sample.Timestamp > 0 && sample.Run != "" {
-			samples = append(samples, sample)
-		}
-	}); err != nil {
-		return nil, err
-	}
-	sort.SliceStable(samples, func(i, j int) bool { return samples[i].Timestamp < samples[j].Timestamp })
 	var days [7]ServiceDayRollup
 	walkHistoryIntervals(len(samples), now.UnixMilli(), 2*time.Minute, func(i int) (int64, int64) {
 		if samples[i-1].Run != samples[i].Run {
@@ -100,6 +87,28 @@ func LoadServiceHistory(project, service string) ([]ServiceDayRollup, error) {
 	return result, nil
 }
 
+func loadServiceSamples(project, service string) ([]serviceSample, time.Time, error) {
+	dir, err := serviceHistoryDir(project, service)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	now := time.Now()
+	var samples []serviceSample
+	serviceHistoryMu.Lock()
+	err = readDailyHistoryBounded(dir, now, maxServiceDayBytes, maxServiceHistoryObservations, func(line []byte) {
+		var sample serviceSample
+		if json.Unmarshal(line, &sample) == nil && sample.Timestamp > 0 && sample.Run != "" {
+			samples = append(samples, sample)
+		}
+	})
+	serviceHistoryMu.Unlock()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	sort.SliceStable(samples, func(i, j int) bool { return samples[i].Timestamp < samples[j].Timestamp })
+	return samples, now, nil
+}
+
 // ServiceHistoryWindow holds fixed-duration buckets. Empty metric coverage marks
 // unavailable readings; the first bucket may begin at a partial interval.
 type ServiceHistoryBucket struct {
@@ -115,23 +124,10 @@ type ServiceHistory struct {
 }
 
 func LoadServiceHistoryWindows(project, service string) (ServiceHistory, error) {
-	dir, err := serviceHistoryDir(project, service)
+	samples, now, err := loadServiceSamples(project, service)
 	if err != nil {
 		return ServiceHistory{}, err
 	}
-	serviceHistoryMu.Lock()
-	defer serviceHistoryMu.Unlock()
-	now := time.Now()
-	var samples []serviceSample
-	if err := readDailyHistoryBounded(dir, now, maxServiceDayBytes, maxServiceHistoryObservations, func(line []byte) {
-		var sample serviceSample
-		if json.Unmarshal(line, &sample) == nil && sample.Timestamp > 0 && sample.Run != "" {
-			samples = append(samples, sample)
-		}
-	}); err != nil {
-		return ServiceHistory{}, err
-	}
-	sort.SliceStable(samples, func(i, j int) bool { return samples[i].Timestamp < samples[j].Timestamp })
 	return rollupOrderedServiceSamples(samples, now.UnixMilli()), nil
 }
 
