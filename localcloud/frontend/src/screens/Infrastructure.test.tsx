@@ -1,15 +1,15 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { CancelOperation, DiscardDockerReview, GetOperation, PickDockerBuild, ReviewDockerTransfer, StartDockerOperation, ListDockerInfrastructure, ReadDockerContainerDetails } from '../../wailsjs/go/main/App';
+import { CancelOperation, DiscardDockerReview, GetOperation, PickDockerBuild, ReviewDockerTransfer, ReviewDockerCreate, StartDockerOperation, ListDockerInfrastructure, ReadDockerContainerDetails } from '../../wailsjs/go/main/App';
 import { Infrastructure } from './Infrastructure';
-import { main, operations } from '../../wailsjs/go/models';
+import { main, operations, projects } from '../../wailsjs/go/models';
 
 vi.mock('../../wailsjs/go/main/App', () => ({
   ListDockerInfrastructure: vi.fn(async () => ({objects:[],composeAvailable:true})),
   DockerContainerAction: vi.fn(), DockerResourceAction: vi.fn(), SetDockerLink: vi.fn(),
   ReadDockerContainerDetails: vi.fn(),
   PickDockerBuild: vi.fn(async () => ({id:'build-review', kind:'build', image:'fixture:local', context:'/workspace', dockerfile:'/workspace/Dockerfile', dockerfileSHA256:'reviewed-digest', daemon:'local-daemon'})),
-  ReviewDockerTransfer: vi.fn(async (kind: string, image: string) => ({id:`${kind}-review`,kind,image,daemon:'local-daemon',previousImage:'sha256:previous'})),
+  ReviewDockerTransfer: vi.fn(async (kind: string, image: string) => ({id:`${kind}-review`,kind,image,registry:'ghcr.io',daemon:'local-daemon',previousImage:'sha256:previous'})),
   ReviewDockerCreate: vi.fn(), StartDockerOperation: vi.fn(async () => ({id:'docker-operation',kind:'docker-build',status:'running'})),
   GetOperation: vi.fn(async () => ({id:'docker-operation',kind:'docker-build',status:'running'})),
   CancelOperation: vi.fn(async () => {}),
@@ -28,7 +28,7 @@ it('loads read-only details on demand for the selected external container', asyn
   const object = {id:'a'.repeat(64),name:'fixture',kind:'container',daemon:'local',status:'running',linkedProjects:1,owned:false};
   vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[object],composeAvailable:true}));
   render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()}/>);
-  vi.mocked(ReadDockerContainerDetails).mockResolvedValueOnce(snapshot);
+  vi.mocked(ReadDockerContainerDetails).mockResolvedValueOnce(projects.DockerContainerDetails.createFrom(snapshot));
   expect(ReadDockerContainerDetails).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole('button',{name:'Details: fixture'}));
   expect(await screen.findByText('fixture output')).toBeTruthy();
@@ -39,7 +39,7 @@ it('loads read-only details on demand for the selected external container', asyn
   expect(ReadDockerContainerDetails).toHaveBeenCalledWith(object);
   fireEvent.click(screen.getByRole('button',{name:'Close container details'}));
   expect(screen.queryByText('fixture output')).toBeNull();
-  vi.mocked(ReadDockerContainerDetails).mockResolvedValueOnce({...snapshot,statsAvailable:false,logsUnavailable:true});
+  vi.mocked(ReadDockerContainerDetails).mockResolvedValueOnce(projects.DockerContainerDetails.createFrom({...snapshot,statsAvailable:false,logsUnavailable:true}));
   fireEvent.click(screen.getByRole('button',{name:'Details: fixture'}));
   expect(await screen.findByText('Logs unavailable')).toBeTruthy();
   expect(screen.getAllByText('Unavailable')).toHaveLength(2);
@@ -54,6 +54,8 @@ it('requires a separate confirmation of native build context and Dockerfile', as
   fireEvent.click(screen.getByRole('button',{name:'Select build files'}));
   expect(await screen.findByText('/workspace/Dockerfile')).toBeTruthy();
   expect(screen.getByText('/workspace')).toBeTruthy();
+  expect(screen.queryByText(/memory limit|cpu limit|cores/)).toBeNull();
+  expect(screen.getByText(/Only build trusted Dockerfiles/)).toBeTruthy();
   expect(PickDockerBuild).toHaveBeenCalledWith('fixture:local');
   expect(StartDockerOperation).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button',{name:'Cancel review'}));
@@ -83,6 +85,21 @@ it('warns about replacing a local tag and polls a confirmed pull', async () => {
   expect(await screen.findByText('Docker operation completed.')).toBeTruthy();
 });
 
+it('discloses persistent volume creation without implying permissions', async () => {
+  vi.mocked(ReviewDockerCreate).mockResolvedValueOnce(projects.DockerActionReview.createFrom({id:'volume-review',kind:'volume',name:'fixture-data',daemon:'local-daemon'}));
+  render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()}/>);
+  const name = await screen.findByLabelText('Name');
+  await waitFor(()=>expect((name as HTMLInputElement).disabled).toBe(false));
+  fireEvent.change(name,{target:{value:'fixture-data'}});
+  fireEvent.click(screen.getByRole('button',{name:'Review creation'}));
+  const review = await screen.findByLabelText('Docker action review');
+  expect(within(review).getByText(/empty local-driver persistent volume/)).toBeTruthy();
+  expect(within(review).getByText(/Creation is not reversible through this review/)).toBeTruthy();
+  expect(within(review).getByText(/Volume removal is unsupported/)).toBeTruthy();
+  expect(within(review).queryByText(/permission|access mode|read.only/)).toBeNull();
+  expect(StartDockerOperation).not.toHaveBeenCalled();
+});
+
 it('discloses registry publication before uploading the reviewed local tag', async () => {
   vi.mocked(GetOperation).mockResolvedValue(new operations.OperationState({id:'docker-operation',kind:'docker-push',status:'succeeded'}));
   render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()}/>);
@@ -93,6 +110,7 @@ it('discloses registry publication before uploading the reviewed local tag', asy
   fireEvent.click(push);
   expect(await screen.findByText(/contents may become public/)).toBeTruthy();
   expect(screen.getByText('ghcr.io/team/fixture:local')).toBeTruthy();
+  expect(screen.getByText('ghcr.io')).toBeTruthy();
   expect(StartDockerOperation).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button',{name:'Confirm push'}));
   await waitFor(()=>expect(StartDockerOperation).toHaveBeenCalledWith('push-review'));

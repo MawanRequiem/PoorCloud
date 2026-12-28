@@ -3,6 +3,7 @@ import { CancelOperation, DiscardDockerReview, DockerContainerAction, DockerReso
 import type { ProjectState } from '../types';
 import type { main, projects } from '../../wailsjs/go/models';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { DockerActionReview } from '../components/DockerActionReview';
 
 const operationKey = 'poorcloud.infrastructure.operation';
 
@@ -138,22 +139,7 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
         <label className="flex min-w-0 flex-1 items-center gap-2">Name<input className="panel-input min-w-0 flex-1" value={resourceName} disabled={blocked} onChange={e=>setResourceName(e.target.value)}/></label>
         <button className="panel-button" disabled={blocked||!inventory||!resourceName.trim()} onClick={()=>void reviewAction('create')}>Review creation</button>
       </div>
-      {review&&<div className="space-y-3 border-t border-line pt-3 [overflow-wrap:anywhere]" aria-label="Docker action review">
-        <h3 className="font-semibold">Review {review.image ? review.kind : `new ${review.kind}`}</h3>
-        <dl className="grid gap-1 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-x-4">
-          <dt className="text-muted">Local daemon</dt><dd className="font-mono">{review.daemon}</dd>
-          <dt className="text-muted">{review.image?'Image reference':'Name'}</dt><dd>{review.image||review.name}</dd>
-          {review.kind==='build'&&<><dt className="text-muted">Build context</dt><dd>{review.context}</dd><dt className="text-muted">Dockerfile</dt><dd>{review.dockerfile}</dd><dt className="text-muted">Dockerfile SHA-256</dt><dd className="font-mono">{review.dockerfileSHA256}</dd></>}
-          {review.previousImage&&<><dt className="text-muted">Current tag identity</dt><dd className="font-mono">{review.previousImage}</dd></>}
-        </dl>
-        {review.previousImage&&review.kind!=='push'&&<p className="text-warn-fg">This can replace an existing local image tag. Other applications may use this tag.</p>}
-        {review.kind==='build'&&<p className="text-warn-fg">Only build trusted Dockerfiles. Docker sends the selected live context to the local daemon, executes build instructions and may access the network. Use the context-root .dockerignore to exclude secrets and unrelated files; Dockerfile-specific ignore files are not used here.</p>}
-        {review.kind==='pull'&&<p className="text-muted">Docker will download the selected image from its registry to the reviewed local daemon.</p>}
-        {review.kind==='push'&&<p className="text-warn-fg">Docker will upload this image to the named registry. Its contents may become public or replace a remote tag.</p>}
-        {review.kind==='volume'&&<p className="text-muted">Creates an empty persistent volume; no container is started.</p>}
-        {review.kind==='network'&&<p className="text-muted">Creates a Docker bridge network; no container is attached.</p>}
-        <div className="flex flex-wrap gap-2"><button className="panel-button" disabled={busy} onClick={()=>void cancelReview()}>Cancel review</button><button className="rounded-lg bg-accent px-4 py-2 font-semibold text-on-accent disabled:opacity-50" disabled={busy} onClick={()=>void confirmAction()}>Confirm {review.image?review.kind:`create ${review.kind}`}</button></div>
-      </div>}
+      {review&&<DockerActionReview review={review} busy={busy} onCancel={()=>void cancelReview()} onConfirm={()=>void confirmAction()}/>}
       {operationID&&<div className="flex flex-wrap items-center gap-3 border-t border-line pt-3" role="status"><div className="flex-1"><p>{canceling?'Canceling Docker operation…':'Docker operation running…'}</p><p className="text-muted">Build and registry output is private. Cancellation may leave downloaded layers or build cache; check inventory for the outcome.</p></div><button className="panel-button" disabled={canceling} onClick={()=>void cancelOperation()}>Cancel operation</button></div>}
       {message&&<p role="status" className="text-muted">{message}</p>}
     </section>
