@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 )
 
-const maxServiceDayBytes = 256 << 10
+const maxServiceDayBytes = 16 << 20
+const maxServiceHistoryObservations = 7 * 24 * 60 * 60
 
 var serviceHistoryMu sync.Mutex
 
@@ -55,20 +57,8 @@ func RecordServiceSample(project, service, run string, at time.Time, cpu *float6
 }
 
 func LoadServiceHistory(project, service string) ([]ServiceDayRollup, error) {
-	dir, err := serviceHistoryDir(project, service)
+	samples, now, err := loadServiceSamples(project, service)
 	if err != nil {
-		return nil, err
-	}
-	serviceHistoryMu.Lock()
-	defer serviceHistoryMu.Unlock()
-	now := time.Now()
-	var samples []serviceSample
-	if err := readDailyHistory(dir, now, maxServiceDayBytes, func(line []byte) {
-		var sample serviceSample
-		if json.Unmarshal(line, &sample) == nil && sample.Timestamp > 0 && sample.Run != "" {
-			samples = append(samples, sample)
-		}
-	}); err != nil {
 		return nil, err
 	}
 	var days [7]ServiceDayRollup
@@ -95,4 +85,100 @@ func LoadServiceHistory(project, service string) ([]ServiceDayRollup, error) {
 		}
 	}
 	return result, nil
+}
+
+func loadServiceSamples(project, service string) ([]serviceSample, time.Time, error) {
+	dir, err := serviceHistoryDir(project, service)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	now := time.Now()
+	var samples []serviceSample
+	serviceHistoryMu.Lock()
+	err = readDailyHistoryBounded(dir, now, maxServiceDayBytes, maxServiceHistoryObservations, func(line []byte) {
+		var sample serviceSample
+		if json.Unmarshal(line, &sample) == nil && sample.Timestamp > 0 && sample.Run != "" {
+			samples = append(samples, sample)
+		}
+	})
+	serviceHistoryMu.Unlock()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	sort.SliceStable(samples, func(i, j int) bool { return samples[i].Timestamp < samples[j].Timestamp })
+	return samples, now, nil
+}
+
+// ServiceHistoryWindow holds fixed-duration buckets. Empty metric coverage marks
+// unavailable readings; the first bucket may begin at a partial interval.
+type ServiceHistoryBucket struct {
+	StartMS int64        `json:"startMS"`
+	CPU     MetricRollup `json:"cpu"`
+	Memory  MetricRollup `json:"memory"`
+}
+type ServiceHistory struct {
+	FiveMinutes     []ServiceHistoryBucket `json:"fiveMinutes"`
+	OneHour         []ServiceHistoryBucket `json:"oneHour"`
+	TwentyFourHours []ServiceHistoryBucket `json:"twentyFourHours"`
+	SevenDays       []ServiceHistoryBucket `json:"sevenDays"`
+}
+
+func LoadServiceHistoryWindows(project, service string) (ServiceHistory, error) {
+	samples, now, err := loadServiceSamples(project, service)
+	if err != nil {
+		return ServiceHistory{}, err
+	}
+	return rollupOrderedServiceSamples(samples, now.UnixMilli()), nil
+}
+
+func RollupServiceSamples(samples []serviceSample, nowMS int64) ServiceHistory {
+	ordered := append([]serviceSample(nil), samples...)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Timestamp < ordered[j].Timestamp })
+	return rollupOrderedServiceSamples(ordered, nowMS)
+}
+
+func rollupOrderedServiceSamples(ordered []serviceSample, nowMS int64) ServiceHistory {
+	var history ServiceHistory
+	history.FiveMinutes = rollupServiceWindow(ordered, nowMS, time.Minute*5, time.Second)
+	history.OneHour = rollupServiceWindow(ordered, nowMS, time.Hour, 10*time.Second)
+	history.TwentyFourHours = rollupServiceWindow(ordered, nowMS, 24*time.Hour, time.Minute)
+	history.SevenDays = rollupServiceWindow(ordered, nowMS, 7*24*time.Hour, 5*time.Minute)
+	return history
+}
+
+func rollupServiceWindow(samples []serviceSample, nowMS int64, span, resolution time.Duration) []ServiceHistoryBucket {
+
+	spanMS, stepMS := span.Milliseconds(), resolution.Milliseconds()
+	count := int(spanMS / stepMS)
+	out := make([]ServiceHistoryBucket, count)
+	start := nowMS - spanMS
+	for i := range out {
+		out[i].StartMS = start + int64(i)*stepMS
+	}
+	for i := 1; i < len(samples); i++ {
+		prev, next := samples[i-1], samples[i]
+		delta := next.Timestamp - prev.Timestamp
+		if prev.Run != next.Run || !validServiceSampleInterval(delta) {
+			continue
+		}
+		lo := max(prev.Timestamp, start)
+		hi := min(next.Timestamp, nowMS)
+		for at := lo; at < hi; {
+			idx := int((at - start) / stepMS)
+			if idx < 0 || idx >= len(out) {
+				break
+			}
+			end := min(hi, start+int64(idx+1)*stepMS)
+			if prev.CPU != nil {
+				out[idx].CPU.add(*prev.CPU, end-at)
+			}
+			out[idx].Memory.add(float64(prev.Memory), end-at)
+			at = end
+		}
+	}
+	return out
+}
+
+func validServiceSampleInterval(delta int64) bool {
+	return delta >= 800 && delta <= 1200 || delta >= 4000 && delta <= 6000 || delta >= 48000 && delta <= 72000
 }
