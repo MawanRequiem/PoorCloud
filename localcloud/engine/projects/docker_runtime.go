@@ -524,13 +524,13 @@ func watchDockerRun(projectID, appRunID string, run *managedService, d *dockerRu
 		if err == nil && state.State.Running {
 			if time.Since(lastSample) >= 5*time.Second {
 				lastSample = time.Now()
-				if ram, cpu, ok := d.resourceSample(run.ctx); ok && recordManagedResource(projectID, appRunID, run, ram, cpu) {
+				if ram, cpu, ok := d.resourceSample(run.ctx); ok && recordManagedResource(projectID, appRunID, run, ram, cpu, true) {
 					now := time.Now()
 					if !now.Before(nextHistorySample) {
 						nextHistorySample = now.Add(time.Minute)
 						_ = core.RecordServiceSample(projectID, run.config.ServiceID, run.runID, now, &cpu, ram)
 					}
-					cb.OnResource(projectID, run.config.ServiceID, ram, cpu, now.UnixMilli())
+					cb.OnResource(projectID, run.config.ServiceID, appRunID, run.runID, ram, cpu, now.UnixMilli())
 				}
 			}
 			continue

@@ -18,6 +18,23 @@ import (
 	"localcloud/engine/scanner"
 )
 
+func TestResourceUsagePayloadPreservesMeasuredZeroAndAvailability(t *testing.T) {
+	payload := resourceUsagePayload("project", "run", "service-run", 0, 0, 42, false)
+	if payload["runID"] != "run" || payload["serviceRunID"] != "service-run" || payload["ramMB"] != int64(0) || payload["ramAvailable"] != true || payload["cpuPercent"] != float64(0) || payload["cpuAvailable"] != false || payload["timestamp"] != int64(42) {
+		t.Fatalf("resource payload = %#v", payload)
+	}
+}
+
+func TestResourceUsageSnapshotRejectsReplacementRun(t *testing.T) {
+	p := &projects.Project{RunID: "replacement", RamMB: 900, CpuPercent: 80, RamAvailable: true, CpuAvailable: true}
+	if _, ok := resourceUsageSnapshot(p, "captured", "service-run"); ok {
+		t.Fatal("accepted metrics from a replacement run")
+	}
+	payload, ok := resourceUsageSnapshot(p, "replacement", "service-run")
+	if !ok || payload["runID"] != "replacement" || payload["serviceRunID"] != "service-run" {
+		t.Fatalf("snapshot payload = %#v, accepted=%v", payload, ok)
+	}
+}
 func TestR04WailsBuildPreviewAdapterHelper(t *testing.T) {
 	if os.Getenv("POORCLOUD_R04_WAILS_BUILD") != "1" {
 		return

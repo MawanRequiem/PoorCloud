@@ -86,8 +86,8 @@ func TestDockerOwnedServiceLifecycleNative(t *testing.T) {
 	cfg.CPUCores = 0.5
 	id := r04Register(t, ProjectConfig{Run: processRunConfig(root), Services: []ServiceConfig{cfg}})
 	measured := make(chan int64, 1)
-	if err := StartApplication(id, ApplicationCallbacks{OnResource: func(project, service string, ram int64, cpu float64, timestamp int64) {
-		if project == id && service == cfg.ServiceID && cpu >= 0 && timestamp > 0 {
+	if err := StartApplication(id, ApplicationCallbacks{OnResource: func(project, service, appRunID, serviceRunID string, ram int64, cpu float64, timestamp int64) {
+		if project == id && service == cfg.ServiceID && appRunID != "" && serviceRunID != "" && ram >= 0 && cpu >= 0 && timestamp > 0 {
 			select {
 			case measured <- ram:
 			default:

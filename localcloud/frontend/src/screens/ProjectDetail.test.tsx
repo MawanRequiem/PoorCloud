@@ -19,7 +19,7 @@ vi.mock('../../wailsjs/go/main/App',()=>({
  ListRuntimeCatalog:vi.fn(async()=>[{catalogEntry:{id:'node-20',product:'node',version:'20.18.0'},available:true,installed:true}]),
 }));
 vi.mock('../../wailsjs/runtime/runtime',()=>({BrowserOpenURL:vi.fn()}));
-vi.mock('../components/ResourceChart',()=>({ResourceChart:()=>null}));
+vi.mock('../components/ResourceChart',()=>({ResourceChart:(props:Record<string,unknown>)=><output data-testid={`chart-${props.type}`} data-limit={props.limit} data-limits-status={props.limitsStatus} /> }));
 vi.mock('../components/LogTerminal',()=>({LogTerminal:()=>null}));
 vi.mock('../components/FrontendConnection',()=>({FrontendConnection:()=>null}));
 const project={projectID:'p1',revision:1,configRevision:1,name:'Fixture',framework:'vite',status:'stopped',processStatus:'stopped',projectPath:'/fixture',port:5173,scriptName:'dev',runtime:'node',memoryLimitMB:512,cpuCores:1,config:{run:{framework:'vite'},publishing:{mode:'off'},health:{path:'/',expectedStatus:200,startupSeconds:45}}} as unknown as ProjectState;
@@ -38,6 +38,24 @@ it('refreshes the project list before leaving after removal', async () => {
  expect(onBack).toHaveBeenCalledTimes(1);
  expect(onUpdated.mock.invocationCallOrder[0]).toBeLessThan(onBack.mock.invocationCallOrder[0]);
  vi.unstubAllGlobals();
+});
+
+it('uses native service totals for chart caps and displays enforcement status', () => {
+ const services = [
+  {serviceID:'web',runtimeKind:'native',memoryMB:1536,cpuCores:1.5},
+  {serviceID:'api',runtimeKind:'native',memoryMB:512,cpuCores:0.25},
+ ];
+ render(<View p={{...project,runID:'app-run',status:'running',processStatus:'running',limitsStatus:'partial',config:{...project.config,services,dockerLinks:[{daemon:'local',containerID:'linked',name:'linked'}]}} as unknown as ProjectState} />);
+ expect(screen.getByTestId('chart-ram').getAttribute('data-limit')).toBe('2048');
+ expect(screen.getByTestId('chart-cpu').getAttribute('data-limit')).toBe('175');
+ expect(screen.getByTestId('chart-ram').getAttribute('data-limits-status')).toBe('partial');
+ expect(screen.getByTestId('chart-cpu').getAttribute('data-limits-status')).toBe('partial');
+});
+
+it('retains legacy chart caps without a service pair', () => {
+ render(<View p={{...project,runID:'app-run',status:'running',processStatus:'running',memoryLimitMB:640,cpuCores:1.5,config:{...project.config,services:undefined}} as unknown as ProjectState} />);
+ expect(screen.getByTestId('chart-ram').getAttribute('data-limit')).toBe('640');
+ expect(screen.getByTestId('chart-cpu').getAttribute('data-limit')).toBe('150');
 });
 
 it('requires a file review before retrying an interrupted environment update',async()=>{
@@ -68,7 +86,7 @@ it('preserves service topology and backend delivery settings when saving',async(
  const config={...project.config,services:[{serviceID:'frontend',role:'frontend'},{serviceID:'backend',role:'backend'}],backendEndpoint:{mode:'local',apiPrefix:'/api'},vercelDelivery:{mode:'git'}};
  render(<View p={{...project,config} as unknown as ProjectState}/>);
  fireEvent.click(screen.getByRole('button',{name:'Settings'}));
- expect((screen.getAllByRole('spinbutton')[0] as HTMLInputElement).disabled).toBe(true);
+ expect((screen.getByLabelText('Port') as HTMLInputElement).disabled).toBe(true);
  const publishing=screen.getByRole('combobox',{name:'Access type'}) as HTMLSelectElement;
  expect(publishing.value).toBe('off');
  fireEvent.change(publishing,{target:{value:'temporary'}});
@@ -79,6 +97,32 @@ it('preserves service topology and backend delivery settings when saving',async(
  expect(saved.backendEndpoint).toEqual(config.backendEndpoint);
  expect(saved.vercelDelivery).toEqual(config.vercelDelivery);
  expect(saved.run).toEqual(config.run);
+});
+
+it('updates Docker service limits without inventing a development command', async () => {
+ const docker = {serviceID:'api',role:'backend',runtime:'docker',runtimeKind:'docker',port:8080,memoryMB:512,cpuCores:1,health:{path:'/ready',expectedStatus:200,startupSeconds:45},docker:{image:'api:latest',writableMountSubpaths:['/data'],reviewFingerprint:'fingerprint'}};
+ const sibling = {serviceID:'web',role:'frontend',runtime:'node',runtimeKind:'native',port:5173,memoryMB:384,cpuCores:0.5,health:{path:'/',expectedStatus:200,startupSeconds:30},devCommand:{executable:'npm',args:['run','dev']}};
+ render(<View p={{...project,config:{...project.config,services:[docker,sibling]}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.change(screen.getByLabelText('api RAM limit (MB)'),{target:{value:'768'}});
+ expect(screen.queryByLabelText('api development command executable')).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalledWith('p1',expect.objectContaining({services:[{...docker,memoryMB:768},sibling]}),1));
+});
+
+it('edits paired service ports, limits, health, and structured commands independently', async () => {
+ const backend = {serviceID:'api',role:'backend',runtime:'go',runtimeKind:'native',port:8080,memoryMB:512,cpuCores:1,health:{path:'/api/ready',expectedStatus:200,startupSeconds:45},devCommand:{executable:'go',args:['run','.']}};
+ const frontend = {serviceID:'web',role:'frontend',runtime:'node',runtimeKind:'native',port:5173,memoryMB:384,cpuCores:0.5,health:{path:'/',expectedStatus:200,startupSeconds:30},recipe:{id:'node-package',devScript:'dev'}};
+ render(<View p={{...project,config:{...project.config,services:[backend,frontend]}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.change(screen.getByLabelText('api port'),{target:{value:'8081'}});
+ fireEvent.change(screen.getByLabelText('api RAM limit (MB)'),{target:{value:'768'}});
+ fireEvent.change(screen.getByLabelText('api health path'),{target:{value:'/ready'}});
+ fireEvent.change(screen.getByLabelText('api development command arguments'),{target:{value:'run .\n--tags=dev'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalledWith('p1',expect.objectContaining({services:[
+  {...backend,port:8081,memoryMB:768,health:{...backend.health,path:'/ready'},devCommand:{executable:'go',args:['run .','--tags=dev']}},frontend,
+ ]}),1));
 });
 
 it('saves a production mode change without changing the sibling or publishing target', async () => {
@@ -140,10 +184,66 @@ it('shows overridden environment sources without exposing credential references'
  expect(screen.queryByText(/vault:opaque/)).toBeNull();
 });
 
+it('blocks protected direct environment edits but allows ordinary service variables', async () => {
+ const config = {...project.config,environment:{APP_MODE:'stable'},secretRefs:{TOKEN:'vault:project-private'},backendEndpoint:{mode:'local',apiPrefix:'/api',bindings:[{serviceID:'web',envKey:'API_URL'}]},services:[{serviceID:'web',role:'frontend',envBindings:{TOKEN:'vault-value',API_URL:'https://api.example',MODE:'old'},secretRefs:{TOKEN:'vault:private'}}]};
+ render(<View p={{...project,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ const projectVariables = screen.getByLabelText('Project variables (NAME=value)');
+ fireEvent.change(projectVariables,{target:{value:'API_URL=https://attacker.test\nTOKEN=changed'}});
+fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+expect((await screen.findByRole('alert')).textContent).toMatch(/engine-managed or secret/i);
+expect((projectVariables as HTMLTextAreaElement).value).toBe('API_URL=https://attacker.test\nTOKEN=changed');
+ expect(UpdateProjectSettings).not.toHaveBeenCalled();
+ fireEvent.change(projectVariables,{target:{value:'APP_MODE=stable'}});
+ const serviceVariables = screen.getByLabelText('web overrides (NAME=value)');
+ fireEvent.change(serviceVariables,{target:{value:'TOKEN=changed\napi_url=https://attacker.test\nMODE=new'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ expect((await screen.findByRole('alert')).textContent).toMatch(/engine-managed or secret/i);
+ expect(UpdateProjectSettings).not.toHaveBeenCalled();
+ fireEvent.change(serviceVariables,{target:{value:'TOKEN=vault-value\nAPI_URL=https://api.example\nMODE=new'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalled());
+ expect(vi.mocked(UpdateProjectSettings).mock.calls[0][1].services?.find(service=>service.serviceID==='web')?.envBindings).toEqual({TOKEN:'vault-value',API_URL:'https://api.example',MODE:'new'});
+});
+it('preserves credential references when applying service environment overrides', async () => {
+ const service = {serviceID:'api',role:'backend',envBindings:{MODE:'old'},secretRefs:{TOKEN:'vault:private'}};
+ render(<View p={{...project,config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.click(screen.getByRole('button',{name:'Review api variable sources'}));
+ fireEvent.change(await screen.findByLabelText('Bulk non-secret edits (NAME=value)'),{target:{value:'MODE=new'}});
+ fireEvent.click(screen.getByRole('button',{name:'Apply environment edits'}));
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalled());
+ expect(vi.mocked(UpdateProjectSettings).mock.calls[0][1].services).toEqual([{...service,inheritEnvironment:false,envBindings:{MODE:'new'},secretRefs:{TOKEN:'vault:private'}}]);
+});
+
+it('treats endpoint key casing as a Windows collision in the environment review', async () => {
+ const config = {...project.config,backendEndpoint:{mode:'local',apiPrefix:'/api',bindings:[{serviceID:'web',envKey:'API_URL'}]},services:[{serviceID:'web',role:'frontend',envBindings:{api_url:'stale'}}]};
+ render(<View p={{...project,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.click(screen.getByRole('checkbox',{name:'Inherit global and project variables'}));
+ fireEvent.click(screen.getByRole('button',{name:'Review web variable sources'}));
+ expect(await screen.findByText(/Environment edits require settings authorization\./)).toBeTruthy();
+ fireEvent.change(await screen.findByLabelText('Bulk non-secret edits (NAME=value)'),{target:{value:'api_url=https://attacker.test'}});
+ fireEvent.click(screen.getByRole('button',{name:'Apply environment edits'}));
+ expect((await screen.findByRole('alert')).textContent).toMatch(/engine-managed/i);
+});
+
+it('does not apply environment edits when settings authorization is unavailable', async () => {
+ const services = [{serviceID:'api',role:'backend',envBindings:{MODE:'old'}}];
+ render(<View p={{...project,status:'running',processStatus:'running',services,config:{...project.config,services}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.click(screen.getByRole('button',{name:'Review api variable sources'}));
+ const edits = await screen.findByLabelText('Bulk non-secret edits (NAME=value)');
+ expect((edits as HTMLTextAreaElement).disabled).toBe(true);
+ expect(screen.getByRole('button',{name:'Apply environment edits'}).hasAttribute('disabled')).toBe(true);
+ expect(UpdateProjectSettings).not.toHaveBeenCalled();
+});
+
 it('locks settings while a paired application is partially running',()=>{
  render(<View p={{...project,status:'error',processStatus:'partial'}}/>);
  fireEvent.click(screen.getByRole('button',{name:'Settings'}));
- expect((screen.getAllByRole('spinbutton')[0] as HTMLInputElement).disabled).toBe(true);
+ expect((screen.getByLabelText('Port') as HTMLInputElement).disabled).toBe(true);
  expect(screen.getByRole('button',{name:'Stop to edit'})).toBeTruthy();
 });
 

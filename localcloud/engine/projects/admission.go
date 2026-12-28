@@ -113,10 +113,10 @@ func AcquireProjectAdmission(projectID, owner string) (*ProjectAdmissionToken, e
 
 // Stop first cancels the current startup/publication owner, then waits for its
 // admission to drain. Returning a conflict here would strand stopDone forever.
-func acquireStopAdmission(projectID string) *ProjectAdmissionToken {
+func acquireStopAdmission(projectID string, borrowed <-chan struct{}) (*ProjectAdmissionToken, bool) {
 	for {
 		if token, err := AcquireProjectAdmission(projectID, "application stop"); err == nil {
-			return token
+			return token, true
 		}
 		value, ok := projectAdmissions.Load(projectID)
 		if !ok {
@@ -127,7 +127,11 @@ func acquireStopAdmission(projectID string) *ProjectAdmissionToken {
 		held, released := admission.held, admission.released
 		admission.mu.Unlock()
 		if held {
-			<-released
+			select {
+			case <-released:
+			case <-borrowed:
+				return nil, false
+			}
 		}
 	}
 }

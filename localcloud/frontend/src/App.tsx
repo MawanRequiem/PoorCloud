@@ -261,9 +261,10 @@ function App() {
         view={currentView}
         projects={projects}
         selectedProjectID={selectedProjectID}
+        selectedServiceID={logService}
         open={sidebarOpen}
         onToggle={toggleSidebar}
-        onSelectProject={handleSelectProject}
+        onSelectProject={(id, service) => service ? openLogs(id, service) : handleSelectProject(id)}
         onAddProject={handleAddProject}
         onOpenSettings={() => {setDrawer(false); if(canNavigate())setCurrentView("settings")}}
         onOpenInfrastructure={() => {setDrawer(false); if(canNavigate())setCurrentView("infrastructure")}}
@@ -292,6 +293,7 @@ function App() {
 
       {currentView === "project-detail" && selectedProject && (
         <Suspense fallback={loading}><ProjectDetail
+          key={selectedProject.projectID}
           project={selectedProject}
           sidebarOpen={sidebarOpen}
           onBack={() => setCurrentView("dashboard")}
