@@ -407,7 +407,7 @@ func resolveDeferredLinks(targetDir string, links []deferredLink) error {
 	// Some archives omit directories containing only symlinks. Create the
 	// parents before installing any links so mkdir cannot follow those links.
 	for _, link := range links {
-		if err := os.MkdirAll(filepath.Dir(link.linkPath), 0755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(link.linkPath), 0700); err != nil {
 			return fmt.Errorf("create symlink parent: %w", err)
 		}
 	}
