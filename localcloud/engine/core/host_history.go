@@ -135,11 +135,18 @@ func readDailyHistory(dir string, now time.Time, maxBytes int64, receive func([]
 		if err != nil {
 			return err
 		}
-		scanner := bufio.NewScanner(io.LimitReader(file, maxBytes))
-		for scanner.Scan() {
-			receive(scanner.Bytes())
+		info, statErr := file.Stat()
+		if statErr == nil && info.Size() > maxBytes {
+			statErr = fmt.Errorf("daily metrics history exceeds its size limit")
 		}
-		if err := errors.Join(scanner.Err(), file.Close()); err != nil {
+		if statErr == nil {
+			scanner := bufio.NewScanner(io.LimitReader(file, maxBytes))
+			for scanner.Scan() {
+				receive(scanner.Bytes())
+			}
+			statErr = scanner.Err()
+		}
+		if err := errors.Join(statErr, file.Close()); err != nil {
 			return err
 		}
 	}
