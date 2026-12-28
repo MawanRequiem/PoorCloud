@@ -58,6 +58,21 @@ it('updates runtime labels when the language changes without remounting', () => 
   expect(screen.getByLabelText('Versi runtime api')).toBeTruthy();
 });
 
+it('updates active runtime installation status when the language changes', async () => {
+  vi.mocked(InstallRuntime).mockResolvedValue(operations.OperationState.createFrom({id:'op-active',runtimeCatalogID:'go-1',phase:'installing',status:'running'}));
+  vi.mocked(GetOperation).mockReturnValue(new Promise(() => {}));
+  function LanguageSwitch() {
+    const {lang,setLang} = useLang();
+    return <button type="button" onClick={()=>setLang(lang === 'en' ? 'id' : 'en')}>Switch language</button>;
+  }
+  render(<LangProvider><LanguageSwitch/><RuntimeInventory projects={[]}/></LangProvider>);
+  fireEvent.click(await screen.findByRole('button',{name:'Install Go 1.23.1'}));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button',{name:'Install version'}));
+  expect(await screen.findByText('Installing go-1…')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'Switch language'}));
+  expect(screen.getByText('Memasang go-1…')).toBeTruthy();
+});
+
 it('keeps keyboard focus in removal confirmation and returns it on Escape', async () => {
   render(<LangProvider><RuntimeInventory projects={[]}/></LangProvider>);
   const trigger = await screen.findByRole('button', {name: 'Remove Node.js 20.18.0'});
