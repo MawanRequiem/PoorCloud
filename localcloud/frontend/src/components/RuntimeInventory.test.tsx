@@ -1,23 +1,50 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { CancelOperation, GetOperation, InstallRuntime, RemoveManagedRuntime } from '../../wailsjs/go/main/App';
-import { operations } from '../../wailsjs/go/models';
-import { LangProvider } from '../i18n';
+import { operations, runtimes } from '../../wailsjs/go/models';
+import { LangProvider, useLang } from '../i18n';
 import type { ProjectState } from '../types';
 import { RuntimeInventory } from './RuntimeInventory';
+import { RuntimeSelection } from './RuntimeSelection';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
   ListRuntimeCandidates:vi.fn(async()=>[]),
   ListRuntimeCatalog:vi.fn(async()=>[
-    {catalogEntry:{id:'node-active',product:'node',version:'22.0.0',os:'linux',arch:'amd64'},available:true,installed:true,inUse:true,diskSizeBytes:1048576},
-    {catalogEntry:{id:'node-old',product:'node',version:'20.18.0',os:'linux',arch:'amd64'},available:true,installed:true,inUse:false,diskSizeBytes:1048576},
-    {catalogEntry:{id:'go-1',product:'go',version:'1.23.1',os:'linux',arch:'amd64'},available:true,installed:false,inUse:false,diskSizeBytes:0},
+    runtimes.RuntimeStatus.createFrom({catalogEntry:{id:'node-active',product:'node',version:'22.0.0',os:'linux',arch:'amd64'},available:true,installed:true,inUse:true,diskSizeBytes:1048576}),
+    runtimes.RuntimeStatus.createFrom({catalogEntry:{id:'node-old',product:'node',version:'20.18.0',os:'linux',arch:'amd64'},available:true,installed:true,inUse:false,diskSizeBytes:1048576}),
+    runtimes.RuntimeStatus.createFrom({catalogEntry:{id:'go-1',product:'go',version:'1.23.1',os:'linux',arch:'amd64'},available:true,installed:false,inUse:false,diskSizeBytes:0}),
   ]),
   RemoveManagedRuntime:vi.fn().mockResolvedValue(undefined),
   InstallRuntime:vi.fn(), GetOperation:vi.fn(), CancelOperation:vi.fn().mockResolvedValue(undefined),
 }));
 
 beforeEach(()=>{sessionStorage.clear();vi.clearAllMocks();localStorage.setItem('lc-lang','en');});
+
+it('renders runtime selection in both languages without changing the stored choice',()=>{
+ const service={serviceID:'api',runtime:'node',runtimeKind:'native',runtimeSelection:{source:'managed',catalogID:'node-old'}} as const;
+ const inventory={catalog:[runtimes.RuntimeStatus.createFrom({catalogEntry:{id:'node-old',product:'node',version:'20.18.0'},available:true,installed:true})],candidates:[]};
+ localStorage.setItem('lc-lang','en');
+ const view=render(<LangProvider><RuntimeSelection service={service} inventory={inventory} onChange={()=>{}}/></LangProvider>);
+ expect(screen.getByLabelText('api runtime version')).toHaveProperty('value','node-old');
+ expect(screen.getByRole('option',{name:'Managed Node.js 20.18.0'})).toBeTruthy();
+ view.unmount();
+ localStorage.setItem('lc-lang','id');
+ render(<LangProvider><RuntimeSelection service={service} inventory={inventory} onChange={()=>{}}/></LangProvider>);
+ expect(screen.getByLabelText('Versi runtime api')).toHaveProperty('value','node-old');
+ expect(screen.getByRole('option',{name:'Dikelola Node.js 20.18.0'})).toBeTruthy();
+});
+
+it('updates runtime labels when the language changes without remounting', () => {
+  function LanguageSwitch() {
+    const { lang, setLang } = useLang();
+    return <button type="button" onClick={() => setLang(lang === 'en' ? 'id' : 'en')}>Switch language</button>;
+  }
+  const service={serviceID:'api',runtime:'node',runtimeKind:'native'} as const;
+  render(<LangProvider><LanguageSwitch/><RuntimeSelection service={service} inventory={{catalog:[],candidates:[]}} onChange={()=>{}}/></LangProvider>);
+  expect(screen.getByLabelText('api runtime version')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'Switch language'}));
+  expect(screen.getByLabelText('Versi runtime api')).toBeTruthy();
+});
 
 it('keeps keyboard focus in removal confirmation and returns it on Escape', async () => {
   render(<LangProvider><RuntimeInventory projects={[]}/></LangProvider>);
