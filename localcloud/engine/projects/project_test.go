@@ -252,7 +252,10 @@ func TestRetryPendingRemovalCleanupFailurePreservesJournalAndProjectChecksum(t *
 	ResetForTesting(dir)
 	core.SetStorageDir(dir)
 	t.Cleanup(core.ResetStorageDir)
-	id := "9f893d92-5f69-4f74-8834-f8ae154bd940"
+	id, err := RegisterProject(testScan("checksum-safe-retry"), testConfig(3407, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
 	serviceID := "backend"
 	artifactDir, err := buildArtifactDirectory(id, serviceID)
 	if err != nil {
@@ -262,9 +265,6 @@ func TestRetryPendingRemovalCleanupFailurePreservesJournalAndProjectChecksum(t *
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(artifactDir, []byte("blocks owned cache directory"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := RegisterProject(testScan("checksum-safe-retry"), testConfig(3407, 512)); err != nil {
 		t.Fatal(err)
 	}
 	projectsPath := filepath.Join(dir, "projects.json")
@@ -300,8 +300,14 @@ func TestRetryPendingRemovalCleanupFailurePreservesJournalAndProjectChecksum(t *
 	if err := os.Remove(artifactDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := retryPendingProjectRemovals(); err != nil {
-		t.Fatalf("retry after removing cleanup blocker: %v", err)
+	if err := RemoveProject(id); err != nil {
+		t.Fatalf("user-initiated retry after removing cleanup blocker: %v", err)
+	}
+	if _, err := os.Stat(artifactDir); !os.IsNotExist(err) {
+		t.Fatalf("owned cache remains after user-initiated retry: %v", err)
+	}
+	if pending, err := pendingProjectRemovals(); err != nil || len(pending) != 0 {
+		t.Fatalf("pending removals after user-initiated retry = %v, error = %v", pending, err)
 	}
 }
 
