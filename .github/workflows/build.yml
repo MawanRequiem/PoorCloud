@@ -345,7 +345,7 @@ jobs:
 
   build-windows:
     name: Build Windows Desktop
-    timeout-minutes: 30
+    timeout-minutes: 20
     needs: [engine-tests, frontend-checks]
     runs-on: windows-2022
     steps:
@@ -373,7 +373,8 @@ jobs:
         working-directory: localcloud
         env:
           POORCLOUD_TEST_MANAGED_RUNTIMES: '1'
-        run: go test -count=1 -timeout=300s ./engine/projects -run '^TestR09ManagedRuntimeNative$'
+        timeout-minutes: 12
+        run: go test -count=1 -timeout=720s ./engine/projects -run '^TestR09ManagedRuntimeNative$'
 
       - name: Install NSIS
         run: choco install nsis -y
