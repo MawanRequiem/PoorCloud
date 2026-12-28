@@ -1573,11 +1573,16 @@ func StopApplication(projectID string) error {
 }
 
 type applicationStop struct {
-	done chan struct{}
-	err  error
+	done           chan struct{}
+	admissionReady chan struct{}
+	err            error
 }
 
 func stopApplicationRun(projectID, runID string) error {
+	return stopApplicationRunAdmitted(projectID, runID, nil)
+}
+
+func stopApplicationRunAdmitted(projectID, runID string, admission *ProjectAdmissionToken) error {
 	registry.mu.Lock()
 	p := registry.projects[projectID]
 	if p == nil {
@@ -1595,11 +1600,17 @@ func stopApplicationRun(projectID, runID string) error {
 		return nil
 	}
 	if stop := p.stopDone; stop != nil {
+		if admission != nil {
+			select {
+			case stop.admissionReady <- struct{}{}:
+			default:
+			}
+		}
 		registry.mu.Unlock()
 		<-stop.done
 		return stop.err
 	}
-	stop := &applicationStop{done: make(chan struct{})}
+	stop := &applicationStop{done: make(chan struct{}), admissionReady: make(chan struct{}, 1)}
 	p.stopDone = stop
 	p.ProcessStatus, p.Status = "stopping", StatusLaunching
 	startupDone, cancel := p.startupDone, p.Cancel
@@ -1616,8 +1627,13 @@ func stopApplicationRun(projectID, runID string) error {
 	if startupDone != nil {
 		<-startupDone
 	}
-	token := acquireStopAdmission(projectID)
-	defer token.Release()
+	ownsAdmission := admission == nil
+	if ownsAdmission {
+		admission, ownsAdmission = acquireStopAdmission(projectID, stop.admissionReady)
+	}
+	if ownsAdmission {
+		defer admission.Release()
+	}
 	registry.mu.RLock()
 	current := registry.projects[projectID]
 	stillCurrent := current != nil && current.RunID == runID

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"localcloud/engine/core"
 	"localcloud/engine/scanner"
 )
 
@@ -56,7 +57,8 @@ func applicationFreePort(t *testing.T) int {
 
 func applicationFixture(t *testing.T, pair bool, frontendEnv map[string]string) (string, ProjectConfig) {
 	t.Helper()
-	ResetForTesting(t.TempDir())
+	storageDir := t.TempDir()
+	ResetForTesting(storageDir)
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -93,8 +95,15 @@ func applicationFixture(t *testing.T, pair bool, frontendEnv map[string]string) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := RemoveProject(id); err != nil {
-			t.Error(err)
+		removed := make(chan error, 1)
+		go func() { removed <- RemoveProject(id) }()
+		select {
+		case err := <-removed:
+			if err != nil && err.Error() != fmt.Sprintf("project %s not found", id) {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("project cleanup timed out")
 		}
 	})
 	registered, err := SnapshotProject(id)
@@ -465,6 +474,143 @@ func TestApplicationFrontendOnlyAndEarlyExit(t *testing.T) {
 			t.Fatalf("early exit state: %+v", state)
 		}
 	})
+}
+
+func TestStopApplicationBorrowedAdmissionUnblocksOwner(t *testing.T) {
+	core.SetStorageDir(t.TempDir())
+	t.Cleanup(core.ResetStorageDir)
+	id, _ := applicationFixture(t, false, nil)
+	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := AcquireProjectAdmission(id, "held stop test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenHeld := true
+	defer func() {
+		if tokenHeld {
+			token.Release()
+		}
+	}()
+
+	type stopResult struct {
+		name string
+		err  error
+	}
+	results := make(chan stopResult, 2)
+	go func() { results <- stopResult{"normal", StopApplication(id)} }()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		registry.mu.RLock()
+		p := registry.projects[id]
+		registered := p != nil && p.stopDone != nil
+		var runID string
+		if p != nil {
+			runID = p.RunID
+		}
+		registry.mu.RUnlock()
+		if registered {
+			go func() { results <- stopResult{"borrowed", stopApplicationRunAdmitted(id, runID, token)} }()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("normal stop did not register")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	for range 2 {
+		select {
+		case result := <-results:
+			if result.err != nil {
+				t.Fatalf("%s stop: %v", result.name, result.err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("stop waiter did not drain")
+		}
+	}
+	if _, err := AcquireProjectAdmission(id, "competing stop"); err == nil {
+		t.Fatal("borrowed admission released before owner")
+	}
+	token.Release()
+	tokenHeld = false
+	admitted, err := AcquireProjectAdmission(id, "after stop")
+	if err != nil {
+		t.Fatalf("admission unavailable after owner release: %v", err)
+	}
+	admitted.Release()
+}
+
+func TestRemoveRunningApplicationCompletesAndRejectsUnknownProject(t *testing.T) {
+	core.SetStorageDir(t.TempDir())
+	t.Cleanup(core.ResetStorageDir)
+	id, cfg := applicationFixture(t, true, nil)
+	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	state := applicationState(t, id)
+	if state.ProcessStatus != "running" {
+		t.Fatalf("application not running: %+v", state)
+	}
+
+	removed := make(chan error, 1)
+	go func() { removed <- RemoveProject(id) }()
+	select {
+	case err := <-removed:
+		if err != nil {
+			t.Fatalf("remove running application: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("remove running application timed out")
+	}
+
+	for _, project := range ListProjects() {
+		if project.ProjectID == id {
+			t.Fatalf("removed project remains registered: %+v", project)
+		}
+	}
+	for _, service := range cfg.Services {
+		conn, err := net.DialTimeout("tcp", serviceURL(service), 100*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			t.Fatalf("service %s still accepts connections", service.ServiceID)
+		}
+	}
+	if err := RemoveProject(id); err == nil || err.Error() != fmt.Sprintf("project %s not found", id) {
+		t.Fatalf("remove completed project: got %v, want project %s not found", err, id)
+	}
+}
+
+func TestApplicationBlockedRemovalJournalKeepsRunningProcess(t *testing.T) {
+	core.SetStorageDir(t.TempDir())
+	t.Cleanup(core.ResetStorageDir)
+	id, cfg := applicationFixture(t, false, nil)
+	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	before := applicationState(t, id)
+	if before.ProcessStatus != "running" || len(before.Services) != 1 || before.Services[0].Health != "healthy" {
+		t.Fatalf("application not healthy before journal failure: %+v", before)
+	}
+
+	journalPath, err := pendingRemovalPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(journalPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(journalPath) })
+	if err := RemoveProject(id); err == nil {
+		t.Fatal("project removal succeeded with blocked journal path")
+	}
+	after := applicationState(t, id)
+	if after.RunID != before.RunID || after.ProcessStatus != "running" || len(after.Services) != 1 || after.Services[0].RunID != before.Services[0].RunID || after.Services[0].Health != "healthy" {
+		t.Fatalf("blocked removal journal changed project state: before=%+v after=%+v", before, after)
+	}
+	applicationGET(t, serviceURL(cfg.Services[0]), 200)
 }
 
 func TestApplicationRecoversBackendFailureBeforeGatewayCreation(t *testing.T) {

@@ -186,6 +186,32 @@ func RotateVaultSecret(id, value string, version int64, reviewed []VaultConsumer
 	}
 	return VaultItem{}, fmt.Errorf("vault item not found")
 }
+func removeProjectVaultConsumers(projectID string) error {
+	vaultMu.Lock()
+	defer vaultMu.Unlock()
+	path, items, err := loadVault()
+	if err != nil {
+		return err
+	}
+	changed := false
+	for i := range items {
+		consumers := items[i].Consumers
+		filtered := consumers[:0]
+		for _, consumer := range consumers {
+			if consumer.ProjectID != projectID {
+				filtered = append(filtered, consumer)
+			} else {
+				changed = true
+			}
+		}
+		items[i].Consumers = filtered
+	}
+	if changed {
+		return saveVault(path, items)
+	}
+	return nil
+}
+
 // RevokeVaultSecret removes authorization before clearing the saved reference.
 // If saving the project fails, resolution stays blocked and revocation can be retried.
 func RevokeVaultSecret(id string, consumer VaultConsumer) error {

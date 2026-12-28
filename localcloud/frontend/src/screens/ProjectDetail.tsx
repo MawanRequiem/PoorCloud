@@ -573,6 +573,7 @@ run: hasServicePair ? project.config!.run : {
     }
     try {
       await RemoveProject(project.projectID);
+      await onUpdated?.();
       onBack();
     } catch (err: any) {
       alert(`Failed to remove project: ${err?.message || String(err)}`);
