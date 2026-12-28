@@ -74,6 +74,8 @@ export function GetProjectLogs(arg1:string):Promise<Array<process.LogLineEntry>>
 
 export function GetServiceHistory(arg1:string,arg2:string):Promise<Array<core.ServiceDayRollup>>;
 
+export function GetServiceHistoryWindows(arg1:string,arg2:string):Promise<core.ServiceHistory>;
+
 export function GetServiceLogs(arg1:string,arg2:string):Promise<Array<process.LogLineEntry>>;
 
 export function GetSystemInfo():Promise<core.SystemInfo>;

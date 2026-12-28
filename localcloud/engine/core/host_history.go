@@ -123,9 +123,14 @@ func readHostHistory(dir string, now time.Time) ([]HostDayRollup, error) {
 }
 
 func readDailyHistory(dir string, now time.Time, maxBytes int64, receive func([]byte)) error {
+	return readDailyHistoryBounded(dir, now, maxBytes, 0, receive)
+}
+
+func readDailyHistoryBounded(dir string, now time.Time, maxBytes int64, maxObservations int, receive func([]byte)) error {
 	if err := pruneHostHistory(dir, now); err != nil {
 		return err
 	}
+	observations := 0
 	for daysAgo := 6; daysAgo >= 0; daysAgo-- {
 		path := filepath.Join(dir, now.UTC().AddDate(0, 0, -daysAgo).Format(hostDayLayout)+".jsonl")
 		file, err := os.Open(path)
@@ -137,6 +142,11 @@ func readDailyHistory(dir string, now time.Time, maxBytes int64, receive func([]
 		}
 		scanner := bufio.NewScanner(io.LimitReader(file, maxBytes))
 		for scanner.Scan() {
+			if maxObservations > 0 && observations >= maxObservations {
+				_ = file.Close()
+				return fmt.Errorf("daily history exceeds %d observations", maxObservations)
+			}
+			observations++
 			receive(scanner.Bytes())
 		}
 		if err := errors.Join(scanner.Err(), file.Close()); err != nil {

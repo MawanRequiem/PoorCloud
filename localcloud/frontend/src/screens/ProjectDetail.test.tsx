@@ -1,16 +1,17 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ProjectDetail } from './ProjectDetail';
 import { LangProvider } from '../i18n';
+import { core } from '../../wailsjs/go/models';
 import type { ProjectState } from '../types';
-import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, BuildService, GetOperation, CancelOperation } from '../../wailsjs/go/main/App';
+import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, GetServiceHistoryWindows, BuildService, GetOperation, CancelOperation } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
  RunURLActions:vi.fn(async()=>[{id:'a',status:'unknown',configRevision:1,endpointGeneration:3}]),ReconcileURLAction:vi.fn().mockResolvedValue(undefined),
  StartService:vi.fn().mockResolvedValue(undefined),StopService:vi.fn().mockResolvedValue(undefined),
  PrepareLiveLimits:vi.fn(async () => ({currentCPUCores:1,currentMemoryMB:512,cpu:'live',memory:'restart'})),
  ApplyLiveLimits:vi.fn().mockResolvedValue(undefined), RestartWithLimits:vi.fn().mockResolvedValue(undefined),
- GetServiceHistory:vi.fn(async () => [{dayStartMS:Date.UTC(2026,0,2),cpu:{coverageMS:60000,mean:125,peak:200},memory:{coverageMS:0,mean:0,peak:0}}]),
+ GetServiceHistoryWindows:vi.fn(async () => core.ServiceHistory.createFrom({fiveMinutes:[{startMS:Date.UTC(2026,0,2),cpu:{coverageMS:1000,mean:125,peak:200},memory:{coverageMS:0,mean:0,peak:0}}],oneHour:[],twentyFourHours:[],sevenDays:[]})),
  GetSystemInfo:vi.fn(async () => ({os:'windows'})),
  LoadConfig:vi.fn(async () => ({environment:{app_mode:'global'}})),
 BuildService:vi.fn().mockResolvedValue({id:'build-1',phase:'queued'}),GetOperation:vi.fn().mockResolvedValue({id:'build-1',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'}),CancelOperation:vi.fn().mockResolvedValue(undefined),
@@ -153,12 +154,18 @@ it('applies only the live CPU change without restarting for a RAM change', async
  expect(RestartWithLimits).not.toHaveBeenCalled();
 });
 
-it('shows per-service CPU above one core and labels missing RAM', async () => {
+it('shows per-service CPU above one core and labels unavailable RAM in window history', async () => {
  const services = [{serviceID:'api',role:'backend',status:'running',health:'healthy',port:8080}];
  render(<View p={{...project,services} as ProjectState}/>);
  fireEvent.click(screen.getByRole('button',{name:'History: api'}));
- expect(await screen.findByText('125.0% / 200.0%')).toBeTruthy();
- expect(screen.getByText('No RAM reading')).toBeTruthy();
+ const historySection = screen.getByRole('region', { name: 'api service history' });
+ const historyRows = await within(historySection).findAllByRole('listitem');
+ expect(historyRows[0].textContent).toContain('CPU 125.0% mean · 200.0% peak');
+ expect(historyRows[0].textContent).toContain('RAM Unavailable');
+ expect(GetServiceHistoryWindows).toHaveBeenCalledWith('p1','api');
+ fireEvent.click(within(historySection).getByRole('button',{name:'1 hour'}));
+ expect(within(historySection).getByRole('button',{name:'1 hour'}).getAttribute('aria-pressed')).toBe('true');
+ expect(screen.getByText('No measured intervals in this range.')).toBeTruthy();
 });
 
 it('shows overridden environment sources without exposing credential references', async () => {
