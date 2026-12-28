@@ -2170,6 +2170,7 @@ export namespace vercel {
 	    intendedProjectName?: string;
 	    fileCount?: number;
 	    totalBytes?: number;
+	    artifactID?: string;
 	    // Go type: time
 	    expiresAt: any;
 	
@@ -2196,6 +2197,7 @@ export namespace vercel {
 	        this.intendedProjectName = source["intendedProjectName"];
 	        this.fileCount = source["fileCount"];
 	        this.totalBytes = source["totalBytes"];
+	        this.artifactID = source["artifactID"];
 	        this.expiresAt = this.convertValues(source["expiresAt"], null);
 	    }
 	

@@ -1,9 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ProjectDetail } from './ProjectDetail';
 import { LangProvider } from '../i18n';
 import type { ProjectState } from '../types';
-import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings } from '../../wailsjs/go/main/App';
+import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, BuildService, GetOperation, CancelOperation } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
  RunURLActions:vi.fn(async()=>[{id:'a',status:'unknown',configRevision:1,endpointGeneration:3}]),ReconcileURLAction:vi.fn().mockResolvedValue(undefined),
@@ -13,6 +13,7 @@ vi.mock('../../wailsjs/go/main/App',()=>({
  GetServiceHistory:vi.fn(async () => [{dayStartMS:Date.UTC(2026,0,2),cpu:{coverageMS:60000,mean:125,peak:200},memory:{coverageMS:0,mean:0,peak:0}}]),
  GetSystemInfo:vi.fn(async () => ({os:'windows'})),
  LoadConfig:vi.fn(async () => ({environment:{app_mode:'global'}})),
+BuildService:vi.fn().mockResolvedValue({id:'build-1',phase:'queued'}),GetOperation:vi.fn().mockResolvedValue({id:'build-1',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'}),CancelOperation:vi.fn().mockResolvedValue(undefined),
  UpdateProjectSettings:vi.fn().mockResolvedValue(undefined),RemoveProject:vi.fn(),
  ScanProject:vi.fn().mockResolvedValue({scripts:{dev:'vite'}}),ListConnections:vi.fn().mockResolvedValue([]),
  ListRuntimeCandidates:vi.fn(async()=>[{product:'node',version:'22.0.0',path:'/usr/bin/node',source:'system'}]),
@@ -69,7 +70,7 @@ it('retains dirty settings through runtime and external configuration refreshes'
 });
 
 it('preserves service topology and backend delivery settings when saving',async()=>{
- const config={...project.config,services:[{serviceID:'frontend',role:'frontend'},{serviceID:'backend',role:'backend'}],backendEndpoint:{mode:'local',apiPrefix:'/api'},vercelDelivery:{mode:'git'}};
+ const config={...project.config,services:[{serviceID:'frontend',role:'frontend'},{serviceID:'backend',role:'backend'}],backendEndpoint:{mode:'local',apiPrefix:'/api'},vercelDelivery:{deliveryMode:'git'}};
  render(<View p={{...project,config} as unknown as ProjectState}/>);
  fireEvent.click(screen.getByRole('button',{name:'Settings'}));
  expect((screen.getByLabelText('Port') as HTMLInputElement).disabled).toBe(true);
@@ -86,7 +87,7 @@ it('preserves service topology and backend delivery settings when saving',async(
 });
 
 it('updates Docker service limits without inventing a development command', async () => {
- const docker = {serviceID:'api',role:'backend',runtime:'docker',runtimeKind:'docker',port:8080,memoryMB:512,cpuCores:1,health:{path:'/ready',expectedStatus:200,startupSeconds:45},docker:{image:'api:latest',writableMountSubpaths:['/data'],reviewFingerprint:'fingerprint'}};
+ const docker = {serviceID:'api',role:'backend',runtime:'docker',runtimeKind:'docker',port:8080,memoryMB:512,cpuCores:1,health:{path:'/ready',expectedStatus:200,startupSeconds:45},docker:{selectedService:'api',authorizedComposePaths:['compose.yml'],declaredContainerPort:8080,writableMountSubpaths:['/data'],reviewFingerprint:'fingerprint'}};
  const sibling = {serviceID:'web',role:'frontend',runtime:'node',runtimeKind:'native',port:5173,memoryMB:384,cpuCores:0.5,health:{path:'/',expectedStatus:200,startupSeconds:30},devCommand:{executable:'npm',args:['run','dev']}};
  render(<View p={{...project,config:{...project.config,services:[docker,sibling]}} as unknown as ProjectState}/>);
  fireEvent.click(screen.getByRole('button',{name:'Settings'}));
@@ -168,6 +169,158 @@ it('shows overridden environment sources without exposing credential references'
  expect(await screen.findByText('Service overrides Global, Project')).toBeTruthy();
  expect(screen.getByText('Credential')).toBeTruthy();
  expect(screen.queryByText(/vault:opaque/)).toBeNull();
+});
+
+it('edits backend endpoint routing in settings without changing publication', async () => {
+ const config = {...project.config,services:[{serviceID:'api',role:'backend',port:8080}],backendEndpoint:{mode:'local',apiPrefix:'/v1',stripPrefix:false}};
+ render(<View p={{...project,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ expect(screen.getByLabelText('API endpoint')).toBeTruthy();
+ expect((screen.getByLabelText('API endpoint') as HTMLSelectElement).value).toBe('local');
+ fireEvent.change(screen.getByLabelText('API prefix'),{target:{value:'/backend'}});
+ fireEvent.click(screen.getByLabelText('Strip API prefix'));
+ expect(screen.getByText('Public route preview: /backend → backend /')).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalledWith('p1',expect.objectContaining({
+  backendEndpoint:expect.objectContaining({mode:'local',apiPrefix:'/backend',stripPrefix:true}),
+  publishing:expect.objectContaining({mode:'off'}),
+ }),1));
+});
+it('switches backend routing from external HTTPS to direct tunnel gateway', async () => {
+ const config = {...project.config,services:[{serviceID:'api',role:'backend',port:8080}],backendEndpoint:{mode:'local',gatewayMode:'direct',apiPrefix:'/v1',stripPrefix:false}};
+ const view=render(<View p={{...project,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.change(screen.getByLabelText('API endpoint'),{target:{value:'external'}});
+ fireEvent.change(screen.getByLabelText('External API URL'),{target:{value:'https://api.example.test/v2'}});
+ fireEvent.change(screen.getByLabelText('API prefix'),{target:{value:'/v2'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalled());
+ expect(vi.mocked(UpdateProjectSettings).mock.calls[0][1].backendEndpoint).toEqual(expect.objectContaining({mode:'external',endpointURL:'https://api.example.test/v2',apiPrefix:'/v2'}));
+ expect(vi.mocked(UpdateProjectSettings).mock.calls[0][1].publishing).toMatchObject({mode:'off'});
+ view.rerender(<View p={{...project,revision:2,configRevision:2,config:{...config,backendEndpoint:{mode:'external',endpointURL:'https://api.example.test/v2',apiPrefix:'/v2',stripPrefix:false}}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.change(screen.getByLabelText('API endpoint'),{target:{value:'tunnel'}});
+ fireEvent.change(screen.getByLabelText('Gateway route'),{target:{value:'direct'}});
+ expect(screen.getByText('Public route preview: /v2 → backend /v2')).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalledTimes(2));
+ expect(vi.mocked(UpdateProjectSettings).mock.calls[1][1].backendEndpoint).toEqual(expect.objectContaining({mode:'tunnel',gatewayMode:'direct',apiPrefix:'/v2'}));
+ expect(vi.mocked(UpdateProjectSettings).mock.calls[1][1].publishing).toMatchObject({mode:'off'});
+});
+
+it('rejects invalid API prefix and non-HTTPS external URL', async () => {
+ const config = {...project.config,services:[{serviceID:'api',role:'backend',port:8080}],backendEndpoint:{mode:'local',gatewayMode:'direct',apiPrefix:'/v1'}};
+ render(<View p={{...project,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ const prefix = screen.getByLabelText('API prefix');
+ fireEvent.change(screen.getByLabelText('API endpoint'),{target:{value:'external'}});
+ const endpoint = screen.getByLabelText('External API URL');
+ fireEvent.change(prefix,{target:{value:'invalid prefix'}});
+ fireEvent.change(screen.getByLabelText('API endpoint'),{target:{value:'external'}});
+ fireEvent.change(endpoint,{target:{value:'http://api.example.test'}});
+ vi.mocked(UpdateProjectSettings).mockRejectedValueOnce(new Error('invalid API prefix'));
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalledTimes(1));
+ expect(await screen.findByRole('alert')).toBeTruthy();
+ expect((prefix as HTMLInputElement).value).toBe('invalid prefix');
+ expect((endpoint as HTMLInputElement).value).toBe('http://api.example.test');
+ fireEvent.change(prefix,{target:{value:'/v1'}});
+ vi.mocked(UpdateProjectSettings).mockRejectedValueOnce(new Error('external URL must use HTTPS'));
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalledTimes(2));
+ expect(await screen.findByRole('alert')).toBeTruthy();
+ expect((endpoint as HTMLInputElement).value).toBe('http://api.example.test');
+});
+
+it('discards unsaved backend endpoint settings', async () => {
+ const config = {...project.config,services:[{serviceID:'api',role:'backend',port:8080}],backendEndpoint:{mode:'local',gatewayMode:'direct',apiPrefix:'/v1'}};
+ render(<View p={{...project,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.change(screen.getByLabelText('API prefix'),{target:{value:'/discard-me'}});
+ fireEvent.change(screen.getByLabelText('API endpoint'),{target:{value:'external'}});
+ fireEvent.change(screen.getByLabelText('External API URL'),{target:{value:'https://discard.example.test'}});
+ fireEvent.click(screen.getByRole('button',{name:'Discard changes'}));
+ expect((screen.getByLabelText('API endpoint') as HTMLSelectElement).value).toBe('local');
+ expect((screen.getByLabelText('API prefix') as HTMLInputElement).value).toBe('/v1');
+ expect(UpdateProjectSettings).not.toHaveBeenCalled();
+});
+it('restores only the matching project service build after remount', async () => {
+ vi.mocked(GetOperation).mockImplementation(async (id: string) => ({id,kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'} as never));
+ vi.mocked(BuildService).mockResolvedValue({id:'build-remount',phase:'queued'} as never);
+ const service={serviceID:'frontend',role:'frontend',previewKind:'static',status:'stopped',health:'unknown',port:5173};
+ const {unmount}=render(<View p={{...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Build'}));
+ await waitFor(()=>expect(BuildService).toHaveBeenCalled());
+ unmount();
+ const other={...project,projectID:'p2'} as ProjectState;
+ const isolated=render(<View p={{...other,services:[service],config:{...other.config,services:[service]}} as unknown as ProjectState}/>);
+ expect(screen.queryByRole('button',{name:'Cancel build'})).toBeNull();
+ isolated.unmount();
+ const restored=render(<View p={{...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Cancel build'})).toBeTruthy());
+ fireEvent.click(screen.getByRole('button',{name:'Cancel build'}));
+ expect(CancelOperation).toHaveBeenCalledWith('build-remount');
+ vi.mocked(GetOperation).mockResolvedValue({id:'build-remount',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'failed',phase:'failed'} as never);
+ await waitFor(()=>expect(screen.queryByRole('button',{name:'Cancel build'})).toBeNull());
+ expect(screen.getByRole('button',{name:'Build'})).toBeTruthy();
+ restored.unmount();
+});
+
+it.each([
+  ['wrong service identity', {id:'build-remount',kind:'service-build',projectID:'p1',serviceID:'other',status:'running',phase:'building'}],
+  ['terminal status', {id:'build-remount',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'failed',phase:'failed'}],
+  ['rejected GetOperation', null],
+])('restores Build control after remount when operation is invalid: %s', async (_case, operation) => {
+  vi.mocked(GetOperation).mockImplementation(async (id: string) => {
+    if (operation === null) throw new Error('operation unavailable');
+    return operation as never;
+  });
+  vi.mocked(BuildService).mockResolvedValue({id:'build-remount',phase:'queued'} as never);
+  const service={serviceID:'frontend',role:'frontend',previewKind:'static',status:'stopped',health:'unknown',port:5173};
+  const props={...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState;
+  const initial=render(<View p={props}/>);
+  fireEvent.click(screen.getByRole('button',{name:'Build'}));
+  await waitFor(()=>expect(BuildService).toHaveBeenCalledWith('p1','frontend',project.configRevision));
+  initial.unmount();
+
+  render(<View p={props}/>);
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Build'})).toBeTruthy());
+  expect(screen.queryByRole('button',{name:'Cancel build'})).toBeNull();
+  expect(CancelOperation).not.toHaveBeenCalled();
+});
+it('keeps long builds cancellable across delayed remounts and clears them at completion',async()=>{
+ vi.useFakeTimers();
+ try {
+  const {promise,resolve}=Promise.withResolvers<{id:string;phase:string}>();
+  vi.mocked(BuildService).mockReturnValue(promise as never);
+  vi.mocked(GetOperation).mockResolvedValue({id:'build-exact',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'} as never);
+  const service={serviceID:'frontend',role:'frontend',previewKind:'static',status:'running',health:'healthy',port:5173,runID:'frontend-run',pid:123,artifact:{path:'/fixture/dist',createdAt:'2025-01-01T00:00:00.000Z'}};
+  const view=render(<View p={{...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+  fireEvent.click(screen.getByRole('button',{name:/Build ·/}));
+  expect(BuildService).toHaveBeenCalledWith('p1','frontend',project.configRevision);
+  view.unmount();
+  const other={...project,projectID:'p2'} as ProjectState;
+  const isolated=render(<View p={{...other,services:[service],config:{...other.config,services:[service]}} as unknown as ProjectState}/>);
+  expect(screen.queryByRole('button',{name:'Cancel build'})).toBeNull();
+  isolated.unmount();
+  render(<View p={{...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+  await act(async()=>{ resolve({id:'build-exact',phase:'queued'}); await promise; await Promise.resolve(); });
+  expect(screen.getByRole('button',{name:'Cancel build'})).toBeTruthy();
+  expect(BuildService).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button',{name:'Cancel build'}));
+  expect(CancelOperation).toHaveBeenCalledWith('build-exact');
+  vi.mocked(GetOperation).mockResolvedValueOnce({id:'build-exact',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'} as never).mockResolvedValueOnce({id:'build-exact',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'failed',phase:'failed',message:'compile error'} as never);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(100); await Promise.resolve();});
+  await act(async()=>{await vi.advanceTimersByTimeAsync(100); await Promise.resolve();});
+  expect(screen.getByText(/Static build failed; the previous preview remains active/)).toBeTruthy();
+  expect(screen.getByText(/Build ·/)).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Cancel build'})).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+  view.unmount();
+  const fresh=render(<View p={{...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+  expect(screen.queryByRole('button',{name:'Cancel build'})).toBeNull();
+  fresh.unmount();
+ } finally { vi.useRealTimers(); }
 });
 
 it('blocks protected direct environment edits but allows ordinary service variables', async () => {
