@@ -7,6 +7,43 @@ import (
 	"time"
 )
 
+func TestReadDailyHistoryEnforcesExactByteLimit(t *testing.T) {
+	now := time.Date(2026, 1, 8, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name     string
+		contents string
+		maxBytes int64
+		want     []string
+		wantErr  bool
+	}{
+		{name: "exact limit", contents: "one\ntwo\n", maxBytes: 8, want: []string{"one", "two"}},
+		{name: "one byte over", contents: "one\ntwo!\n", maxBytes: 8, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, now.Format(hostDayLayout)+".jsonl")
+			if err := os.WriteFile(path, []byte(tc.contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			err := readDailyHistory(dir, now, tc.maxBytes, func(line []byte) {
+				got = append(got, string(line))
+			})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("readDailyHistory error = %v, wantErr %v", err, tc.wantErr)
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("received %q, want %q", got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("received %q, want %q", got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestReadDailyHistoryRejectsExcessObservations(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
