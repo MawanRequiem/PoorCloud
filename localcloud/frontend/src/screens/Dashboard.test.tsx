@@ -1,14 +1,13 @@
 import { StrictMode } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import App from '../App';
 import { Sidebar } from '../components/Sidebar';
 import { FrontendConnection } from '../components/FrontendConnection';
 import { LangProvider } from '../i18n';
 import type { ProjectState } from '../types';
-import { core } from '../../wailsjs/go/models';
-import type { projects as projectModels } from '../../wailsjs/go/models';
-import { BringOnline, CheckUpdates, ConsumeLoginLaunch, LoadConfig, RecoverProjects, SaveConfig, SetLoginEnabled, ListProjects, ConnectFrontend, SyncFrontendDeployment, ListProjectActivity } from '../../wailsjs/go/main/App';
+import { core, projects as models } from '../../wailsjs/go/models';
+import { BringOnline, CheckUpdates, ConsumeLoginLaunch, LoadConfig, RecoverProjects, SaveConfig, SetLoginEnabled, ListProjects, ConnectFrontend, SyncFrontendDeployment, ListProjectActivity, PrepareGitDeployment } from '../../wailsjs/go/main/App';
 
 const events = new Map<string, (data: unknown) => void>();
 vi.mock('../../wailsjs/runtime/runtime', () => ({
@@ -19,6 +18,8 @@ vi.mock('../../wailsjs/runtime/runtime', () => ({
 }));
 vi.mock('../../wailsjs/go/main/App', () => ({
   CheckUpdates: vi.fn(async () => ({installed:'dev',packageManaged:false})),
+  PrepareGitDeployment: vi.fn(), PrepareLiveLimits: vi.fn(), ScanProject: vi.fn(async()=>({scripts:{}})),
+  ListRuntimeCandidates: vi.fn(async()=>[]), ListRuntimeCatalog: vi.fn(async()=>[]),
   GetHostSample: vi.fn(async () => ({ cpuPercent: 0, memoryAvailableMB: 0, timestamp: 1 })),
   GetHostHistory: vi.fn(async () => [{dayStartMS: Date.UTC(2026, 0, 2), cpu:{mean:25,peak:50,coverageMS:60000}, memoryAvailable:{mean:0,peak:0,coverageMS:0}}]),
   GetSystemInfo: vi.fn(async () => ({ cpuCores: 8, totalRamMB: 16384, os: "linux", arch: "amd64" })),
@@ -31,6 +32,7 @@ vi.mock('../../wailsjs/go/main/App', () => ({
   ListConnections: vi.fn(async () => [{ provider: 'vercel', connectionID: 'v' }]),
   ConnectFrontend: vi.fn(async () => {}), SyncFrontendDeployment: vi.fn(async () => ({status:'READY'})),
 }));
+vi.mock('../components/ResourceChart', () => ({ ResourceChart: () => null }));
 vi.mock('../components/AddProjectModal', () => ({ AddProjectModal: () => null }));
 vi.mock('../components/EditRunModal', () => ({ EditRunModal: () => null }));
 
@@ -45,7 +47,7 @@ beforeEach(() => {
   vi.mocked(LoadConfig).mockImplementation(async () => core.AppConfig.createFrom({revision: 1}));
   localStorage.clear();
   localStorage.setItem('lc-lang', 'en');
-  vi.mocked(ListProjects).mockResolvedValue(projects as unknown as projectModels.ProjectState[]);
+  vi.mocked(ListProjects).mockResolvedValue(projects as unknown as models.ProjectState[]);
   vi.mocked(ConsumeLoginLaunch).mockResolvedValue(false);
   vi.mocked(BringOnline).mockResolvedValue({ a: '' });
 });
@@ -139,15 +141,37 @@ it('requires explicit opt-in for automatic production deployments', async () => 
 
 it('expands the service rail and selects its service', () => {
   const select = vi.fn();
-  const managed = [{...api,services:[{serviceID:'be',role:'backend',port:8000,status:'running',health:'healthy'}]}] as unknown as projectModels.ProjectState[];
+  const managed = [{...api,services:[{serviceID:'be',role:'backend',port:8000,status:'running',health:'healthy'}]}] as unknown as models.ProjectState[];
   render(<LangProvider><Sidebar projects={managed as unknown as ProjectState[]} selectedProjectID="a" view="dashboard" open onToggle={() => {}} onSelectProject={select} onAddProject={() => {}} onOpenSettings={() => {}} onOpenInfrastructure={() => {}} onOpenVault={() => {}} onNavigateDashboard={() => {}} /></LangProvider>);
   fireEvent.click(screen.getByRole('button',{name:'Expand services for API'}));
   fireEvent.click(screen.getByRole('button',{name:/API · be · backend · :8000/}));
   expect(select).toHaveBeenCalledWith('a','be');
 });
 
+it.each(['pending', 'completed'])('isolates %s Git reviews and running limit edits across project switches', async (state) => {
+  const service = {serviceID:'api',role:'backend',port:8000,status:'running',health:'healthy',pid:321,runID:'service-run'};
+  const running = {...api,runID:'app-run',processStatus:'running',status:'running',services:[service],config:{...api.config,services:[{...service,cpuCores:1,memoryMB:512}]}};
+  vi.mocked(ListProjects).mockResolvedValue([running,{...running,projectID:'b',name:'Second'}] as unknown as models.ProjectState[]);
+  const pending = Promise.withResolvers<models.GitUpdate>();
+  vi.mocked(PrepareGitDeployment).mockReturnValueOnce(pending.promise);
+  render(view);
+  fireEvent.click(await screen.findByRole('button',{name:'API'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Edit api limits'}));
+  fireEvent.click(screen.getByRole('button',{name:'Fetch and review'}));
+  const finishReview = () => act(async()=>pending.resolve(models.GitUpdate.createFrom({reviewID:'a-review',projectID:'a',serviceIDs:['api'],current:'old',incoming:'new'})));
+  if (state === 'completed') {
+    await finishReview();
+    expect(screen.getByRole('button',{name:'Approve pull and deploy'})).toBeTruthy();
+  }
+  fireEvent.click(screen.getByRole('button',{name:/^Second ·/}));
+  await screen.findByRole('heading',{name:'Second'});
+  if (state === 'pending') await finishReview();
+  expect(screen.queryByText('Limits for api')).toBeNull();
+  expect(screen.queryByRole('button',{name:'Approve pull and deploy'})).toBeNull();
+});
+
 it('expands service rows without changing the saved recovery list', async () => {
-  vi.mocked(ListProjects).mockResolvedValue([{...api,services:[{serviceID:'be',role:'backend',port:8000,status:'failed',health:'unhealthy'}]}] as unknown as projectModels.ProjectState[]);
+  vi.mocked(ListProjects).mockResolvedValue([{...api,services:[{serviceID:'be',role:'backend',port:8000,status:'failed',health:'unhealthy'}]}] as unknown as models.ProjectState[]);
   render(view);
   fireEvent.click(await screen.findByRole('button', {name:/expand API/i}));
   expect(screen.getByRole('button', {name:/backend.*logs/i})).toBeTruthy();
@@ -158,7 +182,7 @@ it('expands service rows without changing the saved recovery list', async () => 
 });
 
 it('opens the affected service logs from a saved alert', async () => {
-  vi.mocked(ListProjects).mockResolvedValue([{...api,services:[{serviceID:'be',role:'backend',port:8000,status:'failed',health:'unhealthy'}]}] as unknown as projectModels.ProjectState[]);
+  vi.mocked(ListProjects).mockResolvedValue([{...api,services:[{serviceID:'be',role:'backend',port:8000,status:'failed',health:'unhealthy'}]}] as unknown as models.ProjectState[]);
   render(view);
   fireEvent.click(await screen.findByRole('button',{name:'Vault & alerts'}));
   fireEvent.click(await screen.findByRole('button',{name:'Open service logs'}));
@@ -167,13 +191,13 @@ it('opens the affected service logs from a saved alert', async () => {
 });
 
 it('keeps service logs pinned when navigating back to the host', async () => {
-  vi.mocked(ListProjects).mockResolvedValue([{...api,services:[{serviceID:'be',role:'backend',port:8000,status:'failed',health:'unhealthy'}]}] as unknown as projectModels.ProjectState[]);
+  vi.mocked(ListProjects).mockResolvedValue([{...api,services:[{serviceID:'be',role:'backend',port:8000,status:'failed',health:'unhealthy'}]}] as unknown as models.ProjectState[]);
   render(view);
   fireEvent.click(await screen.findByRole('button',{name:/expand API/i}));
   fireEvent.click(screen.getByRole('button',{name:/backend.*logs/i}));
   await waitFor(() => expect(screen.getByRole('combobox',{name:'Log service'})).toHaveProperty('value','be'));
   fireEvent.click(screen.getByRole('button',{name:'Pin log source'}));
-  fireEvent.click(screen.getByRole('button',{name:'Overview'}));
+  fireEvent.click(within(screen.getByRole('navigation', {name: 'PoorCloud'})).getByRole('button',{name:'Overview'}));
   await screen.findByRole('heading',{name:'Host overview'});
   expect(screen.getByRole('combobox',{name:'Log service'})).toHaveProperty('value','be');
   fireEvent.click(screen.getByRole('button',{name:'Pin log source'}));
@@ -198,7 +222,7 @@ it('filters deployment attempts by exact operation and reports partial history f
 
 it('localizes service selection and console tabs', async () => {
   localStorage.setItem('lc-lang','id');
-  vi.mocked(ListProjects).mockResolvedValue([{...api,services:[{serviceID:'be',role:'backend',port:8000,status:'failed',health:'unhealthy'}]}] as unknown as projectModels.ProjectState[]);
+  vi.mocked(ListProjects).mockResolvedValue([{...api,services:[{serviceID:'be',role:'backend',port:8000,status:'failed',health:'unhealthy'}]}] as unknown as models.ProjectState[]);
   render(view);
   fireEvent.click(await screen.findByRole('button',{name:'Tampilkan layanan API'}));
   fireEvent.click(screen.getByRole('button',{name:/API · be · backend/}));

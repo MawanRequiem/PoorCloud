@@ -1564,7 +1564,6 @@ type applicationStop struct {
 }
 
 func stopApplicationRun(projectID, runID string) error {
-	cancelProjectBuilds(projectID, 10*time.Second)
 	registry.mu.Lock()
 	p := registry.projects[projectID]
 	if p == nil {
@@ -1605,6 +1604,14 @@ func stopApplicationRun(projectID, runID string) error {
 	}
 	token := acquireStopAdmission(projectID)
 	defer token.Release()
+	registry.mu.RLock()
+	current := registry.projects[projectID]
+	stillCurrent := current != nil && current.RunID == runID
+	registry.mu.RUnlock()
+	if !stillCurrent {
+		return nil
+	}
+	cancelProjectBuilds(projectID, 10*time.Second)
 	tunnel.StopTunnelForProject(projectID)
 	stopErr := stopManagedRuntime(projectID, runID)
 	for _, service := range p.Config.Services {

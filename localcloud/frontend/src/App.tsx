@@ -293,6 +293,7 @@ function App() {
 
       {currentView === "project-detail" && selectedProject && (
         <Suspense fallback={loading}><ProjectDetail
+          key={selectedProject.projectID}
           project={selectedProject}
           sidebarOpen={sidebarOpen}
           onBack={() => setCurrentView("dashboard")}
