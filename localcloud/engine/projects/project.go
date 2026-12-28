@@ -1266,13 +1266,8 @@ func readPendingProjectRemovals() ([]pendingProjectRemoval, error) {
 		if uuid.Validate(record.ProjectID) != nil {
 			return nil, fmt.Errorf("invalid pending project removal ID")
 		}
-		seen := make(map[string]bool, len(record.Artifacts))
-		for _, artifact := range record.Artifacts {
-			key := artifact.ServiceID + "\x00" + artifact.Kind
-			if !validPendingRemovalArtifact(artifact) || seen[key] {
-				return nil, fmt.Errorf("invalid pending artifact cleanup")
-			}
-			seen[key] = true
+		if err := validatePendingRemovalArtifacts(record.Artifacts); err != nil {
+			return nil, err
 		}
 		records = append(records, record)
 	}
@@ -1283,15 +1278,22 @@ func validPendingRemovalArtifact(artifact pendingRemovalArtifact) bool {
 	return artifact.ServiceID != "" && !strings.ContainsRune(artifact.ServiceID, 0) && (artifact.Kind == pendingArtifactStatic || artifact.Kind == pendingArtifactGoBuild)
 }
 
+func validatePendingRemovalArtifacts(artifacts []pendingRemovalArtifact) error {
+	seen := make(map[string]bool, len(artifacts))
+	for _, artifact := range artifacts {
+		key := artifact.ServiceID + "\x00" + artifact.Kind
+		if !validPendingRemovalArtifact(artifact) || seen[key] {
+			return fmt.Errorf("invalid pending artifact cleanup")
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
 func writePendingRemovals(records []pendingProjectRemoval) error {
 	for _, record := range records {
-		seen := make(map[string]bool, len(record.Artifacts))
-		for _, artifact := range record.Artifacts {
-			key := artifact.ServiceID + "\x00" + artifact.Kind
-			if !validPendingRemovalArtifact(artifact) || seen[key] {
-				return fmt.Errorf("invalid pending artifact cleanup")
-			}
-			seen[key] = true
+		if err := validatePendingRemovalArtifacts(record.Artifacts); err != nil {
+			return err
 		}
 	}
 	path, err := pendingRemovalPath()
@@ -1302,29 +1304,13 @@ func writePendingRemovals(records []pendingProjectRemoval) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".pending-removals-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	if _, err := file.Write(data); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	return os.Rename(file.Name(), path)
+	return atomicWriteFile(path, data)
 }
 
 func pendingRemovalArtifacts(p *Project) []pendingRemovalArtifact {
 	artifacts := make([]pendingRemovalArtifact, 0, len(p.Builds))
 	for serviceID, build := range p.Builds {
-		if serviceID == "" || build.ServiceID != serviceID {
+		if serviceID == "" || strings.ContainsRune(serviceID, 0) {
 			continue
 		}
 		if build.ArtifactID != "" {

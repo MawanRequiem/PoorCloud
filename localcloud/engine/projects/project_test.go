@@ -464,6 +464,51 @@ func TestPendingRemovalCleansSlashServiceIDByDigest(t *testing.T) {
 	}
 }
 
+func TestPendingRemovalUsesBuildMapKeyForMalformedRecord(t *testing.T) {
+	dir := t.TempDir()
+	ResetForTesting(dir)
+	core.SetStorageDir(dir)
+	t.Cleanup(core.ResetStorageDir)
+	projectID := "9f893d92-5f69-4f74-8834-f8ae154bd940"
+	serviceID := "owned-service"
+	arbitraryID := "untrusted/embedded-service"
+	for _, id := range []string{serviceID, arbitraryID} {
+		artifactDir, err := goBuildDirectory(projectID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(artifactDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(artifactDir, "binary"), []byte("build"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := &Project{Builds: map[string]ServiceBuildRecord{
+		serviceID: {ServiceID: arbitraryID},
+		"":        {ServiceID: "empty-key"},
+		"bad\x00key": {ServiceID: "nul-key"},
+	}}
+	artifacts := pendingRemovalArtifacts(project)
+	if len(artifacts) != 1 || artifacts[0].ServiceID != serviceID {
+		t.Fatalf("pending artifacts = %#v", artifacts)
+	}
+	if err := recordPendingProjectRemoval(projectID, artifacts); err != nil {
+		t.Fatal(err)
+	}
+	if err := retryPendingProjectRemovals(); err != nil {
+		t.Fatal(err)
+	}
+	ownedDir, _ := goBuildDirectory(projectID, serviceID)
+	if _, err := os.Stat(ownedDir); !os.IsNotExist(err) {
+		t.Fatalf("key-owned artifact remains: %v", err)
+	}
+	untrustedDir, _ := goBuildDirectory(projectID, arbitraryID)
+	if _, err := os.Stat(untrustedDir); err != nil {
+		t.Fatalf("embedded ID artifact was touched: %v", err)
+	}
+}
+
 func TestPendingRemovalRejectsNULArtifactServiceID(t *testing.T) {
 	ResetForTesting(t.TempDir())
 	path, err := pendingRemovalPath()
