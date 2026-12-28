@@ -4,7 +4,7 @@ import { FrontendConnection } from "./FrontendConnection";
 import { LangProvider } from "../i18n";
 import type { ProjectState } from "../types";
 import { core, vercel } from "../../wailsjs/go/models";
-import { ConnectFrontend, DeployFrontend, GetProject, ListConnections, PrepareVercelDeployment, PrepareVercelStaticDeployment, RecoverFrontendDeployment, SyncFrontendDeployment } from "../../wailsjs/go/main/App";
+import { ConnectFrontend, ConnectProvider, DeployFrontend, GetProject, ListConnections, PrepareVercelDeployment, PrepareVercelStaticDeployment, RecoverFrontendDeployment, SyncFrontendDeployment } from "../../wailsjs/go/main/App";
 import { EventsOn } from "../../wailsjs/runtime/runtime";
 
 vi.mock("../../wailsjs/go/main/App", () => ({
@@ -168,6 +168,56 @@ it("disables review without a healthy public endpoint", async () => {
   await screen.findByRole("option", {name:"v"});
   expect(screen.getByRole("button", {name:/review deployment/i}).hasAttribute("disabled")).toBe(true);
   expect(PrepareVercelDeployment).not.toHaveBeenCalled();
+});
+
+it("requires a token before creating a new Vercel connection", async () => {
+  view();
+  await screen.findByRole("option", {name:"v"});
+  fireEvent.change(screen.getByLabelText(/Vercel Connection/), {target:{value:"__new__"}});
+  fireEvent.click(screen.getByRole("button", {name:/review deployment/i}));
+  expect((await screen.findByRole("alert")).textContent).toMatch(/Vercel API Token is required/i);
+  expect(ConnectProvider).not.toHaveBeenCalled();
+  expect(PrepareVercelDeployment).not.toHaveBeenCalled();
+});
+
+it("creates a new connection with the entered token before preparing", async () => {
+  vi.mocked(ConnectProvider).mockResolvedValue(core.ProviderConnection.createFrom({provider:"vercel",connectionID:"v-new"}));
+  const refreshed = {...project, configRevision:9, config:{...project.config, frontend:{...project.config?.frontend, connectionID:"v-new"}}} as ProjectState;
+  vi.mocked(GetProject).mockResolvedValue(refreshed as never);
+  vi.mocked(PrepareVercelDeployment).mockResolvedValue(vercel.DeploymentPreparation.createFrom({...prep, projectRevision:9}));
+  view();
+  await screen.findByRole("option", {name:"v"});
+  fireEvent.change(screen.getByLabelText(/Vercel Connection/), {target:{value:"__new__"}});
+  fireEvent.change(screen.getByLabelText(/Vercel API Token/), {target:{value:"  secret-token  "}});
+  fireEvent.click(screen.getByRole("button", {name:/review deployment/i}));
+  await waitFor(() => expect(ConnectProvider).toHaveBeenCalledWith("vercel", "secret-token", "secure"));
+  await waitFor(() => expect(PrepareVercelDeployment).toHaveBeenCalledWith("local-1", 9));
+  expect(GetProject).toHaveBeenCalledWith("local-1");
+  expect(screen.queryByLabelText(/Vercel API Token/)).toBeNull();
+  expect(screen.queryByDisplayValue(/secret-token/)).toBeNull();
+});
+
+it("shows deployment ready when the matching readiness event arrives", async () => {
+  const onUpdated = vi.fn();
+  render(<LangProvider><FrontendConnection project={project} onClose={vi.fn()} onUpdated={onUpdated} /></LangProvider>);
+  await screen.findByRole("option", {name:"v"});
+  const handler = vi.mocked(EventsOn).mock.calls.find(([event]) => event === "frontend-status")?.[1] as ((data: unknown) => void) | undefined;
+  act(() => handler?.({projectID:"local-1", status:"syncing", readyState:"READY", deploymentID:"d-ready", deploymentURL:"store.vercel.app"}));
+  expect(await screen.findByText("Deployment Ready")).toBeTruthy();
+  expect(screen.getByText("ID: d-ready")).toBeTruthy();
+  expect(onUpdated).toHaveBeenCalledOnce();
+});
+
+it("reports a rejected reconciliation request", async () => {
+  const unknownProject = {...project, deployment:{operationID:"op-1"}} as ProjectState;
+  vi.mocked(RecoverFrontendDeployment).mockRejectedValue(new Error("reconciliation unavailable"));
+  view(unknownProject);
+  await screen.findByRole("option", {name:"v"});
+  const handler = vi.mocked(EventsOn).mock.calls.find(([event]) => event === "frontend-status")?.[1] as ((data: unknown) => void) | undefined;
+  act(() => handler?.({projectID:"local-1", status:"unknown", error:"reconcile required"}));
+  fireEvent.click(screen.getByRole("button", {name:/reconcile deployment status/i}));
+  expect((await screen.findByRole("alert")).textContent).toMatch(/reconciliation unavailable/);
+  expect(RecoverFrontendDeployment).toHaveBeenCalledWith("local-1", "op-1");
 });
 
 it("prepares static artifact delivery with the current revision", async () => {
