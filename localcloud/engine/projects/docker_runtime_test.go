@@ -73,7 +73,7 @@ func TestDockerOwnedServiceLifecycleNative(t *testing.T) {
 	storage := r04Reset(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "compose.yaml")
-	port := r04FreePort(t)
+	port := applicationFreePort(t)
 	source := fmt.Sprintf("services:\n  web:\n    image: %q\n    entrypoint: ['node']\n    command: ['-e', %q]\n    ports: ['127.0.0.1:%d:8080/tcp']\n", image, `console.log('fixture stdout');console.error('fixture stderr');require('http').createServer((req,res)=>res.end('owned fixture')).listen(8080,'0.0.0.0')`, port)
 	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
 		t.Fatal(err)
@@ -189,7 +189,7 @@ func TestDockerOwnedBindMountsNative(t *testing.T) {
 	if err := os.Chmod(output, 0777); err != nil {
 		t.Fatal(err)
 	}
-	path, port := filepath.Join(root, "compose.yaml"), r04FreePort(t)
+	path, port := filepath.Join(root, "compose.yaml"), applicationFreePort(t)
 	command := `const fs=require('fs'); const text=fs.readFileSync('/fixture/read.txt','utf8'); let mode='writable'; try{fs.writeFileSync('/fixture/read.txt','unexpected')}catch(e){mode=e.code} fs.writeFileSync('/output/result.txt',text); require('http').createServer((req,res)=>res.end(mode)).listen(8080,'0.0.0.0')`
 	source := fmt.Sprintf(`services:
   web:
@@ -270,7 +270,7 @@ func TestDockerOwnedVolumeSurvivesRemovalNative(t *testing.T) {
 	r04Reset(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "compose.yaml")
-	port := r04FreePort(t)
+	port := applicationFreePort(t)
 	command := `const fs=require('fs'),p='/tmp/poorcloud-fixture-count';const count=fs.existsSync(p)?Number(fs.readFileSync(p))+1:1;fs.writeFileSync(p,String(count));require('http').createServer((req,res)=>res.end(String(count))).listen(8080,'0.0.0.0')`
 	source := fmt.Sprintf("services:\n  web:\n    image: %q\n    entrypoint: ['node']\n    command: ['-e', %q]\n    volumes: ['data:/tmp']\nvolumes: {data: {}}\n", image, command)
 	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
@@ -332,9 +332,9 @@ func TestDockerOwnedPairGatewayNative(t *testing.T) {
 	source.WriteString("services:\n")
 	var services []ServiceConfig
 	for _, role := range []ServiceRole{ServiceRoleBackend, ServiceRoleFrontend} {
-		port := r04FreePort(t)
+		port := applicationFreePort(t)
 		for len(services) != 0 && port == services[0].Port {
-			port = r04FreePort(t)
+			port = applicationFreePort(t)
 		}
 		command := fmt.Sprintf(`require('http').createServer((req,res)=>res.end(%q)).listen(8080,'0.0.0.0')`, role)
 		fmt.Fprintf(&source, "  %s:\n    image: %q\n    entrypoint: ['node']\n    command: ['-e', %q]\n    ports: ['127.0.0.1:%d:8080/tcp']\n", role, image, command, port)
