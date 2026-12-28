@@ -16,6 +16,24 @@ import (
 	"localcloud/engine/scanner"
 )
 
+func TestAdaptResourceCallback(t *testing.T) {
+	if got := adaptResourceCallback(nil); got != nil {
+		t.Fatal("nil listener must remain nil")
+	}
+
+	called := false
+	adapted := adaptResourceCallback(func(projectID string, ramMB int64, cpuPercent float64, timestamp int64) {
+		called = true
+		if projectID != "project" || ramMB != 123 || cpuPercent != 4.5 || timestamp != 67 {
+			t.Fatalf("unexpected resource callback: %q %d %g %d", projectID, ramMB, cpuPercent, timestamp)
+		}
+	})
+	adapted("project", "run", 123, 4.5, 67, true)
+	if !called {
+		t.Fatal("resource listener was not dispatched")
+	}
+}
+
 func testScan(name string) *scanner.ScanResult {
 	return &scanner.ScanResult{
 		Name:        name,
@@ -33,6 +51,168 @@ func testConfig(port int, memMB int64) process.RunConfig {
 		MemoryMB:    memMB,
 		CPUCores:    1,
 	}
+}
+
+func TestRunIdentityGuardsZeroStatsFromReplacedMonitor(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	id, err := RegisterProject(testScan("monitor-run-identity"), testConfig(3100, 256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer RemoveProject(id)
+
+	registry.mu.Lock()
+	registry.projects[id].RunID = "run-current"
+	registry.projects[id].RamMB = 15
+	registry.projects[id].CpuPercent = 6
+	registry.mu.Unlock()
+
+	if !IsProjectRunCurrent(id, "run-current") {
+		t.Fatal("active run rejected")
+	}
+	var emitted []struct {
+		projectID, runID string
+		ramMB            int64
+		cpu              float64
+		timestamp        int64
+		available        bool
+	}
+	emit := func(projectID, runID string, ramMB int64, cpu float64, timestamp int64, available bool) {
+		emitted = append(emitted, struct {
+			projectID, runID string
+			ramMB            int64
+			cpu              float64
+			timestamp        int64
+			available        bool
+		}{projectID, runID, ramMB, cpu, timestamp, available})
+	}
+	handleResourceMonitorEvent(id, "run-current", context.Background(), map[string]interface{}{
+		"ramMB": int64(0), "cpuPercent": float64(0), "timestamp": int64(1234), "cpuAvailable": true,
+	}, emit)
+	p, _ := SnapshotProject(id)
+	if p.RamMB != 0 || !p.RamAvailable || p.CpuPercent != 0 || !p.CpuAvailable {
+		t.Fatalf("measured zero sample not retained: %+v", p)
+	}
+	if len(emitted) != 1 || emitted[0].projectID != id || emitted[0].runID != "run-current" || emitted[0].ramMB != 0 || emitted[0].cpu != 0 || emitted[0].timestamp != 1234 || !emitted[0].available {
+		t.Fatalf("resource callback identity/sample mismatch: %+v", emitted)
+	}
+
+	handleResourceMonitorEvent(id, "run-current", context.Background(), map[string]interface{}{
+		"ramMB": int64(23), "cpuPercent": float64(0), "timestamp": int64(2345), "cpuAvailable": false,
+	}, emit)
+	p, _ = SnapshotProject(id)
+	if p.RamMB != 23 || !p.RamAvailable || p.CpuPercent != 0 || p.CpuAvailable || len(emitted) != 2 || emitted[1].timestamp != 2345 || emitted[1].available {
+		t.Fatalf("unavailable CPU sample mismatch: project=%+v emitted=%+v", p, emitted)
+	}
+
+	before := len(emitted)
+	handleResourceMonitorEvent(id, "run-current", context.Background(), map[string]interface{}{
+		"ramMB": "bad", "cpuPercent": float64(9), "timestamp": int64(3456),
+	}, emit)
+	p, _ = SnapshotProject(id)
+	if len(emitted) != before || p.RamMB != 23 || p.CpuPercent != 0 {
+		t.Fatalf("malformed sample was accepted: project=%+v emitted=%+v", p, emitted)
+	}
+
+	registry.mu.Lock()
+	registry.projects[id].RunID = "run-replacement"
+	registry.mu.Unlock()
+	if IsProjectRunCurrent(id, "run-current") {
+		t.Fatal("replaced run accepted")
+	}
+	if !IsProjectRunCurrent(id, "run-replacement") {
+		t.Fatal("replacement run rejected")
+	}
+	stale := func(runID string, ctx context.Context) {
+		t.Helper()
+		handleResourceMonitorEvent(id, runID, ctx, map[string]interface{}{
+			"ramMB": int64(99), "cpuPercent": float64(99), "timestamp": int64(4567), "cpuAvailable": true,
+		}, emit)
+	}
+	stale("run-current", context.Background())
+	stale("run-replacement", canceledContext(t))
+	p, _ = SnapshotProject(id)
+	if len(emitted) != before || p.RamMB != 23 || p.CpuPercent != 0 || p.CpuAvailable {
+		t.Fatalf("inactive monitor changed state or emitted: project=%+v emitted=%+v", p, emitted)
+	}
+}
+
+func TestIsProjectRunCurrentRejectsReplacedRun(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	id, err := RegisterProject(testScan("monitor-current"), testConfig(3100, 256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer RemoveProject(id)
+	registry.mu.Lock()
+	registry.projects[id].RunID = "run-new"
+	registry.mu.Unlock()
+	if IsProjectRunCurrent(id, "run-old") {
+		t.Fatal("replaced run accepted")
+	}
+	if !IsProjectRunCurrent(id, "run-new") {
+		t.Fatal("current run rejected")
+	}
+}
+
+func TestUpdateProjectStatsForRunGuardsSamples(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	id, err := RegisterProject(testScan("monitor-stats"), testConfig(3100, 256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer RemoveProject(id)
+	registry.mu.Lock()
+	registry.projects[id].RunID = "run-current"
+	registry.projects[id].RamMB = 12
+	registry.projects[id].CpuPercent = 8
+	registry.projects[id].RamAvailable = true
+	registry.projects[id].CpuAvailable = true
+	registry.mu.Unlock()
+
+	t.Run("genuine zero", func(t *testing.T) {
+		if !updateProjectStatsForRun(id, "run-current", context.Background(), 0, 0, true) {
+			t.Fatal("current sample rejected")
+		}
+		p, _ := SnapshotProject(id)
+		if p.RamMB != 0 || !p.RamAvailable || p.CpuPercent != 0 || !p.CpuAvailable {
+			t.Fatalf("zero sample not retained: %+v", p)
+		}
+	})
+	t.Run("CPU unavailable", func(t *testing.T) {
+		if !updateProjectStatsForRun(id, "run-current", context.Background(), 23, 0, false) {
+			t.Fatal("first CPU sample rejected")
+		}
+		p, _ := SnapshotProject(id)
+		if p.RamMB != 23 || !p.RamAvailable || p.CpuPercent != 0 || p.CpuAvailable {
+			t.Fatalf("CPU availability lost: %+v", p)
+		}
+	})
+	for _, tc := range []struct {
+		name  string
+		runID string
+		ctx   context.Context
+	}{
+		{name: "stale run", runID: "run-old", ctx: context.Background()},
+		{name: "canceled context", runID: "run-current", ctx: canceledContext(t)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if updateProjectStatsForRun(id, tc.runID, tc.ctx, 99, 99, true) {
+				t.Fatal("inactive sample accepted")
+			}
+			p, _ := SnapshotProject(id)
+			if p.RamMB != 23 || p.CpuPercent != 0 || p.CpuAvailable {
+				t.Fatalf("inactive sample changed stats: %+v", p)
+			}
+		})
+	}
+}
+
+func canceledContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
 }
 
 // Regression: when a dev server exited, nothing updated the registry, so the

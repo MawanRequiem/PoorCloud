@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"reflect"
@@ -10,6 +11,53 @@ import (
 
 	"localcloud/engine/scanner"
 )
+
+func TestSnapshotManagedServiceResourcesKeepsZeroAndUnknownForCurrentRuns(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	current := &managedService{config: ServiceConfig{ServiceID: "web"}, runID: "web-run", ctx: context.Background(), status: "running", ramAvailable: true, ramMB: 0, cpuAvailable: false}
+	stale := &managedService{config: ServiceConfig{ServiceID: "api"}, runID: "old-api-run", ctx: context.Background(), status: "running", ramAvailable: true, ramMB: 2048, cpuAvailable: true, cpuPercent: 90}
+	registry.mu.Lock()
+	registry.projects["metrics"] = &Project{ProjectID: "metrics", RunID: "app-run", RamMB: 0, CpuPercent: 0, RamAvailable: true, CpuAvailable: false, serviceRuns: map[string]*managedService{"web": current, "api": stale}}
+	registry.mu.Unlock()
+
+	state, ok := SnapshotManagedServiceResources("metrics", "app-run", "web", "web-run")
+	if !ok || state.RamMB != 0 || !state.RamAvailable || state.CpuPercent != 0 || state.CpuAvailable {
+		t.Fatalf("current service snapshot = %+v, accepted=%v", state, ok)
+	}
+	if _, ok := SnapshotManagedServiceResources("metrics", "app-run", "api", "new-api-run"); ok {
+		t.Fatal("accepted stale service run")
+	}
+	if _, ok := SnapshotManagedServiceResources("metrics", "old-app-run", "web", "web-run"); ok {
+		t.Fatal("accepted stale application run")
+	}
+}
+
+func TestRecordManagedResourceKeepsUnmeasuredPairValuesUnknown(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	web := &managedService{config: ServiceConfig{ServiceID: "web"}, runID: "web-run", ctx: context.Background(), status: "running"}
+	api := &managedService{config: ServiceConfig{ServiceID: "api"}, runID: "api-run", ctx: context.Background(), status: "running"}
+	registry.mu.Lock()
+	registry.projects["metrics"] = &Project{ProjectID: "metrics", RunID: "app-run", ProcessStatus: "running", serviceRuns: map[string]*managedService{"web": web, "api": api}}
+	registry.mu.Unlock()
+
+	if !recordManagedResource("metrics", "app-run", web, 1536, 0, false) {
+		t.Fatal("failed to record web metrics")
+	}
+	if !recordManagedResource("metrics", "app-run", api, 512, 25, true) {
+		t.Fatal("failed to record API metrics")
+	}
+	state, err := SnapshotProject("metrics")
+	if err != nil || !state.RamAvailable || state.RamMB != 2048 || state.CpuAvailable {
+		t.Fatalf("did not preserve known RAM and unknown CPU: state=%+v err=%v", state, err)
+	}
+	if !recordManagedResource("metrics", "app-run", web, 1536, 50, true) {
+		t.Fatal("failed to record web CPU metrics")
+	}
+	state, err = SnapshotProject("metrics")
+	if err != nil || !state.RamAvailable || state.RamMB != 2048 || !state.CpuAvailable || state.CpuPercent != 75 {
+		t.Fatalf("did not aggregate both services: state=%+v err=%v", state, err)
+	}
+}
 
 func TestLegacySettingsPreserveSingleServiceAndApplyLimits(t *testing.T) {
 	root := t.TempDir()
@@ -178,6 +226,38 @@ func TestPrepareLiveLimitsRejectsReplacementService(t *testing.T) {
 	request.ServiceRunID, request.ConfigRevision = "replacement", 1
 	if _, err := PrepareLiveLimits(request); err == nil || !strings.Contains(err.Error(), "settings changed") {
 		t.Fatalf("stale config was not rejected: %v", err)
+	}
+}
+
+func TestPairedServiceSettingsUpdateOneServiceAndRejectStaleOrCollidingPorts(t *testing.T) {
+	id, _ := applicationFixture(t, true, nil)
+	before, err := SnapshotProject(id)
+	if err != nil { t.Fatal(err) }
+	backend, frontend := before.Config.Services[0], before.Config.Services[1]
+	updated := cloneProjectConfig(before.Config)
+	updated.Services[0].Port = applicationFreePort(t)
+	for updated.Services[0].Port == frontend.Port {
+		updated.Services[0].Port = applicationFreePort(t)
+	}
+	updated.Services[0].Health.Path = "/ready"
+	if err := UpdateProjectSettings(id, updated, before.ConfigRevision); err != nil { t.Fatal(err) }
+	after, err := SnapshotProject(id)
+	if err != nil { t.Fatal(err) }
+	if after.Config.Services[0].Port == backend.Port || after.Config.Services[0].Health.Path != "/ready" || !reflect.DeepEqual(after.Config.Services[1], frontend) {
+		t.Fatalf("single-service edit changed unexpected config: %+v", after.Config.Services)
+	}
+	if err := UpdateProjectSettings(id, updated, before.ConfigRevision); err == nil || !strings.Contains(err.Error(), "settings changed elsewhere") {
+		t.Fatalf("stale revision was not rejected: %v", err)
+	}
+	collision := cloneProjectConfig(after.Config)
+	collision.Services[0].Port = collision.Services[1].Port
+	if err := UpdateProjectSettings(id, collision, after.ConfigRevision); err == nil {
+		t.Fatal("colliding service ports were accepted")
+	}
+	unchanged, err := SnapshotProject(id)
+	if err != nil { t.Fatal(err) }
+	if !reflect.DeepEqual(after.Config, unchanged.Config) || after.ConfigRevision != unchanged.ConfigRevision {
+		t.Fatal("rejected settings update mutated project config")
 	}
 }
 

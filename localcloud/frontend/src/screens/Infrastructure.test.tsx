@@ -1,12 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { CancelOperation, DiscardDockerReview, GetOperation, PickDockerBuild, ReviewDockerTransfer, ReviewDockerCreate, StartDockerOperation, ListDockerInfrastructure, ReadDockerContainerDetails } from '../../wailsjs/go/main/App';
+import { CancelOperation, DiscardDockerReview, DockerComposeStackAction, GetOperation, PickDockerBuild, ReviewDockerTransfer, ReviewDockerCreate, StartDockerOperation, ListDockerInfrastructure, ReadDockerContainerDetails } from '../../wailsjs/go/main/App';
 import { Infrastructure } from './Infrastructure';
 import { main, operations, projects } from '../../wailsjs/go/models';
 
 vi.mock('../../wailsjs/go/main/App', () => ({
-  ListDockerInfrastructure: vi.fn(async () => ({objects:[],composeAvailable:true})),
-  DockerContainerAction: vi.fn(), DockerResourceAction: vi.fn(), SetDockerLink: vi.fn(),
+  ListDockerInfrastructure: vi.fn(async () => ({objects:[{id:'project-a',name:'project-a',kind:'compose',daemon:'daemon-a',status:'running',linkedProjects:0,owned:true}],composeAvailable:true})),
+  DockerContainerAction: vi.fn(), DockerResourceAction: vi.fn(), DockerComposeStackAction: vi.fn(), SetDockerLink: vi.fn(),
   ReadDockerContainerDetails: vi.fn(),
   PickDockerBuild: vi.fn(async () => ({id:'build-review', kind:'build', image:'fixture:local', context:'/workspace', dockerfile:'/workspace/Dockerfile', dockerfileSHA256:'reviewed-digest', daemon:'local-daemon'})),
   ReviewDockerTransfer: vi.fn(async (kind: string, image: string) => ({id:`${kind}-review`,kind,image,registry:'ghcr.io',daemon:'local-daemon',previousImage:'sha256:previous'})),
@@ -17,9 +17,64 @@ vi.mock('../../wailsjs/go/main/App', () => ({
 }));
 
 beforeEach(() => {
-  sessionStorage.clear();
-  vi.clearAllMocks();
+sessionStorage.clear();
+vi.clearAllMocks();
+vi.mocked(ListDockerInfrastructure).mockReset().mockResolvedValue(new main.DockerInfrastructure({objects:[{id:'project-a',name:'project-a',kind:'compose',daemon:'daemon-a',status:'running',linkedProjects:0,owned:true}],composeAvailable:true}));
   vi.mocked(GetOperation).mockResolvedValue(new operations.OperationState({id:'docker-operation',kind:'docker-build',status:'running'}));
+});
+
+it('disables Compose actions for stacks without ownership', async () => {
+  const stack = {id:'project-a',name:'project-a',kind:'compose',daemon:'daemon-a',status:'stopped',linkedProjects:0,owned:false};
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[stack],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()}/>);
+  expect((await screen.findByRole('button',{name:'Start stack'}) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('starts and stops the exact reviewed stack on its target daemon', async () => {
+  const stopped = {id:'project-a',name:'project-a',kind:'compose',daemon:'daemon-a',status:'stopped',linkedProjects:0,owned:true};
+  const running = {...stopped,status:'running'};
+  const stoppedAgain = {...stopped,status:'stopped'};
+  vi.mocked(ListDockerInfrastructure)
+    .mockResolvedValueOnce(new main.DockerInfrastructure({objects:[stopped],composeAvailable:true}))
+    .mockResolvedValueOnce(new main.DockerInfrastructure({objects:[running],composeAvailable:true}))
+    .mockResolvedValueOnce(new main.DockerInfrastructure({objects:[stoppedAgain],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Start stack'}));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button',{name:/Start/}));
+  await waitFor(()=>expect(DockerComposeStackAction).toHaveBeenNthCalledWith(1,stopped,'start'));
+  fireEvent.click(await screen.findByRole('button',{name:'Stop stack'}));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button',{name:/Stop/}));
+  await waitFor(()=>expect(DockerComposeStackAction).toHaveBeenNthCalledWith(2,running,'stop'));
+  expect(await screen.findByRole('button',{name:'Start stack'})).toBeTruthy();
+});
+
+it('dismisses a Compose review without changing the stack', async () => {
+  const stack = {id:'project-a',name:'project-a',kind:'compose',daemon:'daemon-a',status:'running',linkedProjects:0,owned:true};
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[stack],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Stop stack'}));
+  fireEvent.click(await screen.findByRole('button',{name:/Cancel/i}));
+  expect(DockerComposeStackAction).not.toHaveBeenCalled();
+});
+
+it('reports Compose action failure and refreshes inventory after success', async () => {
+  const stack = {id:'project-a',name:'project-a',kind:'compose',daemon:'daemon-a',status:'running',linkedProjects:0,owned:true};
+  vi.mocked(ListDockerInfrastructure)
+    .mockResolvedValueOnce(new main.DockerInfrastructure({objects:[stack],composeAvailable:true}))
+    .mockResolvedValueOnce(new main.DockerInfrastructure({objects:[{...stack,status:'stopped'}],composeAvailable:true}));
+  vi.mocked(DockerComposeStackAction).mockRejectedValueOnce(new Error('daemon refused action'));
+  render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Stop stack'}));
+  const dialog = await screen.findByRole('alertdialog');
+  fireEvent.click(within(dialog).getByRole('button',{name:/Stop/}));
+  expect((await screen.findByRole('alert')).textContent).toContain('daemon refused action');
+  expect(ListDockerInfrastructure).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  fireEvent.click(await screen.findByRole('button',{name:'Stop stack'}));
+  const retryDialog = await screen.findByRole('alertdialog');
+  fireEvent.click(within(retryDialog).getByRole('button',{name:/Stop/}));
+  await waitFor(()=>expect(ListDockerInfrastructure).toHaveBeenCalledTimes(2));
+  expect(await screen.findByRole('button',{name:'Start stack'})).toBeTruthy();
 });
 
 const snapshot = {logs:'fixture output',logsTruncated:false,logsUnavailable:false,statsAvailable:true,cpuPercent:12.5,memoryUsageBytes:1048576,memoryLimitBytes:134217728,configuredMemoryBytes:134217728,configuredNanoCPUs:500000000,configuredCPUQuota:0,configuredCPUPeriod:0,ports:[{containerPort:'80/tcp',hostIP:'127.0.0.1',hostPort:'8080'},{containerPort:'90/tcp',hostIP:'',hostPort:''}],mounts:[{type:'volume',source:'fixture-data',destination:'/data',readOnly:true}]};

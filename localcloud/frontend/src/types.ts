@@ -19,7 +19,9 @@ export interface ProjectState {
   limitsStatus: string;
   frontendStatus: string;
   ramMB: number;
+  ramAvailable?: boolean;
   cpuPercent: number;
+  cpuAvailable?: boolean;
   memoryLimitMB: number;
   cpuCores?: number;
   runtime: string;
@@ -74,6 +76,8 @@ export interface ResourceUsageEvent {
   projectID: string;
   ramMB: number;
   cpuPercent: number;
+  ramAvailable?: boolean;
+  cpuAvailable?: boolean;
   timestamp: number;
 }
 

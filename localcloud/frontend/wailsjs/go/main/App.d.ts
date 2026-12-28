@@ -48,6 +48,8 @@ export function DisconnectProvider(arg1:string):Promise<main.DisconnectReport>;
 
 export function DismissDeploymentTombstone(arg1:string):Promise<void>;
 
+export function DockerComposeStackAction(arg1:projects.DockerObject,arg2:string):Promise<void>;
+
 export function DockerContainerAction(arg1:projects.DockerObject,arg2:string):Promise<void>;
 
 export function DockerResourceAction(arg1:projects.DockerObject,arg2:string):Promise<void>;

@@ -471,6 +471,10 @@ func ReadDockerInfrastructure(ctx context.Context) (objects []DockerObject, comp
 }
 
 func (run dockerRunner) inventory(ctx context.Context) ([]DockerObject, bool, error) {
+	return run.inventoryWithComposeReceipt(ctx, verifyDockerComposeReceipt)
+}
+
+func (run dockerRunner) inventoryWithComposeReceipt(ctx context.Context, receipt func(context.Context, string, string, string) error) ([]DockerObject, bool, error) {
 	endpoint, err := run.endpoint(ctx)
 	if err != nil {
 		return nil, false, err
@@ -517,6 +521,8 @@ func (run dockerRunner) inventory(ctx context.Context) ([]DockerObject, bool, er
 		}
 		for i := range stacks {
 			stacks[i].Daemon = daemon
+			ids, discoveryErr := discoverDockerComposeMembers(ctx, stacks[i], daemon, run, receipt)
+			stacks[i].Owned = discoveryErr == nil && len(ids) > 0
 		}
 		inventory = append(inventory, stacks...)
 	} else if !errors.Is(err, errComposeUnavailable) {
