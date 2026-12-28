@@ -117,7 +117,6 @@ func r04StaticConfig(t *testing.T, root string, pair bool) ProjectConfig {
 	return cfg
 }
 
-
 func r04Register(t *testing.T, cfg ProjectConfig) string {
 	t.Helper()
 	root := cfg.Run.ProjectPath
