@@ -23,6 +23,7 @@ import { ResourceChart } from "../components/ResourceChart";
 import { StatusDot } from "../components/StatusDot";
 import { FrontendConnection } from "../components/FrontendConnection";
 import { PublicationControls } from "../components/PublicationControls";
+import { GatewaySettings } from "../components/GatewaySettings";
 import { RuntimeSelection, runtimeChoice, useRuntimeInventory } from "../components/RuntimeSelection";
 import { BrowserOpenURL } from "../../wailsjs/runtime/runtime";
 import {
@@ -32,6 +33,7 @@ import {
   ScanProject,
   ListConnections,
   BuildService,
+  CancelOperation,
   GetOperation,
   StartService,
   StartPreview,
@@ -53,7 +55,7 @@ import {
 } from "../../wailsjs/go/main/App";
 import { useLang } from "../i18n";
 import type { ProjectState } from "../types";
-import type { core, projects } from "../../wailsjs/go/models";
+import { projects, type core } from "../../wailsjs/go/models";
 
 interface ProjectDetailProps {
   project: ProjectState;
@@ -101,6 +103,10 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [showQR, setShowQR] = useState(false);
   const [showFrontendModal, setShowFrontendModal] = useState(false);
   const [previewAction, setPreviewAction] = useState<string | null>(null);
+  const [buildOperation, setBuildOperation] = useState<{serviceID:string;id:string;phase?:string}>();
+  const mounted = useRef(true);
+  const operationPollTimer = useRef<number | undefined>(undefined);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearTimeout(operationPollTimer.current); operationPollTimer.current = undefined; }; }, []);
 
   const isRunning = project.processStatus === "running" || project.status === "running";
   const isPartial = project.processStatus === "partial";
@@ -146,12 +152,17 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const isStopping = project.processStatus === "stopping";
 
   const waitForOperation = async (operationID: string) => {
-    const deadline = Date.now() + 10_000;
     for (;;) {
       const operation = await GetOperation(operationID);
+      if (!mounted.current) return operation;
+      setBuildOperation(current => current?.id === operationID ? {...current,phase:operation.phase} : current);
       if (operation.status !== "running") return operation;
-      if (Date.now() >= deadline) throw new Error("Build is still running; check Logs for progress.");
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await new Promise<void>(resolve => {
+        operationPollTimer.current = window.setTimeout(() => {
+          operationPollTimer.current = undefined;
+          resolve();
+        }, 100);
+      });
     }
   };
 
@@ -215,6 +226,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [deploymentModes, setDeploymentModes] = useState<Record<string,string>>({});
   const [runtimeSelections, setRuntimeSelections] = useState<Record<string,projects.RuntimeSelectionConfig>>({});
   const [writableHosts, setWritableHosts] = useState<Record<string,string>>({});
+  const [endpointDraft, setEndpointDraft] = useState(() => projects.BackendEndpointConfig.createFrom(project.config?.backendEndpoint ?? {mode:'local',gatewayMode:'direct',apiPrefix:'/api'}));
   const singleService = project.config?.services?.length === 1 ? project.config.services[0] : undefined;
   const legacyRuntimeEditable = !hasServicePair && (!singleService || ['node','bun'].includes(singleService.runtime)) && singleService?.runtimeKind !== 'docker';
   const [environmentReview, setEnvironmentReview] = useState<{serviceID:string; rows:{key:string; sources:string[]}[]}>();
@@ -321,12 +333,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const previousProject = useRef(project.projectID);
   const draftDirty = useRef(false);
 
-  // Sync draft ONLY when project ID or revision changes (telemetry updates won't erase edits!)
-  useEffect(() => {
-    if (previousProject.current === project.projectID && draftDirty.current && !savedPending.current) return;
-    previousProject.current = project.projectID;
-    draftRevision.current = project.configRevision;
-    savedPending.current = false;
+  const resetSettingsDraft = () => {
     setDraftPort(project.port || 3000);
     setDraftScript(project.scriptName || "dev");
     setDraftRuntime(project.runtime || "node");
@@ -344,6 +351,16 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     setDeploymentModes({});
     setRuntimeSelections({});
     setWritableHosts({});
+    setEndpointDraft(projects.BackendEndpointConfig.createFrom(project.config?.backendEndpoint ?? {mode:'local',gatewayMode:'direct',apiPrefix:'/api'}));
+  };
+
+  // Sync draft ONLY when project ID or revision changes (telemetry updates won't erase edits!)
+  useEffect(() => {
+    if (previousProject.current === project.projectID && draftDirty.current && !savedPending.current) return;
+    previousProject.current = project.projectID;
+    draftRevision.current = project.configRevision;
+    savedPending.current = false;
+    resetSettingsDraft();
   }, [project.projectID, project.configRevision]);
 
   const isSettingsDirty =
@@ -360,30 +377,15 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     draftHealthStartup !== (project.config?.health?.startupSeconds || 45) ||
     JSON.stringify(draftActions) !== JSON.stringify(project.config?.urlActions ?? []) ||
     environmentDraft !== formatEnvironment(project.config?.environment) || Object.keys(serviceEnvironments).length > 0 ||
-    Object.keys(deploymentModes).length > 0 || Object.keys(runtimeSelections).length > 0 || Object.keys(writableHosts).length > 0;
+    Object.keys(deploymentModes).length > 0 || Object.keys(runtimeSelections).length > 0 || Object.keys(writableHosts).length > 0 ||
+    !!(project.config?.services?.some(service => service.role === 'backend') && JSON.stringify(endpointDraft) !== JSON.stringify(project.config?.backendEndpoint ?? {mode:'local',gatewayMode:'direct',apiPrefix:'/api'}));
 
   useUnsavedNavigation(isSettingsDirty);
   draftDirty.current = isSettingsDirty;
 
   const handleDiscardSettings = () => {
     draftRevision.current = project.configRevision;
-    setDraftPort(project.port || 3000);
-    setDraftScript(project.scriptName || "dev");
-    setDraftRuntime(project.runtime || "node");
-    setDraftMem(project.memoryLimitMB || 1024);
-    setDraftCPU(project.cpuCores || 2);
-    setDraftPubMode(project.config?.publishing?.mode || "off");
-    setDraftPubConn(project.config?.publishing?.connectionID || "");
-    setDraftPubHostname(project.config?.publishing?.hostname || "");
-    setDraftHealthPath(project.config?.health?.path || "/");
-    setDraftHealthStatus(project.config?.health?.expectedStatus || 200);
-    setDraftHealthStartup(project.config?.health?.startupSeconds || 45);
-    setDraftActions(project.config?.urlActions ?? []);
-    setEnvironmentDraft(formatEnvironment(project.config?.environment));
-    setServiceEnvironments({});
-    setDeploymentModes({});
-    setRuntimeSelections({});
-    setWritableHosts({});
+    resetSettingsDraft();
     setSettingsError(null);
   };
 
@@ -400,7 +402,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
 
     setSettingsSaving(true);
     try {
-      const fullConfig = {
+      const fullConfig = projects.ProjectConfig.createFrom({
         ...project.config,
         run: hasServicePair ? project.config!.run : {
           ...project.config?.run,
@@ -429,6 +431,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
           zoneID: project.config?.publishing?.zoneID,
         },
         frontend: project.config?.frontend,
+        ...(project.config?.services?.some(service => service.role === 'backend') ? {backendEndpoint: endpointDraft} : {}),
         urlActions: draftActions,
         environment: parseEnvironment(environmentDraft),
         services: project.config?.services?.map(service=>{
@@ -437,7 +440,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
           const runtimeSelection = runtimeSelections[service.serviceID];
           const writable = writableHosts[service.serviceID];
           if (mode === undefined && !edited && !runtimeSelection && writable === undefined) return service;
-          const next = {...service};
+          const next = projects.ServiceConfig.createFrom(service);
           if (writable !== undefined && service.docker) next.docker = {...service.docker,writableMountSubpaths:writable.split('\n').map(path=>path.trim()).filter(Boolean),reviewFingerprint:undefined};
           if (runtimeSelection) next.runtimeSelection = runtimeSelection;
           if (mode !== undefined) next.previewKind = mode;
@@ -447,9 +450,9 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
           }
           return next;
         }),
-      };
+      });
 
-      await UpdateProjectSettings(project.projectID, fullConfig as any, draftRevision.current);
+      await UpdateProjectSettings(project.projectID, fullConfig, draftRevision.current);
 	      savedPending.current = true;
       setSettingsSuccess(true);
       setTimeout(() => setSettingsSuccess(false), 2000);
@@ -581,12 +584,14 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                           setLimitDraft({projectID: project.projectID, serviceID: service.serviceID, applicationRunID, serviceRunID, configRevision: project.configRevision, cpuCores: configuredService.cpuCores, memoryMB: configuredService.memoryMB});
                         }}>Edit {service.serviceID} limits</button>}
                         {!!previewKind && (
+                          <>
                           <button type="button" disabled={!!previewAction || isStopping}
                             className={action}
                             onClick={async () => {
                               setPreviewAction(service.serviceID); setServiceError("");
                               try {
                                 const operation = await BuildService(project.projectID, service.serviceID, project.configRevision);
+                                setBuildOperation({serviceID:service.serviceID,id:operation.id,phase:operation.phase});
                                 const finished = await waitForOperation(operation.id);
                                 if (finished.status === "failed") {
                                   setServiceError(previewKind === "static" && active
@@ -595,10 +600,12 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                                 }
                                 onUpdated?.();
                               } catch (error) { setServiceError(String(error)); }
-                              finally { setPreviewAction(null); }
+                              finally { if (mounted.current) { setPreviewAction(null); setBuildOperation(undefined); } }
                             }}>
-                            {previewAction === service.serviceID ? "Building…" : "Build"}
+                            {previewAction === service.serviceID ? `Building… ${buildOperation?.phase || ''}` : service.artifact ? `Build · ${new Date(service.artifact.createdAt).toLocaleString()}` : "Build"}
                           </button>
+                          {buildOperation?.serviceID === service.serviceID && <button type="button" className={action} onClick={async()=>{try{await CancelOperation(buildOperation.id);}catch(error){setServiceError(String(error));}}}>Cancel build</button>}
+                          </>
                         )}
                         <button type="button" disabled={!!serviceAction || !!previewAction || isStarting || isStopping || !previewKind && project.processStatus === "stopped" || !active && waitingForBackend}
                           className={action}
@@ -609,8 +616,8 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                               else if (previewKind) await StartPreview(project.projectID, service.serviceID, project.configRevision);
                               else await StartService(project.projectID, service.serviceID);
                               onUpdated?.();
-                            } catch (error) { setServiceError(String(error)); }
-                            finally { setServiceAction(null); }
+                            } catch (error) { if (mounted.current) setServiceError(String(error)); }
+                            finally { if (mounted.current) { setServiceAction(null); onUpdated?.(); } }
                           }}>
                           {serviceAction === service.serviceID ? "Working…" : `${active ? "Stop" : previewKind ? "Preview" : "Start"} ${service.serviceID}`}
                         </button>
@@ -940,6 +947,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
               </div>
             </div>
 
+            {!!project.config?.services?.some(service => service.role === 'backend') && <GatewaySettings value={endpointDraft} disabled={settingsLocked || settingsSaving} onChange={value => { draftDirty.current = true; setEndpointDraft(value); }}/>}
             {!!project.config?.services?.length && <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
               <h3 className="font-semibold">Service deployment modes</h3>
               <p className="text-muted">Changing settings invalidates saved builds. Build again before starting static or production services.</p>

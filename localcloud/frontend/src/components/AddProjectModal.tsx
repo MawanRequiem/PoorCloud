@@ -6,6 +6,7 @@ import { projects, type core, type scanner } from '../../wailsjs/go/models';
 import { useDialogFocus } from '../lib/useDialogFocus';
 import { useLang } from '../i18n';
 import { RuntimeSelection, runtimeChoice, useRuntimeInventory } from './RuntimeSelection';
+import { GatewaySettings } from './GatewaySettings';
 
 interface Props {
   open: boolean;
@@ -50,6 +51,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
   const [compose, setCompose] = useState('');
   const [dockerReview, setDockerReview] = useState<Record<string, projects.DockerReview>>();
   const [services, setServices] = useState<projects.ServiceConfig[]>([]);
+  const [backendEndpoint, setBackendEndpoint] = useState(() => projects.BackendEndpointConfig.createFrom({mode:'local',gatewayMode:'direct',apiPrefix:'/api'}));
   const [importDefaults, setImportDefaults] = useState<{memoryMB?: number; cpuCores?: number; runtime?: 'node' | 'bun'}>();
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState(false);
@@ -189,7 +191,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
           previewCommand: service.previewCommand?.executable.trim() ? service.previewCommand : undefined,
         })),
         publishing:{mode:linked?'temporary':'off',target:backendOnly?'api':'site'},
-        backendEndpoint:linked?{mode:'tunnel',tunnelMode:'temporary',gatewayMode:'direct',apiPrefix:'/api'}:undefined,
+        backendEndpoint:services.some(service=>service.role==='backend') ? backendEndpoint : undefined,
         frontend:linked?{...vercel,target:'preview',requestMode:'browser',autoSync:false}:undefined,
       }));
       setSaved(id);
@@ -304,6 +306,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
             {linked && <><label className="grid gap-1">Vercel project ID<input className="panel-input" required value={vercel.projectID} onChange={e=>setVercel({...vercel,projectID:e.target.value})}/></label><label className="grid gap-1">Team ID (optional)<input className="panel-input" value={vercel.teamID} onChange={e=>setVercel({...vercel,teamID:e.target.value})}/></label><label className="grid gap-1">Preview environment key<input className="panel-input" required value={vercel.envKey} onChange={e=>setVercel({...vercel,envKey:e.target.value})}/></label></>}
           </fieldset>
         </details>}
+        {review && services.some(service=>service.role==='backend') && <GatewaySettings value={backendEndpoint} disabled={busy||!!saved} onChange={value=>setBackendEndpoint(value)}/>}
         {review&&<section className="rounded-lg border border-line p-3 space-y-2"><h3 className="font-semibold">{text('Commands to run','Perintah yang akan dijalankan')}</h3><p>{services.length} services · {totals.cpu} CPU · {totals.ram} MB RAM</p><ul className="space-y-2">{services.map(service=>{
           const choice = runtimeChoice(service,runtimeInventory);
           return <li key={service.serviceID} className="break-all"><p className="font-mono">{service.serviceID}: {service.recipe?.id === 'go' ? `go ${service.previewKind === 'command' ? `build ${service.recipe.goPackage} / run built executable` : `run ${service.recipe.goPackage}`}` : service.recipe ? `${service.recipe.id} ${[service.previewKind ? service.recipe.buildScript : service.recipe.devScript, service.previewKind === 'command' ? service.recipe.previewScript : undefined].filter(Boolean).join(' / ')}` : (service.previewKind === 'static' ? [service.buildCommand] : service.previewKind === 'command' ? [service.buildCommand, service.previewCommand] : [service.devCommand]).filter(command=>!!command).map(command=>JSON.stringify([command.executable,...(command.args??[])])).join(' / ')}{service.previewKind==='static' ? ` · ${service.outputDir}` : ''}</p><p className={choice.unavailable?'text-warn-fg':'text-muted'}>Runtime: {choice.label}{choice.unavailable?text(' — not available. Choose another runtime to start.',' — tidak tersedia. Pilih runtime lain untuk memulai.'):''}</p></li>;

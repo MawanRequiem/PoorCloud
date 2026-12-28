@@ -1,9 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ProjectDetail } from './ProjectDetail';
 import { LangProvider } from '../i18n';
 import type { ProjectState } from '../types';
-import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings } from '../../wailsjs/go/main/App';
+import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, BuildService, GetOperation, CancelOperation } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
  RunURLActions:vi.fn(async()=>[{id:'a',status:'unknown',configRevision:1,endpointGeneration:3}]),ReconcileURLAction:vi.fn().mockResolvedValue(undefined),
@@ -13,6 +13,7 @@ vi.mock('../../wailsjs/go/main/App',()=>({
  GetServiceHistory:vi.fn(async () => [{dayStartMS:Date.UTC(2026,0,2),cpu:{coverageMS:60000,mean:125,peak:200},memory:{coverageMS:0,mean:0,peak:0}}]),
  GetSystemInfo:vi.fn(async () => ({os:'windows'})),
  LoadConfig:vi.fn(async () => ({environment:{app_mode:'global'}})),
+BuildService:vi.fn().mockResolvedValue({id:'build-1',phase:'queued'}),GetOperation:vi.fn().mockResolvedValue({id:'build-1',status:'running',phase:'building'}),CancelOperation:vi.fn().mockResolvedValue(undefined),
  UpdateProjectSettings:vi.fn().mockResolvedValue(undefined),RemoveProject:vi.fn(),
  ScanProject:vi.fn().mockResolvedValue({scripts:{dev:'vite'}}),ListConnections:vi.fn().mockResolvedValue([]),
  ListRuntimeCandidates:vi.fn(async()=>[{product:'node',version:'22.0.0',path:'/usr/bin/node',source:'system'}]),
@@ -51,7 +52,7 @@ it('retains dirty settings through runtime and external configuration refreshes'
 });
 
 it('preserves service topology and backend delivery settings when saving',async()=>{
- const config={...project.config,services:[{serviceID:'frontend',role:'frontend'},{serviceID:'backend',role:'backend'}],backendEndpoint:{mode:'local',apiPrefix:'/api'},vercelDelivery:{mode:'git'}};
+ const config={...project.config,services:[{serviceID:'frontend',role:'frontend'},{serviceID:'backend',role:'backend'}],backendEndpoint:{mode:'local',apiPrefix:'/api'},vercelDelivery:{deliveryMode:'git'}};
  render(<View p={{...project,config} as unknown as ProjectState}/>);
  fireEvent.click(screen.getByRole('button',{name:'Settings'}));
  expect((screen.getAllByRole('spinbutton')[0] as HTMLInputElement).disabled).toBe(true);
@@ -124,6 +125,40 @@ it('shows overridden environment sources without exposing credential references'
  expect(await screen.findByText('Service overrides Global, Project')).toBeTruthy();
  expect(screen.getByText('Credential')).toBeTruthy();
  expect(screen.queryByText(/vault:opaque/)).toBeNull();
+});
+
+it('edits backend endpoint routing in settings without changing publication', async () => {
+ const config = {...project.config,services:[{serviceID:'api',role:'backend',port:8080}],backendEndpoint:{mode:'local',apiPrefix:'/v1',stripPrefix:false}};
+ render(<View p={{...project,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ expect(screen.getByLabelText('API endpoint')).toBeTruthy();
+ expect((screen.getByLabelText('API endpoint') as HTMLSelectElement).value).toBe('local');
+ fireEvent.change(screen.getByLabelText('API prefix'),{target:{value:'/backend'}});
+ fireEvent.click(screen.getByLabelText('Strip API prefix'));
+ expect(screen.getByText('Public route preview: /backend → backend /')).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalledWith('p1',expect.objectContaining({
+  backendEndpoint:expect.objectContaining({mode:'local',apiPrefix:'/backend',stripPrefix:true}),
+  publishing:expect.objectContaining({mode:'off'}),
+ }),1));
+});
+it('keeps long builds cancellable and preserves the active preview on failure',async()=>{
+ vi.useFakeTimers();
+ try {
+  vi.mocked(GetOperation).mockResolvedValue({id:'build-exact',status:'running',phase:'building'} as never);
+  vi.mocked(BuildService).mockResolvedValue({id:'build-exact',phase:'queued'} as never);
+  const service={serviceID:'frontend',role:'frontend',previewKind:'static',artifact:{createdAt:Date.UTC(2026,0,1)},status:'running',health:'healthy',port:5173,runID:'frontend-run',pid:123};
+  render(<View p={{...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+  await act(async()=>{fireEvent.click(screen.getByRole('button',{name:/Build ·/}));});
+  expect(screen.getByRole('button',{name:'Cancel build'})).toBeTruthy();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(10_100);});
+  fireEvent.click(screen.getByRole('button',{name:'Cancel build'}));
+  expect(CancelOperation).toHaveBeenCalledWith('build-exact');
+  vi.mocked(GetOperation).mockResolvedValue({id:'build-exact',status:'failed',phase:'failed',message:'compile error'} as never);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(100);});
+  expect(screen.getByText(/Static build failed; the previous preview remains active/)).toBeTruthy();
+  expect(screen.getByText(/Build ·/)).toBeTruthy();
+ } finally { vi.useRealTimers(); }
 });
 
 it('locks settings while a paired application is partially running',()=>{
