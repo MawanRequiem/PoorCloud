@@ -125,9 +125,6 @@ func dockerRegistryForImage(image string) string {
 	if hasSlash && (first == "localhost" || strings.ContainsAny(first, ".:")) {
 		return first
 	}
-	if !hasSlash {
-		return "docker.io"
-	}
 	return "docker.io"
 }
 
@@ -269,13 +266,13 @@ func (run dockerRunner) recheckDockerAction(ctx context.Context, review DockerAc
 	return endpoint, run.checkActionDaemon(ctx, endpoint, review.Daemon)
 }
 
-// Docker progress may include Dockerfile RUN output, credential-helper messages
-// or arbitrary registry content. Discard stdout; retain bounded stderr solely
-// for safe diagnostic classification, never expose the raw text.
 func dockerBuildArguments(image, context string) []string {
 	return []string{"build", "--file", "-", "--tag", image, "--", context}
 }
 
+// Docker progress may include Dockerfile RUN output, credential-helper messages
+// or arbitrary registry content. Discard stdout; retain bounded stderr solely
+// for safe diagnostic classification, never expose the raw text.
 func executeDockerAction(ctx context.Context, review DockerActionReview) error {
 	run := dockerRunner(dockerCommand)
 	endpoint, err := run.recheckDockerAction(ctx, review)
