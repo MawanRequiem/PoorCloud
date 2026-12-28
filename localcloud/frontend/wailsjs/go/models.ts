@@ -1700,7 +1700,9 @@ export namespace projects {
 	    limitsStatus: string;
 	    frontendStatus: string;
 	    ramMB: number;
+	    ramAvailable: boolean;
 	    cpuPercent: number;
+	    cpuAvailable: boolean;
 	    memoryLimitMB: number;
 	    cpuCores: number;
 	    runtime: string;
@@ -1746,7 +1748,9 @@ export namespace projects {
 	        this.limitsStatus = source["limitsStatus"];
 	        this.frontendStatus = source["frontendStatus"];
 	        this.ramMB = source["ramMB"];
+	        this.ramAvailable = source["ramAvailable"];
 	        this.cpuPercent = source["cpuPercent"];
+	        this.cpuAvailable = source["cpuAvailable"];
 	        this.memoryLimitMB = source["memoryLimitMB"];
 	        this.cpuCores = source["cpuCores"];
 	        this.runtime = source["runtime"];
@@ -2235,6 +2239,7 @@ export namespace vercel {
 	    intendedProjectName?: string;
 	    fileCount?: number;
 	    totalBytes?: number;
+	    artifactID?: string;
 	    // Go type: time
 	    expiresAt: any;
 	
@@ -2261,6 +2266,7 @@ export namespace vercel {
 	        this.intendedProjectName = source["intendedProjectName"];
 	        this.fileCount = source["fileCount"];
 	        this.totalBytes = source["totalBytes"];
+	        this.artifactID = source["artifactID"];
 	        this.expiresAt = this.convertValues(source["expiresAt"], null);
 	    }
 	

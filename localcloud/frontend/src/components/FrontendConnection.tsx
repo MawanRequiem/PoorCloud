@@ -3,12 +3,17 @@ import React, { useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import { Globe, ArrowRight, Check, AlertTriangle, ExternalLink, X, RefreshCw, Unlink } from "lucide-react";
 import type { ProjectState } from "../types";
-import type { core } from "../../wailsjs/go/models";
+import type { core, projects, vercel } from "../../wailsjs/go/models";
 import { useT } from "../i18n";
 import {
   ConnectFrontend,
   DisconnectFrontend,
   SyncFrontendDeployment,
+  PrepareVercelDeployment,
+  PrepareVercelStaticDeployment,
+  DeployFrontend,
+  RecoverFrontendDeployment,
+  GetProject,
   ConnectProvider,
   ListConnections,
 } from "../../wailsjs/go/main/App";
@@ -62,6 +67,9 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
     deploymentURL?: string;
     status?: string;
   } | null>(null);
+  const [preparation, setPreparation] = useState<vercel.DeploymentPreparation | null>(null);
+  const reviewGeneration = useRef(0);
+  const [outcomeUnknown, setOutcomeUnknown] = useState(false);
 
   // Load available connections
   useEffect(() => {
@@ -93,7 +101,13 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
       error?: string;
     }) => {
       if (data.projectID !== project.projectID) return;
-      if (data.status === "deployed" || data.readyState === "READY") {
+      if (data.status === "unknown") {
+        setOutcomeUnknown(true);
+        setPreparation(null);
+        setError(data.error || "Deployment outcome is unknown. Reconcile before any retry.");
+        setLoading(false);
+        onUpdated();
+      } else if (data.status === "deployed" || data.readyState === "READY") {
         setDeployResult({
           deploymentID: data.deploymentID,
           deploymentURL: data.deploymentURL,
@@ -101,9 +115,6 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
         });
         setLoading(false);
         onUpdated();
-      } else if (data.status === "unknown") {
-        setError(data.error || "Deployment status is unknown. Check again to resume.");
-        setLoading(false); onUpdated();
       } else if (data.status === "failed" || data.readyState === "ERROR" || data.readyState === "CANCELED") {
         setError(data.error || `Deployment failed with status: ${data.readyState || data.status}`);
         setLoading(false);
@@ -122,10 +133,117 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
     };
   }, [project.projectID, onUpdated]);
 
+  const invalidateReview = () => {
+    reviewGeneration.current += 1;
+    setPreparation(null);
+  };
+
   const handleRequestModeChange = (mode: "browser" | "server") => {
     setRequestMode(mode);
+    invalidateReview();
     if (!existing) {
       setEnvKey(mode === "browser" ? "NEXT_PUBLIC_API_URL" : "API_URL");
+    }
+  };
+
+  const handleReviewDeployment = async () => {
+    setError(null);
+    invalidateReview();
+    const generation = reviewGeneration.current;
+    if (!projectID.trim() || !envKey.trim() || !selectedConnectionID) {
+      setError("Vercel connection, project ID, and environment variable are required.");
+      return;
+    }
+    if (!endpointReady) {
+      setError("Select a healthy public tunnel or external HTTPS backend before review.");
+      return;
+    }
+    if (target === "preview" && !branch.trim()) {
+      setError("Choose the Git branch to deploy this preview.");
+      return;
+    }
+    setLoading(true);
+    try {
+      let connectionID = selectedConnectionID;
+      if (connectionID === "__new__") {
+        if (!token.trim()) throw new Error("Vercel API Token is required to configure a new connection.");
+        const connection = await ConnectProvider("vercel", token.trim(), "secure");
+        connectionID = connection.connectionID;
+        setSelectedConnectionID(connectionID);
+        setToken("");
+      }
+      const frontendCfg = {
+        connectionID, projectID: projectID.trim(), teamID: teamID.trim(),
+        target, branch: target === "preview" ? branch.trim() : "", envKey: envKey.trim(),
+        requestMode, origin: "", autoSync,
+      };
+      const matchesFrontendConfig = (saved: typeof existing) => !!saved && Object.entries(frontendCfg).every(([key, value]) => {
+        const current = saved[key as keyof typeof saved];
+        return value === current || (current === undefined && (value === "" || value === false || value === "browser"));
+      });
+      const sameLink = matchesFrontendConfig(existing);
+      let reviewProject = project;
+      if (!sameLink) {
+        await ConnectFrontend(project.projectID, frontendCfg as projects.FrontendConfig);
+        reviewProject = await GetProject(project.projectID) as ProjectState;
+        const saved = reviewProject.config?.frontend;
+        if (!matchesFrontendConfig(saved)) {
+          throw new Error("Frontend configuration changed during review. Review the current configuration again.");
+        }
+      }
+      const staticDelivery = reviewProject.config?.vercelDelivery?.deliveryMode === "static";
+      const result = staticDelivery
+        ? await PrepareVercelStaticDeployment(project.projectID, reviewProject.configRevision)
+        : await PrepareVercelDeployment(project.projectID, reviewProject.configRevision);
+      if (generation !== reviewGeneration.current) return;
+      if (result.incompatibilities?.length) throw new Error(result.incompatibilities.join("; "));
+      setPreparation(result);
+      onUpdated();
+    } catch (err: unknown) {
+      if (generation === reviewGeneration.current) setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (generation === reviewGeneration.current) setLoading(false);
+    }
+  };
+  const handleApproveDeployment = async () => {
+    if (!preparation || outcomeUnknown) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await DeployFrontend(project.projectID, preparation.preparationID);
+      setPreparation(null);
+      setDeployResult({ deploymentID: result.deploymentID, deploymentURL: result.deploymentURL, status: result.status });
+      setLoading(["BUILDING", "QUEUED"].includes(result.status));
+      onUpdated();
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      let unknown = /unknown|outcome/i.test(message);
+      try {
+        const current = await GetProject(project.projectID);
+        unknown ||= current.deployment?.status === "unknown";
+      } catch {
+        // Preserve the provider error; no retry is offered unless reconciliation is available.
+      }
+      setOutcomeUnknown(unknown);
+      setPreparation(null);
+      setError(message);
+      setLoading(false);
+      onUpdated();
+    }
+  };
+
+  const handleReconcile = async () => {
+    if (!project.deployment?.operationID) return;
+    setLoading(true);
+    try {
+      const result = await RecoverFrontendDeployment(project.projectID, project.deployment.operationID);
+      setOutcomeUnknown(false);
+      setError(result.error || null);
+      onUpdated();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -182,9 +300,12 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
         autoSync,
       };
 
-      const sameLink = existing && Object.entries(frontendCfg).every(([key,value]) => value === (existing as any)[key]);
+      const sameLink = !!existing && Object.entries(frontendCfg).every(([key, value]) => {
+        const saved = existing[key as keyof typeof existing];
+        return value === saved || (saved === undefined && (value === "" || value === false || value === "browser"));
+      });
       if (!sameLink) {
-        await ConnectFrontend(project.projectID, frontendCfg as any);
+        await ConnectFrontend(project.projectID, frontendCfg as projects.FrontendConfig);
         onUpdated();
       }
 
@@ -294,7 +415,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
             </label>
             <select id="vercel-selectedConnectionID"
               value={selectedConnectionID}
-              onChange={(e) => setSelectedConnectionID(e.target.value)}
+                onChange={(e) => { setSelectedConnectionID(e.target.value); invalidateReview(); }}
               className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
             >
               {vercelConnections.map((c) => (
@@ -333,7 +454,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                 type="text"
                 placeholder="prj_..."
                 value={projectID}
-                onChange={(e) => setProjectID(e.target.value)}
+                onChange={(e) => { setProjectID(e.target.value); invalidateReview(); }}
                 className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               />
             </div>
@@ -345,7 +466,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                 type="text"
                 placeholder="team_..."
                 value={teamID}
-                onChange={(e) => setTeamID(e.target.value)}
+                onChange={(e) => { setTeamID(e.target.value); invalidateReview(); }}
                 className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               />
             </div>
@@ -393,8 +514,11 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                 value={target}
                 aria-label="Target Environment"
                 onChange={(e) => {
-                  setTarget(e.target.value as "preview" | "production");
+                  const next = e.target.value;
+                  if (next !== "preview" && next !== "production") return;
+                  setTarget(next);
                   setAutoSync(false);
+                  invalidateReview();
                 }}
                 className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               >
@@ -409,7 +533,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
               <input id="vercel-envKey"
                 type="text"
                 value={envKey}
-                onChange={(e) => setEnvKey(e.target.value)}
+                onChange={(e) => { setEnvKey(e.target.value); invalidateReview(); }}
                 className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               />
             </div>
@@ -426,7 +550,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                 aria-label="Preview Git branch"
                 required
                 value={branch}
-                onChange={(e) => setBranch(e.target.value)}
+                onChange={(e) => { setBranch(e.target.value); invalidateReview(); }}
                 className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               />
             </div>
@@ -437,8 +561,8 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
           <div className="mt-4 space-y-2 rounded-lg border border-line p-3 text-xs">
             <label className="flex cursor-pointer items-start gap-2">
               <input type="checkbox" className="size-4 shrink-0 accent-accent" checked={autoSync}
-                disabled={loading || canResume || !supportsAutoSync && !autoSync}
-                onChange={e => setAutoSync(e.target.checked)} />
+                disabled={canResume || !supportsAutoSync && !autoSync}
+                onChange={e => { setAutoSync(e.target.checked); invalidateReview(); }} />
               {t.autoDeploy}
             </label>
             {target === "production" && <p className="text-warn-fg">{t.productionWarning}</p>}
@@ -451,6 +575,27 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
         )}
 
         {/* Progress & Result */}
+        {preparation && (
+          <section aria-label="Deployment review" className="mt-4 space-y-3 rounded-xl border border-line bg-bg/50 p-3 text-[13px]">
+            <h3 className="font-semibold text-fg">Review Vercel deployment</h3>
+            <dl className="grid gap-2 sm:grid-cols-2">
+              <div><dt className="text-muted">Vercel project</dt><dd>{preparation.providerProjectName} ({preparation.providerProjectId})</dd></div>
+              <div><dt className="text-muted">Target</dt><dd>{preparation.target}{preparation.target === "preview" ? ` · ${preparation.branch}` : " · linked production branch"}</dd></div>
+              <div><dt className="text-muted">Git source</dt><dd>{preparation.gitSourceSummary || "Static artifact"}</dd></div>
+              <div><dt className="text-muted">Backend endpoint</dt><dd className="break-all font-mono">{preparation.publicEndpoint}</dd></div>
+              {preparation.deliveryMode === "static" && <div><dt className="text-muted">Static artifact</dt><dd>{preparation.fileCount} files · {preparation.totalBytes} bytes</dd>{preparation.artifactID && <dd className="font-mono">ID: {preparation.artifactID}</dd>}</div>}
+              {preparation.envChanges?.map((change, index) => <div key={`${change.key}-${index}`}><dt className="text-muted">Environment change</dt><dd>{change.key}: {change.action} · {change.target}{change.gitBranch ? ` · ${change.gitBranch}` : ""}</dd></div>)}
+              {preparation.incompatibilities?.map((item) => <div key={item} className="text-bad-fg">{item}</div>)}
+            </dl>
+            <div className="flex gap-2">
+              <button disabled={loading || !!preparation.incompatibilities?.length} onClick={handleApproveDeployment} className="h-10 rounded-lg bg-accent px-4 font-bold text-on-accent disabled:opacity-50">Approve and deploy</button>
+              <button disabled={loading} onClick={() => setPreparation(null)} className="h-10 rounded-lg border border-line px-4 text-muted">Cancel review</button>
+            </div>
+          </section>
+        )}
+
+        {outcomeUnknown && <button disabled={loading} onClick={handleReconcile} className="mt-3 h-10 rounded-lg border border-line px-4 text-fg">Reconcile deployment status</button>}
+
         {deployResult && (
           <div
             role="status" className={`mt-4 rounded-xl border p-3 text-[13px] ${
@@ -522,18 +667,18 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
               Cancel
             </button>
             <button
-              onClick={handleSaveAndDeploy}
-              disabled={loading || (!endpointReady && !canResume)}
+              onClick={canResume ? handleSaveAndDeploy : handleReviewDeployment}
+              disabled={loading || (!endpointReady && !canResume) || outcomeUnknown}
               className="flex items-center gap-1.5 rounded-lg bg-accent px-4 h-10 text-[13px] font-bold text-on-accent hover:bg-accent-strong disabled:opacity-50"
             >
               {loading ? (
                 <>
                   <RefreshCw className="h-3.5 w-3.5 motion-safe:animate-spin" />
-                  Updating & Deploying…
+                  {preparation ? "Preparing review…" : "Updating & Deploying…"}
                 </>
               ) : (
                 <>
-                  {canResume ? "Check deployment" : "Update URL & Deploy"}
+                  {canResume ? "Check deployment" : "Review deployment"}
                   <ArrowRight className="h-3.5 w-3.5" />
                 </>
               )}

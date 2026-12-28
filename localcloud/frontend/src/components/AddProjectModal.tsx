@@ -6,6 +6,7 @@ import { projects, type core, type scanner } from '../../wailsjs/go/models';
 import { useDialogFocus } from '../lib/useDialogFocus';
 import { useLang } from '../i18n';
 import { RuntimeSelection, runtimeChoice, useRuntimeInventory } from './RuntimeSelection';
+import { GatewaySettings } from './GatewaySettings';
 
 interface Props {
   open: boolean;
@@ -50,6 +51,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
   const [compose, setCompose] = useState('');
   const [dockerReview, setDockerReview] = useState<Record<string, projects.DockerReview>>();
   const [services, setServices] = useState<projects.ServiceConfig[]>([]);
+  const [backendEndpoint, setBackendEndpoint] = useState(() => projects.BackendEndpointConfig.createFrom({mode:'local',gatewayMode:'direct',apiPrefix:'/api'}));
   const [importDefaults, setImportDefaults] = useState<{memoryMB?: number; cpuCores?: number; runtime?: 'node' | 'bun'}>();
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState(false);
@@ -189,7 +191,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
           previewCommand: service.previewCommand?.executable.trim() ? service.previewCommand : undefined,
         })),
         publishing:{mode:linked?'temporary':'off',target:backendOnly?'api':'site'},
-        backendEndpoint:linked?{mode:'tunnel',tunnelMode:'temporary',gatewayMode:'direct',apiPrefix:'/api'}:undefined,
+        backendEndpoint:services.some(service=>service.role==='backend') ? backendEndpoint : undefined,
         frontend:linked?{...vercel,target:'preview',requestMode:'browser',autoSync:false}:undefined,
       }));
       setSaved(id);
@@ -224,7 +226,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
           <p className="text-muted">{text('Pick an empty destination folder. Private HTTPS repositories use your configured Git credential helper. No project commands run during import.', 'Pilih folder tujuan kosong. Repositori HTTPS privat memakai kredensial Git lokal. Impor tidak menjalankan perintah proyek.')}</p>
           <label className="grid gap-1">{text('Repository HTTPS URL','URL HTTPS repositori')}<input className="panel-input" type="url" required value={repository} onChange={e=>setRepository(e.target.value)} disabled={busy}/></label>
           <label className="grid gap-1">{text('Branch','Cabang')}<input className="panel-input" required value={branch} onChange={e=>setBranch(e.target.value)} disabled={busy}/></label>
-          <button className="panel-button" disabled={busy}>{text('Choose destination and clone','Pilih tujuan dan klon')}</button>
+          <button type="submit" className="panel-button" disabled={busy}>{text('Choose destination and clone','Pilih tujuan dan klon')}</button>
         </form>
       </details>}
       {compose && <form className="space-y-4" onSubmit={e=>{e.preventDefault();if(!dockerReview)void reviewCompose();}}>
@@ -259,7 +261,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
         </section>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className="panel-button" disabled={busy||!!saved} onClick={()=>{setCompose('');setDockerReview(undefined);setServices([]);setError('');}}>{t.back}</button>
-          {!dockerReview ? <button className="panel-button panel-primary" disabled={busy}>{text('Review settings','Tinjau pengaturan')}</button> : <>
+          {!dockerReview ? <button type="submit" className="panel-button panel-primary" disabled={busy}>{text('Review settings','Tinjau pengaturan')}</button> : <>
             <button type="button" className="panel-button" disabled={busy} onClick={()=>void saveCompose(false)}>{text('Save only','Simpan saja')}</button>
             <button type="button" className="panel-button panel-primary" disabled={busy} onClick={()=>void saveCompose(true)}>{text('Start locally','Jalankan lokal')}</button>
           </>}
@@ -304,11 +306,12 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
             {linked && <><label className="grid gap-1">Vercel project ID<input className="panel-input" required value={vercel.projectID} onChange={e=>setVercel({...vercel,projectID:e.target.value})}/></label><label className="grid gap-1">Team ID (optional)<input className="panel-input" value={vercel.teamID} onChange={e=>setVercel({...vercel,teamID:e.target.value})}/></label><label className="grid gap-1">Preview environment key<input className="panel-input" required value={vercel.envKey} onChange={e=>setVercel({...vercel,envKey:e.target.value})}/></label></>}
           </fieldset>
         </details>}
+        {review && services.some(service=>service.role==='backend') && <GatewaySettings value={backendEndpoint} disabled={busy||!!saved} onChange={value=>setBackendEndpoint(value)}/>}
         {review&&<section className="rounded-lg border border-line p-3 space-y-2"><h3 className="font-semibold">{text('Commands to run','Perintah yang akan dijalankan')}</h3><p>{services.length} services · {totals.cpu} CPU · {totals.ram} MB RAM</p><ul className="space-y-2">{services.map(service=>{
           const choice = runtimeChoice(service,runtimeInventory);
           return <li key={service.serviceID} className="break-all"><p className="font-mono">{service.serviceID}: {service.recipe?.id === 'go' ? `go ${service.previewKind === 'command' ? `build ${service.recipe.goPackage} / run built executable` : `run ${service.recipe.goPackage}`}` : service.recipe ? `${service.recipe.id} ${[service.previewKind ? service.recipe.buildScript : service.recipe.devScript, service.previewKind === 'command' ? service.recipe.previewScript : undefined].filter(Boolean).join(' / ')}` : (service.previewKind === 'static' ? [service.buildCommand] : service.previewKind === 'command' ? [service.buildCommand, service.previewCommand] : [service.devCommand]).filter(command=>!!command).map(command=>JSON.stringify([command.executable,...(command.args??[])])).join(' / ')}{service.previewKind==='static' ? ` · ${service.outputDir}` : ''}</p><p className={choice.unavailable?'text-warn-fg':'text-muted'}>Runtime: {choice.label}{choice.unavailable?text(' — not available. Choose another runtime to start.',' — tidak tersedia. Pilih runtime lain untuk memulai.'):''}</p></li>;
         })}</ul><p className="text-muted">{text('Only this computer can access the project. Static and production modes may run a build first. Setup won’t open a public tunnel or change your provider settings.', 'Proyek hanya bisa diakses dari komputer ini. Mode statis dan produksi dapat menjalankan build terlebih dahulu. Penyiapan tidak membuka tunnel publik atau mengubah pengaturan penyedia.')}</p>{linked && <p className="text-warn-fg">{text(`To share this API later, start a Quick Tunnel and link Vercel preview project ${vercel.projectID} separately.`, `Untuk membagikan API nanti, jalankan Quick Tunnel dan hubungkan proyek pratinjau Vercel ${vercel.projectID} secara terpisah.`)}</p>}</section>}
-        <div className="flex flex-wrap gap-2"><button type="button" className="panel-button" disabled={busy||!!saved} onClick={()=>{setScan(undefined);setReview(false);}}>{t.back}</button>{!review?<button className="panel-button panel-primary" disabled={busy}>{text('Review settings','Tinjau pengaturan')}</button>:<><button type="button" className="panel-button" disabled={busy} onClick={()=>void save(false)}>{text('Save only','Simpan saja')}</button><button type="button" className="panel-button panel-primary" disabled={busy||services.some(service=>runtimeChoice(service,runtimeInventory).unavailable)} onClick={()=>void save(true)}>{busy?text('Working…','Memproses…'):requiresBuild?text('Build and start locally','Build dan jalankan lokal'):text('Start locally','Jalankan lokal')}</button></>}</div>
+        <div className="flex flex-wrap gap-2"><button type="button" className="panel-button" disabled={busy||!!saved} onClick={()=>{setScan(undefined);setReview(false);}}>{t.back}</button>{!review?<button type="submit" className="panel-button panel-primary" disabled={busy}>{text('Review settings','Tinjau pengaturan')}</button>:<><button type="button" className="panel-button" disabled={busy} onClick={()=>void save(false)}>{text('Save only','Simpan saja')}</button><button type="button" className="panel-button panel-primary" disabled={busy||services.some(service=>runtimeChoice(service,runtimeInventory).unavailable)} onClick={()=>void save(true)}>{busy?text('Working…','Memproses…'):requiresBuild?text('Build and start locally','Build dan jalankan lokal'):text('Start locally','Jalankan lokal')}</button></>}</div>
       </form>}
       {error&&<p role="alert" className="break-words text-bad-fg">{error}</p>}
     </div>
