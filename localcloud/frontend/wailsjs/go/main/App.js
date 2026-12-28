@@ -78,16 +78,16 @@ export function DismissDeploymentTombstone(arg1) {
   return window['go']['main']['App']['DismissDeploymentTombstone'](arg1);
 }
 
+export function DockerComposeStackAction(arg1, arg2) {
+  return window['go']['main']['App']['DockerComposeStackAction'](arg1, arg2);
+}
+
 export function DockerContainerAction(arg1, arg2) {
   return window['go']['main']['App']['DockerContainerAction'](arg1, arg2);
 }
 
 export function DockerResourceAction(arg1, arg2) {
   return window['go']['main']['App']['DockerResourceAction'](arg1, arg2);
-}
-
-export function ReadDockerContainerDetails(arg1) {
-  return window['go']['main']['App']['ReadDockerContainerDetails'](arg1);
 }
 
 export function DownloadBunPortable(arg1) {
@@ -248,6 +248,10 @@ export function PrepareVercelStaticDeployment(arg1, arg2) {
 
 export function PublishApplicationOperation(arg1, arg2) {
   return window['go']['main']['App']['PublishApplicationOperation'](arg1, arg2);
+}
+
+export function ReadDockerContainerDetails(arg1) {
+  return window['go']['main']['App']['ReadDockerContainerDetails'](arg1);
 }
 
 export function ReconcileURLAction(arg1, arg2, arg3, arg4, arg5) {
