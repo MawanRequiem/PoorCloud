@@ -1,5 +1,6 @@
 import { useUnsavedNavigation } from "../lib/useUnsavedNavigation";
-import {formatEnvironment, parseEnvironment} from "../lib/environment";
+import {formatEnvironment, parseEnvironment, reviewEnvironment as buildEnvironmentReview, validateEnvironmentEdits} from "../lib/environment";
+import {EnvironmentReview} from "../components/EnvironmentReview";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -221,31 +222,26 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [writableHosts, setWritableHosts] = useState<Record<string,string>>({});
   const singleService = project.config?.services?.length === 1 ? project.config.services[0] : undefined;
   const legacyRuntimeEditable = !hasServicePair && (!singleService || ['node','bun'].includes(singleService.runtime)) && singleService?.runtimeKind !== 'docker';
-  const [environmentReview, setEnvironmentReview] = useState<{serviceID:string; rows:{key:string; sources:string[]}[]}>();
+  const [environmentReview, setEnvironmentReview] = useState<{serviceID:string; sources:{source:string;values?:Record<string,string>;keys?:string[]}[]}>();
   const [environmentReviewError, setEnvironmentReviewError] = useState('');
+  const environmentReviewRequest = useRef(0);
   async function reviewEnvironment(service: projects.ServiceConfig) {
+    const request = ++environmentReviewRequest.current;
     setEnvironmentReview(undefined);
     setEnvironmentReviewError('');
     try {
       const draft = serviceEnvironments[service.serviceID];
       const inherits = draft?.inherit ?? service.inheritEnvironment;
       const [host, config] = await Promise.all([GetSystemInfo(), inherits ? LoadConfig() : undefined]);
-      const effective = new Map<string,{key:string;sources:string[]}>();
-      const add = (keys:string[], source:string) => {
-        for (const key of keys) {
-          const normalized = host.os === 'windows' ? key.toUpperCase() : key;
-          const previous = effective.get(normalized);
-          effective.set(normalized,{key,sources:[...(previous?.sources??[]),source]});
-        }
-      };
-      if (config) {
-        add(Object.keys(config.environment??{}),'Global');
-        add(Object.keys(parseEnvironment(environmentDraft)),'Project');
-      }
-      add(Object.keys(draft ? parseEnvironment(draft.values) : service.envBindings??{}),'Service');
-      add(Object.keys(service.secretRefs??{}),'Credential');
-      setEnvironmentReview({serviceID:service.serviceID,rows:[...effective.values()].sort((a,b)=>a.key.localeCompare(b.key))});
-    } catch (err) { setEnvironmentReviewError(String(err)); }
+      const sources: {source:string;values?:Record<string,string>;keys?:string[]}[] = [];
+      if (config) sources.push({source:'Global',values:config.environment??{}},{source:'Project',values:parseEnvironment(environmentDraft)});
+      sources.push({source:'Service',values:draft ? parseEnvironment(draft.values) : service.envBindings??{}},{source:'Credential',keys:Object.keys(service.secretRefs??{})});
+      const endpoint = project.config?.backendEndpoint;
+      const endpointKeys = (endpoint?.bindings??[]).filter(binding => service.role==='frontend').map(binding=>binding.envKey);
+      if (endpointKeys.length) sources.push({source:'Endpoint',values:Object.fromEntries(endpointKeys.map(key=>[key,project.backendEndpointURL??project.tunnelURL??'']))});
+      const normalized = host.os==='windows' ? sources.map(source=>({...source,values:source.values && Object.fromEntries(Object.entries(source.values).map(([key,value])=>[key.toUpperCase(),value])),keys:source.keys?.map(key=>key.toUpperCase())})) : sources;
+      if (request === environmentReviewRequest.current) setEnvironmentReview({serviceID:service.serviceID,sources:normalized});
+    } catch (err) { if (request === environmentReviewRequest.current) setEnvironmentReviewError(String(err)); }
   }
   const [actionResults, setActionResults] = useState<projects.URLActionResult[]>([]);
   const [actionsBusy, setActionsBusy] = useState(false);
@@ -409,8 +405,15 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
 
     setSettingsSaving(true);
     try {
-      const fullConfig = {
-        ...project.config,
+    const originalProjectEnvironment = project.config?.environment ?? {};
+    const projectEnvironment = validateEnvironmentEdits(
+      originalProjectEnvironment,
+      environmentDraft,
+      project.config?.services?.flatMap(service => Object.keys(service.secretRefs ?? {})) ?? [],
+      project.config?.backendEndpoint?.bindings?.map(binding => binding.envKey) ?? [],
+    );
+    const fullConfig = {
+      ...project.config,
         run: hasServicePair ? project.config!.run : {
           ...project.config?.run,
           projectPath: project.projectPath,
@@ -439,7 +442,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
         },
         frontend: project.config?.frontend,
         urlActions: draftActions,
-        environment: parseEnvironment(environmentDraft),
+        environment: projectEnvironment,
         services: project.config?.services?.map(service=>{
           const mode = deploymentModes[service.serviceID];
           const edited = serviceEnvironments[service.serviceID];
@@ -465,7 +468,12 @@ if (writable !== undefined && service.docker) next.docker = {...service.docker,w
           if (runtimeSelection) next.runtimeSelection = runtimeSelection;
           if (mode !== undefined) next.previewKind = mode;
           if (edited) {
-            next.envBindings = parseEnvironment(edited.values);
+            next.envBindings = validateEnvironmentEdits(
+          service.envBindings ?? {},
+          edited.values,
+          [...Object.keys(service.secretRefs ?? {}), ...Object.keys(projectEnvironment)],
+          service.role === 'frontend' ? project.config?.backendEndpoint?.bindings?.map(binding => binding.envKey) ?? [] : [],
+        );
             next.inheritEnvironment = edited.inherit;
           }
           return next;
@@ -1168,7 +1176,7 @@ if (writable !== undefined && service.docker) next.docker = {...service.docker,w
                   <label className="flex items-center gap-2"><input type="checkbox" checked={draft.inherit} onChange={e=>{setEnvironmentReview(undefined);setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,inherit:e.target.checked}});}}/>Inherit global and project variables</label>
                   <label className="grid gap-1">{service.serviceID} overrides (NAME=value)<textarea rows={3} className="panel-input font-mono" value={draft.values} onChange={e=>{setEnvironmentReview(undefined);setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,values:e.target.value}});}}/></label>
                   <button type="button" className="panel-button" onClick={()=>void reviewEnvironment(service)}>Review {service.serviceID} variable sources</button>
-                  {environmentReview?.serviceID===service.serviceID && <div className="text-muted"><p>Reviewed sources only. Save, then restart or rebuild to use changes. Engine-owned endpoint variables apply last.</p><dl>{environmentReview.rows.map(row=><div key={row.key} className="flex flex-wrap gap-2"><dt className="font-mono">{row.key}</dt><dd>{row.sources.at(-1)}{row.sources.length>1 ? ` overrides ${row.sources.slice(0,-1).join(', ')}` : ''}</dd></div>)}</dl></div>}
+                  {environmentReview?.serviceID===service.serviceID && <div className="text-muted"><p>Save changes to restart services; browser endpoint changes require a rebuild. Current service keeps its existing environment until restarted.</p><EnvironmentReview sources={environmentReview.sources} protectedKeys={[...Object.keys(service.secretRefs??{}),...environmentReview.sources.filter(source=>source.source==='Global'||source.source==='Project').flatMap(source=>Object.keys(source.values??{}))]} endpointKeys={(project.config?.backendEndpoint?.bindings??[]).filter(binding=>service.role==='frontend').map(binding=>binding.envKey)} authorized={!settingsLocked&&!settingsSaving} onApply={values=>{setServiceEnvironments(old=>({...old,[service.serviceID]:{...draft,values:formatEnvironment(values)}}));setEnvironmentReview(undefined);}} /></div>}
                 </fieldset>;
               })}
             </section>}

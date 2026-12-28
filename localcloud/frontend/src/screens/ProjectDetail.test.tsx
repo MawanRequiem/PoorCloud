@@ -152,6 +152,62 @@ it('shows overridden environment sources without exposing credential references'
  expect(screen.queryByText(/vault:opaque/)).toBeNull();
 });
 
+it('blocks protected direct environment edits but allows ordinary service variables', async () => {
+ const config = {...project.config,environment:{APP_MODE:'stable'},secretRefs:{TOKEN:'vault:project-private'},backendEndpoint:{mode:'local',apiPrefix:'/api',bindings:[{serviceID:'web',envKey:'API_URL'}]},services:[{serviceID:'web',role:'frontend',envBindings:{TOKEN:'vault-value',API_URL:'https://api.example',MODE:'old'},secretRefs:{TOKEN:'vault:private'}}]};
+ render(<View p={{...project,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ const projectVariables = screen.getByLabelText('Project variables (NAME=value)');
+ fireEvent.change(projectVariables,{target:{value:'API_URL=https://attacker.test\nTOKEN=changed'}});
+fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+expect((await screen.findByRole('alert')).textContent).toMatch(/engine-managed or secret/i);
+expect((projectVariables as HTMLTextAreaElement).value).toBe('API_URL=https://attacker.test\nTOKEN=changed');
+ expect(UpdateProjectSettings).not.toHaveBeenCalled();
+ fireEvent.change(projectVariables,{target:{value:'APP_MODE=stable'}});
+ const serviceVariables = screen.getByLabelText('web overrides (NAME=value)');
+ fireEvent.change(serviceVariables,{target:{value:'TOKEN=changed\napi_url=https://attacker.test\nMODE=new'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ expect((await screen.findByRole('alert')).textContent).toMatch(/engine-managed or secret/i);
+ expect(UpdateProjectSettings).not.toHaveBeenCalled();
+ fireEvent.change(serviceVariables,{target:{value:'TOKEN=vault-value\nAPI_URL=https://api.example\nMODE=new'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalled());
+ expect(vi.mocked(UpdateProjectSettings).mock.calls[0][1].services?.find(service=>service.serviceID==='web')?.envBindings).toEqual({TOKEN:'vault-value',API_URL:'https://api.example',MODE:'new'});
+});
+it('preserves credential references when applying service environment overrides', async () => {
+ const service = {serviceID:'api',role:'backend',envBindings:{MODE:'old'},secretRefs:{TOKEN:'vault:private'}};
+ render(<View p={{...project,config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.click(screen.getByRole('button',{name:'Review api variable sources'}));
+ fireEvent.change(await screen.findByLabelText('Bulk non-secret edits (NAME=value)'),{target:{value:'MODE=new'}});
+ fireEvent.click(screen.getByRole('button',{name:'Apply environment edits'}));
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalled());
+ expect(vi.mocked(UpdateProjectSettings).mock.calls[0][1].services).toEqual([{...service,inheritEnvironment:false,envBindings:{MODE:'new'},secretRefs:{TOKEN:'vault:private'}}]);
+});
+
+it('treats endpoint key casing as a Windows collision in the environment review', async () => {
+ const config = {...project.config,backendEndpoint:{mode:'local',apiPrefix:'/api',bindings:[{serviceID:'web',envKey:'API_URL'}]},services:[{serviceID:'web',role:'frontend',envBindings:{api_url:'stale'}}]};
+ render(<View p={{...project,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.click(screen.getByRole('checkbox',{name:'Inherit global and project variables'}));
+ fireEvent.click(screen.getByRole('button',{name:'Review web variable sources'}));
+ expect(await screen.findByText(/Environment edits require settings authorization\./)).toBeTruthy();
+ fireEvent.change(await screen.findByLabelText('Bulk non-secret edits (NAME=value)'),{target:{value:'api_url=https://attacker.test'}});
+ fireEvent.click(screen.getByRole('button',{name:'Apply environment edits'}));
+ expect((await screen.findByRole('alert')).textContent).toMatch(/engine-managed/i);
+});
+
+it('does not apply environment edits when settings authorization is unavailable', async () => {
+ const services = [{serviceID:'api',role:'backend',envBindings:{MODE:'old'}}];
+ render(<View p={{...project,status:'running',processStatus:'running',services,config:{...project.config,services}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.click(screen.getByRole('button',{name:'Review api variable sources'}));
+ const edits = await screen.findByLabelText('Bulk non-secret edits (NAME=value)');
+ expect((edits as HTMLTextAreaElement).disabled).toBe(true);
+ expect(screen.getByRole('button',{name:'Apply environment edits'}).hasAttribute('disabled')).toBe(true);
+ expect(UpdateProjectSettings).not.toHaveBeenCalled();
+});
+
 it('locks settings while a paired application is partially running',()=>{
  render(<View p={{...project,status:'error',processStatus:'partial'}}/>);
  fireEvent.click(screen.getByRole('button',{name:'Settings'}));
