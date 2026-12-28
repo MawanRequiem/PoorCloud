@@ -248,15 +248,15 @@ func (m *Manager) InstallRuntime(ctx context.Context, catalogID string) (*Instal
 	backup := ""
 	if _, err := os.Lstat(destDir); err == nil {
 		backup = filepath.Join(m.storageDir, ".retired-"+filepath.Base(stageDir))
-		if err := os.Rename(destDir, backup); err != nil {
+		if err := renameRuntime(ctx, destDir, backup); err != nil {
 			return nil, fmt.Errorf("retire obsolete runtime: %w", err)
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	if err := os.Rename(extractDir, destDir); err != nil {
+	if err := renameRuntime(ctx, extractDir, destDir); err != nil {
 		if backup != "" {
-			if restoreErr := os.Rename(backup, destDir); restoreErr != nil {
+			if restoreErr := renameRuntime(context.WithoutCancel(ctx), backup, destDir); restoreErr != nil {
 				return nil, fmt.Errorf("activate runtime: %w; previous installation retained at %s: %v", err, backup, restoreErr)
 			}
 		}

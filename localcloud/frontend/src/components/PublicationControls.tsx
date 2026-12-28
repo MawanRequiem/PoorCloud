@@ -1,5 +1,5 @@
 import { Globe } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CancelOperation, GetOperation, PublishApplicationOperation, StopPublishing } from "../../wailsjs/go/main/App";
 import type { ProjectState } from "../types";
 import { useT } from "../i18n";
@@ -7,6 +7,8 @@ import { useT } from "../i18n";
 export function PublicationControls({ project, onUpdated }: { project: ProjectState; onUpdated?: () => void }) {
   const storageKey = `poorcloud.publication.${project.projectID}`;
   const t = useT();
+  const translations = useRef(t);
+  translations.current = t;
   const [operationID, setOperationID] = useState(() => sessionStorage.getItem(storageKey) || "");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -33,20 +35,20 @@ const staticWebsiteNeedsPreview = !isAPI && project.config?.services?.some(servi
         if (disposed) return;
         if (operation.projectID !== project.projectID) throw new Error("Publication operation belongs to another project.");
         if (operation.status === "running") {
-           setMessage(operation.phase === "starting" ? t.publicationStartingServices : t.publicationCheckingReachability);
+           setMessage(operation.phase === "starting" ? translations.current.publicationStartingServices : translations.current.publicationCheckingReachability);
           timer = setTimeout(poll, 500);
           return;
         }
         sessionStorage.removeItem(storageKey);
         setOperationID("");
-         setMessage(operation.status === "succeeded" ? t.publicationReady : "");
-         if (operation.status !== "succeeded") setError(operation.message || t.publicationIncomplete);
+         setMessage(operation.status === "succeeded" ? translations.current.publicationReady : "");
+         if (operation.status !== "succeeded") setError(operation.message || translations.current.publicationIncomplete);
         onUpdated?.();
       } catch (err) {
         if (disposed) return;
         sessionStorage.removeItem(storageKey);
         setOperationID("");
-        setError(`${t.publicationStatusFailed} ${String(err)}`);
+        setError(`${translations.current.publicationStatusFailed} ${String(err)}`);
       }
     };
     void poll();

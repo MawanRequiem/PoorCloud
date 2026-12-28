@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { PublicationControls } from "./PublicationControls";
 import { CancelOperation, GetOperation, PublishApplicationOperation, StopPublishing } from "../../wailsjs/go/main/App";
 import type { ProjectState } from "../types";
@@ -77,6 +77,35 @@ it("localizes publication headings, cancellation labels, and status variants", a
     fireEvent.click(checkingRender.getByRole("button", { name: cancel }));
     await waitFor(() => expect(CancelOperation).toHaveBeenCalled());
     checkingView.unmount();
+  }
+});
+
+it("uses the current language for deferred publication progress and completion", async () => {
+  vi.mocked(PublishApplicationOperation).mockResolvedValue({ id: "op1" } as Awaited<ReturnType<typeof PublishApplicationOperation>>);
+  const deferredStatus = Promise.withResolvers<Awaited<ReturnType<typeof GetOperation>>>();
+  const resolveStatus = deferredStatus.resolve;
+  vi.mocked(GetOperation).mockImplementationOnce(() => deferredStatus.promise);
+  vi.mocked(GetOperation).mockResolvedValue({ id: "op1", projectID: "p1", status: "succeeded" } as Awaited<ReturnType<typeof GetOperation>>);
+  function LanguageSwitch() {
+    const { setLang } = useLang();
+    return <button onClick={() => setLang("id")}>Indonesian</button>;
+  }
+  renderLocalized("en", <><LanguageSwitch /><PublicationControls project={project} /></>);
+  fireEvent.click(screen.getByRole("button", { name: "Publish API" }));
+  await waitFor(() => expect(GetOperation).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("button", { name: "Indonesian" }));
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      resolveStatus({ id: "op1", projectID: "p1", status: "running", phase: "starting" } as Awaited<ReturnType<typeof GetOperation>>);
+      await deferredStatus.promise;
+    });
+    expect(screen.getByRole("status").textContent).toContain("Memulai layanan yang diperlukan…");
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(screen.getByRole("status").textContent).toContain("Publikasi siap.");
+    expect(GetOperation).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
   }
 });
 

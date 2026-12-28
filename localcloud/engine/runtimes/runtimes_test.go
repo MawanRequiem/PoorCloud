@@ -21,6 +21,19 @@ import (
 	"time"
 )
 
+func TestCatalogIncludesVerifiedNodeWindowsVersion(t *testing.T) {
+	entry, err := LookupCatalog("node-22.17.1-windows-x64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Product != "node" || entry.Version != "22.17.1" || entry.OS != "windows" || entry.Arch != "amd64" || entry.ExpectedSHA256 != "b1fdb5635ba860f6bf71474f2ca882459a582de49b1d869451e3ad188e3943eb" {
+		t.Fatalf("unexpected verified Node entry: %+v", entry)
+	}
+	if err := entry.ValidateProbeOutput("v22.17.1"); err != nil {
+		t.Fatalf("publisher runtime probe rejected version: %v", err)
+	}
+}
+
 func TestCatalogLookupAndHostSupport(t *testing.T) {
 	if len(StaticCatalog) == 0 {
 		t.Fatal("StaticCatalog is empty")
@@ -412,6 +425,72 @@ func TestArchiveDecompressionBombGuard(t *testing.T) {
 	err := ExtractArchive(context.Background(), entry, archivePath, targetDir)
 	if err == nil || (!strings.Contains(err.Error(), "exceeded maximum") && !strings.Contains(err.Error(), "budget")) {
 		t.Fatalf("expected decompression budget error, got: %v", err)
+	}
+}
+
+func createMultiVersionRuntimeFixture(t *testing.T) (*httptest.Server, []CatalogEntry) {
+	files := map[string][]byte{}
+	entries := make([]CatalogEntry, 2)
+	for i, version := range []string{"1.0.0", "2.0.0"} {
+		archive := createTarGzFixture(t, map[string]string{"runtime/bin/node": "#!/bin/sh\necho v" + version + "\n"}, nil)
+		digest := sha256.Sum256(archive)
+		id := "fixture-node-" + version
+		files["/"+id+".tar.gz"] = archive
+		entries[i] = CatalogEntry{
+			ID: id, Product: "node", Version: version, OS: runtime.GOOS, Arch: runtime.GOARCH,
+			Format: "tar.gz", StripComponents: 1, MaxCompressedBytes: 1024 * 1024,
+			MaxExtractedBytes: 1024 * 1024, MaxFileCount: 10,
+			ExpectedSHA256: hex.EncodeToString(digest[:]), RelativeExecutable: "bin/node",
+			ProbeArgv: []string{"--version"}, ExpectedVersionPattern: `^v` + strings.ReplaceAll(version, ".", `\.`),
+			VerifiedDate: "2026-12-28",
+		}
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if data, ok := files[r.URL.Path]; ok {
+			_, _ = w.Write(data)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	for i := range entries {
+		entries[i].URL = server.URL + "/" + entries[i].ID + ".tar.gz"
+		entries[i].PermittedRedirectHosts = []string{strings.TrimPrefix(server.URL, "http://")}
+	}
+	return server, entries
+}
+
+func TestManagerKeepsVersionInstallationsAndLeasesIndependent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture runtime uses a POSIX executable probe")
+	}
+	server, entries := createMultiVersionRuntimeFixture(t)
+	defer server.Close()
+	previous := StaticCatalog
+	StaticCatalog = append(StaticCatalog, entries...)
+	t.Cleanup(func() { StaticCatalog = previous })
+	manager, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.SetDownloadOptions(DownloadOptions{HTTPClient: server.Client()})
+	for _, entry := range entries {
+		if _, err := manager.InstallRuntime(t.Context(), entry.ID); err != nil {
+			t.Fatalf("install %s: %v", entry.ID, err)
+		}
+	}
+	lease, err := manager.AcquireRuntimeLease(entries[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	if err := manager.RemoveManagedRuntime(entries[0].ID); err == nil || !strings.Contains(err.Error(), "in use") {
+		t.Fatalf("leased version removal error = %v", err)
+	}
+	if err := manager.RemoveManagedRuntime(entries[1].ID); err != nil {
+		t.Fatalf("unleased version removal: %v", err)
+	}
+	if _, err := manager.AcquireRuntimeLease(entries[0].ID); err != nil {
+		t.Fatalf("first version lost after removing second: %v", err)
 	}
 }
 

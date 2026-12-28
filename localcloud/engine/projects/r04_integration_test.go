@@ -315,6 +315,23 @@ func TestR04ReviewedLaunchBuildsStaticBeforeStartingBackend(t *testing.T) {
 	}
 }
 
+func TestR04StaleApplicationStopDoesNotCancelNewBuild(t *testing.T) {
+	r04Reset(t)
+	root := t.TempDir()
+	r04WriteContent(t, root, "SLEEP")
+	id := r04Register(t, r04StaticConfig(t, root, false))
+	build, err := BuildService(id, "static", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stopApplicationRun(id, "superseded-run"); err != nil {
+		t.Fatal(err)
+	}
+	if err := WaitForProjectOperation(t.Context(), build.ID); err != nil {
+		t.Fatalf("stale application stop canceled new build: %v", err)
+	}
+}
+
 func TestR04StaticPairRoutingAndFailureRetainsPreview(t *testing.T) {
 	r04Reset(t)
 	root := t.TempDir()

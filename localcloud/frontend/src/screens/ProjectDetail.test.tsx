@@ -54,7 +54,7 @@ it('preserves service topology and backend delivery settings when saving',async(
  const config={...project.config,services:[{serviceID:'frontend',role:'frontend'},{serviceID:'backend',role:'backend'}],backendEndpoint:{mode:'local',apiPrefix:'/api'},vercelDelivery:{mode:'git'}};
  render(<View p={{...project,config} as unknown as ProjectState}/>);
  fireEvent.click(screen.getByRole('button',{name:'Settings'}));
- expect((screen.getAllByRole('spinbutton')[0] as HTMLInputElement).disabled).toBe(true);
+ expect((screen.getByLabelText('Port') as HTMLInputElement).disabled).toBe(true);
  const publishing=screen.getByRole('combobox',{name:'Access type'}) as HTMLSelectElement;
  expect(publishing.value).toBe('off');
  fireEvent.change(publishing,{target:{value:'temporary'}});
@@ -65,6 +65,32 @@ it('preserves service topology and backend delivery settings when saving',async(
  expect(saved.backendEndpoint).toEqual(config.backendEndpoint);
  expect(saved.vercelDelivery).toEqual(config.vercelDelivery);
  expect(saved.run).toEqual(config.run);
+});
+
+it('updates Docker service limits without inventing a development command', async () => {
+ const docker = {serviceID:'api',role:'backend',runtime:'docker',runtimeKind:'docker',port:8080,memoryMB:512,cpuCores:1,health:{path:'/ready',expectedStatus:200,startupSeconds:45},docker:{image:'api:latest',writableMountSubpaths:['/data'],reviewFingerprint:'fingerprint'}};
+ const sibling = {serviceID:'web',role:'frontend',runtime:'node',runtimeKind:'native',port:5173,memoryMB:384,cpuCores:0.5,health:{path:'/',expectedStatus:200,startupSeconds:30},devCommand:{executable:'npm',args:['run','dev']}};
+ render(<View p={{...project,config:{...project.config,services:[docker,sibling]}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.change(screen.getByLabelText('api RAM limit (MB)'),{target:{value:'768'}});
+ expect(screen.queryByLabelText('api development command executable')).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalledWith('p1',expect.objectContaining({services:[{...docker,memoryMB:768},sibling]}),1));
+});
+
+it('edits paired service ports, limits, health, and structured commands independently', async () => {
+ const backend = {serviceID:'api',role:'backend',runtime:'go',runtimeKind:'native',port:8080,memoryMB:512,cpuCores:1,health:{path:'/api/ready',expectedStatus:200,startupSeconds:45},devCommand:{executable:'go',args:['run','.']}};
+ const frontend = {serviceID:'web',role:'frontend',runtime:'node',runtimeKind:'native',port:5173,memoryMB:384,cpuCores:0.5,health:{path:'/',expectedStatus:200,startupSeconds:30},recipe:{id:'node-package',devScript:'dev'}};
+ render(<View p={{...project,config:{...project.config,services:[backend,frontend]}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.change(screen.getByLabelText('api port'),{target:{value:'8081'}});
+ fireEvent.change(screen.getByLabelText('api RAM limit (MB)'),{target:{value:'768'}});
+ fireEvent.change(screen.getByLabelText('api health path'),{target:{value:'/ready'}});
+ fireEvent.change(screen.getByLabelText('api development command arguments'),{target:{value:'run .\n--tags=dev'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalledWith('p1',expect.objectContaining({services:[
+  {...backend,port:8081,memoryMB:768,health:{...backend.health,path:'/ready'},devCommand:{executable:'go',args:['run .','--tags=dev']}},frontend,
+ ]}),1));
 });
 
 it('saves a production mode change without changing the sibling or publishing target', async () => {
@@ -129,7 +155,7 @@ it('shows overridden environment sources without exposing credential references'
 it('locks settings while a paired application is partially running',()=>{
  render(<View p={{...project,status:'error',processStatus:'partial'}}/>);
  fireEvent.click(screen.getByRole('button',{name:'Settings'}));
- expect((screen.getAllByRole('spinbutton')[0] as HTMLInputElement).disabled).toBe(true);
+ expect((screen.getByLabelText('Port') as HTMLInputElement).disabled).toBe(true);
  expect(screen.getByRole('button',{name:'Stop to edit'})).toBeTruthy();
 });
 

@@ -5,7 +5,19 @@ import { operations, runtimes } from '../../wailsjs/go/models';
 import { LangProvider, useLang } from '../i18n';
 import type { ProjectState } from '../types';
 import { RuntimeInventory } from './RuntimeInventory';
-import { RuntimeSelection } from './RuntimeSelection';
+import { RuntimeSelection, runtimeChoice } from './RuntimeSelection';
+
+it('resolves each service to its own installed runtime version', () => {
+  const catalog = [
+    {catalogEntry:{id:'node-20',product:'node',version:'20.18.0',os:'windows',arch:'amd64'},available:true,installed:true,inUse:false,diskSizeBytes:1},
+    {catalogEntry:{id:'node-22',product:'node',version:'22.17.1',os:'windows',arch:'amd64'},available:true,installed:true,inUse:false,diskSizeBytes:1},
+  ];
+  const inventory = {catalog:catalog as unknown as runtimes.RuntimeStatus[],candidates:[]};
+  const oldChoice = runtimeChoice({serviceID:'old',runtime:'node',runtimeKind:'native',runtimeSelection:{source:'managed',catalogID:'node-20'}},inventory);
+  const newChoice = runtimeChoice({serviceID:'new',runtime:'node',runtimeKind:'native',runtimeSelection:{source:'managed',catalogID:'node-22'}},inventory);
+  expect(oldChoice.label).toBe('Managed Node.js 20.18.0');
+  expect(newChoice.label).toBe('Managed Node.js 22.17.1');
+});
 
 vi.mock('../../wailsjs/go/main/App',()=>({
   ListRuntimeCandidates:vi.fn(async()=>[]),
