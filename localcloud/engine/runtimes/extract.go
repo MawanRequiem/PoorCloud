@@ -183,18 +183,27 @@ func extractTarGz(ctx context.Context, entry *CatalogEntry, archivePath, targetD
 	return resolveDeferredLinks(targetDir, deferredLinks)
 }
 
+func extractionBudget(entry *CatalogEntry) time.Duration {
+	if entry.OS == "windows" && entry.Product == "go" {
+		return 6 * time.Minute
+	}
+	return time.Minute
+}
+
 func extractZip(ctx context.Context, entry *CatalogEntry, archivePath, targetDir string) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+	}
+
 	reader, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return fmt.Errorf("open zip: %w", err)
 	}
 	defer reader.Close()
 
-	budget := time.Minute
-	// The Windows Go SDK has thousands of files, each flushed before activation.
-	if entry.OS == "windows" && entry.Product == "go" {
-		budget = 3 * time.Minute
-	}
+	budget := extractionBudget(entry)
 	deadline := time.Now().Add(budget)
 	var totalExtracted int64
 	var fileCount int

@@ -87,13 +87,14 @@ func StartResourceMonitorForService(projectID, serviceID, runID string, parentCt
 				}
 
 				emitFn("resource-usage", map[string]interface{}{
-					"projectID":  projectID,
-					"serviceID":  serviceID,
-					"runID":      runID,
-					"ramMB":      ramMB,
-					"ramPercent": ramPercent,
-					"cpuPercent": cpuPercent,
-					"timestamp":  now.UnixMilli(),
+					"projectID":    projectID,
+					"serviceID":    serviceID,
+					"runID":        runID,
+					"ramMB":        ramMB,
+					"ramPercent":   ramPercent,
+					"cpuPercent":   cpuPercent,
+					"cpuAvailable": measuredCPU != nil,
+					"timestamp":    now.UnixMilli(),
 				})
 			}
 		}

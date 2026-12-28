@@ -51,6 +51,7 @@ type DeploymentPreparation struct {
 	IntendedProjectName string             `json:"intendedProjectName,omitempty"`
 	FileCount           int                `json:"fileCount,omitempty"`
 	TotalBytes          int64              `json:"totalBytes,omitempty"`
+	ArtifactID          string             `json:"artifactID,omitempty"`
 	ExpiresAt           time.Time          `json:"expiresAt"`
 }
 
@@ -405,6 +406,7 @@ func PrepareVercelStaticDeployment(ctx context.Context, client *VercelClient, op
 		IntendedProjectName: opts.ProviderProjectName,
 		FileCount:           opts.ArtifactFileCount,
 		TotalBytes:          opts.ArtifactTotalBytes,
+		ArtifactID:          opts.ArtifactID,
 		ExpiresAt:           expiresAt,
 	}
 

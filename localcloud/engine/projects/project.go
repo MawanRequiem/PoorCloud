@@ -51,7 +51,9 @@ type Project struct {
 	LimitsStatus          string
 	FrontendStatus        string
 	RamMB                 int64
+	RamAvailable          bool
 	CpuPercent            float64
+	CpuAvailable          bool
 	LastOOMAt             *time.Time
 	Ctx                   context.Context
 	Cancel                context.CancelFunc
@@ -134,7 +136,9 @@ type ProjectState struct {
 	LimitsStatus          string              `json:"limitsStatus"`
 	FrontendStatus        string              `json:"frontendStatus"`
 	RamMB                 int64               `json:"ramMB"`
+	RamAvailable          bool                `json:"ramAvailable"`
 	CpuPercent            float64             `json:"cpuPercent"`
+	CpuAvailable          bool                `json:"cpuAvailable"`
 	MemoryLimitMB         int64               `json:"memoryLimitMB"`
 	CPUCores              float64             `json:"cpuCores"`
 	Runtime               string              `json:"runtime"`
@@ -367,7 +371,9 @@ func ListProjects() []ProjectState {
 			LimitsStatus:          limStatus,
 			FrontendStatus:        frontStatus,
 			RamMB:                 p.RamMB,
+			RamAvailable:          p.RamAvailable,
 			CpuPercent:            p.CpuPercent,
+			CpuAvailable:          p.CpuAvailable,
 			MemoryLimitMB:         p.RunConfig.MemoryMB,
 			CPUCores:              p.RunConfig.CPUCores,
 			Runtime:               p.RunConfig.Runtime,
@@ -414,7 +420,30 @@ func UpdateProjectStats(projectID string, ramMB int64, cpuPercent float64) {
 		return
 	}
 	project.RamMB = ramMB
+	project.RamAvailable = true
 	project.CpuPercent = cpuPercent
+	project.CpuAvailable = true
+}
+
+// updateProjectStatsForRun applies monitor samples only while their run remains active.
+func IsProjectRunCurrent(projectID, runID string) bool {
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
+	p, ok := registry.projects[projectID]
+	return ok && p.RunID == runID
+}
+
+func updateProjectStatsForRun(projectID, runID string, ctx context.Context, ramMB int64, cpuPercent float64, cpuAvailable bool) bool {
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+
+	project := registry.projects[projectID]
+	if project == nil || project.RunID != runID || ctx.Err() != nil {
+		return false
+	}
+	project.RamMB, project.RamAvailable = ramMB, true
+	project.CpuPercent, project.CpuAvailable = cpuPercent, cpuAvailable
+	return true
 }
 
 func UpdateProjectTunnel(projectID, status, url string) {
@@ -558,7 +587,24 @@ func SetProjectRunningWithRunID(projectID, runID string, rp *process.RunningProc
 	project.StartedAt = &now
 }
 
+func adaptResourceCallback(onResource func(projectID string, ramMB int64, cpuPercent float64, timestamp int64)) func(projectID, runID string, ramMB int64, cpuPercent float64, timestamp int64, cpuAvailable bool) {
+	if onResource == nil {
+		return nil
+	}
+	return func(id, _ string, ram int64, cpu float64, timestamp int64, _ bool) {
+		onResource(id, ram, cpu, timestamp)
+	}
+}
+
 func StartProject(projectID string, onLog func(projectID string, lines []string), onResource func(projectID string, ramMB int64, cpuPercent float64, timestamp int64), onOOM func(projectID string, memoryLimit int64), onTunnelStatus func(projectID, status, url string, err error), onLifecycle func(projectID, event string, data map[string]interface{}), confirmation ...func(string) bool) error {
+	return startProjectWithResource(projectID, onLog, adaptResourceCallback(onResource), onOOM, onTunnelStatus, onLifecycle, confirmation...)
+}
+
+func StartProjectWithResourceIdentity(projectID string, onLog func(projectID string, lines []string), onResource func(projectID, runID string, ramMB int64, cpuPercent float64, timestamp int64, cpuAvailable bool), onOOM func(projectID string, memoryLimit int64), onTunnelStatus func(projectID, status, url string, err error), onLifecycle func(projectID, event string, data map[string]interface{}), confirmation ...func(string) bool) error {
+	return startProjectWithResource(projectID, onLog, onResource, onOOM, onTunnelStatus, onLifecycle, confirmation...)
+}
+
+func startProjectWithResource(projectID string, onLog func(projectID string, lines []string), onResource func(projectID, runID string, ramMB int64, cpuPercent float64, timestamp int64, cpuAvailable bool), onOOM func(projectID string, memoryLimit int64), onTunnelStatus func(projectID, status, url string, err error), onLifecycle func(projectID, event string, data map[string]interface{}), confirmation ...func(string) bool) error {
 	var confirm func(string) bool
 	if len(confirmation) != 0 {
 		confirm = confirmation[0]
@@ -570,7 +616,7 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 		onLog = func(string, []string) {}
 	}
 	if onResource == nil {
-		onResource = func(string, int64, float64, int64) {}
+		onResource = func(string, string, int64, float64, int64, bool) {}
 	}
 	if onOOM == nil {
 		onOOM = func(string, int64) {}
@@ -617,8 +663,8 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 		project.PublishingStatus = "disconnected"
 	}
 	project.LimitsStatus = "pending"
-	project.RamMB = 0
-	project.CpuPercent = 0
+	project.RamMB, project.CpuPercent = 0, 0
+	project.RamAvailable, project.CpuAvailable = false, false
 	project.Revision++
 
 	runCfg := project.RunConfig
@@ -787,24 +833,8 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 	})
 
 	go process.StartResourceMonitorForService(projectID, serviceID, runID, runCtx, rp.PID, runCfg.MemoryMB, int(runCfg.CPUCores*100), func(eventName string, data interface{}) {
-		registry.mu.RLock()
-		p, exists := registry.projects[projectID]
-		isCur := exists && p.RunID == runID
-		registry.mu.RUnlock()
-		if !isCur {
-			return
-		}
-		if d, ok := data.(map[string]interface{}); ok {
-			if ramMB, ok := d["ramMB"].(int64); ok {
-				if cpuPercent, ok := d["cpuPercent"].(float64); ok {
-					if timestamp, ok := d["timestamp"].(int64); ok {
-						UpdateProjectStats(projectID, ramMB, cpuPercent)
-						onResource(projectID, ramMB, cpuPercent, timestamp)
-					}
-				}
-			}
-		}
-	})
+	handleResourceMonitorEvent(projectID, runID, runCtx, data, onResource)
+})
 
 	// Local health probe: checks the loopback port with configured HealthConfig
 	probeInterval := 5 * time.Second
@@ -827,6 +857,24 @@ func StartProject(projectID string, onLog func(projectID string, lines []string)
 		onLifecycle(projectID, "server-health", map[string]interface{}{"alive": alive})
 	})
 	return nil
+}
+
+func handleResourceMonitorEvent(projectID, runID string, runCtx context.Context, data interface{}, onResource func(projectID, runID string, ramMB int64, cpuPercent float64, timestamp int64, cpuAvailable bool)) {
+	d, ok := data.(map[string]interface{})
+	if !ok {
+		return
+	}
+	ram, ramOK := d["ramMB"].(int64)
+	cpu, cpuOK := d["cpuPercent"].(float64)
+	timestamp, timeOK := d["timestamp"].(int64)
+	if !ramOK || !cpuOK || !timeOK {
+		return
+	}
+	cpuAvailable, _ := d["cpuAvailable"].(bool)
+	if !updateProjectStatsForRun(projectID, runID, runCtx, ram, cpu, cpuAvailable) {
+		return
+	}
+	onResource(projectID, runID, ram, cpu, timestamp, cpuAvailable)
 }
 
 func startPublishingWithIO(project *Project, localHealthyCh <-chan struct{}, onTunnelStatus func(string, string, string, error), network publicBackendProbeIO, client *tunnel.CloudflareClient) {
@@ -1370,6 +1418,22 @@ func SnapshotProject(id string) (*Project, error) {
 	}
 	c := cloneProject(p)
 	return &c, nil
+}
+
+// SnapshotManagedServiceResources validates both run identities under the registry lock.
+func SnapshotManagedServiceResources(id, appRunID, serviceID, serviceRunID string) (*Project, bool) {
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
+	p := registry.projects[id]
+	if p == nil || p.RunID != appRunID {
+		return nil, false
+	}
+	run := p.serviceRuns[serviceID]
+	if run == nil || run.runID != serviceRunID {
+		return nil, false
+	}
+	c := cloneProject(p)
+	return &c, true
 }
 
 func RetryPublishing(id string, onStatus func(string, string, string, error)) error {

@@ -6,8 +6,8 @@ import { Sidebar } from '../components/Sidebar';
 import { FrontendConnection } from '../components/FrontendConnection';
 import { LangProvider } from '../i18n';
 import type { ProjectState } from '../types';
-import { core, projects as models } from '../../wailsjs/go/models';
-import { BringOnline, CheckUpdates, ConsumeLoginLaunch, LoadConfig, RecoverProjects, SaveConfig, SetLoginEnabled, ListProjects, ConnectFrontend, SyncFrontendDeployment, ListProjectActivity, PrepareGitDeployment } from '../../wailsjs/go/main/App';
+import { core, projects as models, vercel } from '../../wailsjs/go/models';
+import { BringOnline, CheckUpdates, ConsumeLoginLaunch, LoadConfig, RecoverProjects, SaveConfig, SetLoginEnabled, ListProjects, ConnectFrontend, SyncFrontendDeployment, ListProjectActivity, PrepareGitDeployment, PrepareVercelDeployment, DeployFrontend, GetProject } from '../../wailsjs/go/main/App';
 
 const events = new Map<string, (data: unknown) => void>();
 vi.mock('../../wailsjs/runtime/runtime', () => ({
@@ -31,6 +31,7 @@ vi.mock('../../wailsjs/go/main/App', () => ({
   LoginEnabled: vi.fn(async () => false), SetLoginEnabled: vi.fn(async () => {}),
   ListConnections: vi.fn(async () => [{ provider: 'vercel', connectionID: 'v' }]),
   ConnectFrontend: vi.fn(async () => {}), SyncFrontendDeployment: vi.fn(async () => ({status:'READY'})),
+  PrepareVercelDeployment: vi.fn(), PrepareVercelStaticDeployment: vi.fn(), DeployFrontend: vi.fn(), GetProject: vi.fn(),
 }));
 vi.mock('../components/ResourceChart', () => ({ ResourceChart: () => null }));
 vi.mock('../components/AddProjectModal', () => ({ AddProjectModal: () => null }));
@@ -41,6 +42,18 @@ const api = { projectID: 'a', name: 'API', status: 'stopped', framework: 'unknow
 } as unknown as ProjectState;
 const projects = [api, {...api, projectID:'b', name:'Web'}];
 const view = <StrictMode><LangProvider><App /></LangProvider></StrictMode>;
+
+it('shows aggregate service caps and unknown resource readings without fabricating zero', async () => {
+ const paired = models.ProjectState.createFrom({...api, status:'running', processStatus:'running', ramMB:1536, ramAvailable:false, cpuPercent:75, cpuAvailable:true, memoryLimitMB:1536, cpuCores:1.5, services:[], config:models.ProjectConfig.createFrom({...api.config, services:[
+  {serviceID:'web',role:'frontend',runtimeKind:'native',memoryMB:1536,cpuCores:1.5},
+  {serviceID:'api',role:'backend',runtimeKind:'native',memoryMB:512,cpuCores:0.25},
+ ]})});
+ vi.mocked(ListProjects).mockResolvedValue([paired]);
+ render(view);
+ await screen.findByText('75.0%');
+ expect(screen.getByText('1.75 core limit')).toBeTruthy();
+ expect(screen.getByText('— / 2048 MB')).toBeTruthy();
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -129,14 +142,28 @@ it('disables automatic deployments without starting a stopped service or deployi
 
 it('requires explicit opt-in for automatic production deployments', async () => {
   const project = {...api, healthStatus:'healthy', tunnelStatus:'CONNECTED', publishingStatus:'connected', tunnelURL:'https://demo.trycloudflare.com'};
+  vi.mocked(PrepareVercelDeployment).mockResolvedValue(vercel.DeploymentPreparation.createFrom({
+    preparationID:'prep-1', projectID:'a', projectRevision:1, deliveryMode:'git', providerProjectId:'prj_1', providerProjectName:'API',
+    target:'production', publicEndpoint:'https://demo.trycloudflare.com', gitSourceSummary:'main · Latest commit', envChanges:[], expiresAt:'2026-12-28T00:00:00Z',
+  }));
+  vi.mocked(DeployFrontend).mockResolvedValue(vercel.SyncResult.createFrom({deploymentID:'dep-1',deploymentURL:'api.example.com',status:'READY'}));
+  vi.mocked(GetProject).mockResolvedValue(models.ProjectState.createFrom({...project, configRevision:2, config:{...project.config, frontend:{...project.config?.frontend, autoSync:true}}}));
   render(<LangProvider><FrontendConnection project={project} onClose={vi.fn()} onUpdated={vi.fn()} /></LangProvider>);
   const toggle = await screen.findByRole('checkbox', {name:/Automatically/});
   expect((toggle as HTMLInputElement).checked).toBe(false);
   fireEvent.click(toggle);
   expect(screen.getByText(/live production/i)).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', {name:'Update URL & Deploy'}));
-  await waitFor(() => expect(ConnectFrontend).toHaveBeenCalledWith('a', expect.objectContaining({autoSync:true})));
-  expect(SyncFrontendDeployment).toHaveBeenCalledWith('a');
+  expect(DeployFrontend).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name:'Review deployment'}));
+  const review = await screen.findByRole('region', {name:'Deployment review'});
+  expect(within(review).getByText('main · Latest commit')).toBeTruthy();
+  expect(within(review).queryByText(/Static artifact/)).toBeNull();
+  expect(DeployFrontend).not.toHaveBeenCalled();
+  expect(ConnectFrontend).toHaveBeenCalledWith('a', expect.objectContaining({autoSync:true}));
+  fireEvent.click(within(review).getByRole('button', {name:'Approve and deploy'}));
+  fireEvent.click(within(review).getByRole('button', {name:'Approve and deploy'}));
+  await waitFor(() => expect(DeployFrontend).toHaveBeenCalledExactlyOnceWith('a','prep-1'));
+  expect(SyncFrontendDeployment).not.toHaveBeenCalled();
 });
 
 it('expands the service rail and selects its service', () => {

@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"reflect"
@@ -10,6 +11,53 @@ import (
 
 	"localcloud/engine/scanner"
 )
+
+func TestSnapshotManagedServiceResourcesKeepsZeroAndUnknownForCurrentRuns(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	current := &managedService{config: ServiceConfig{ServiceID: "web"}, runID: "web-run", ctx: context.Background(), status: "running", ramAvailable: true, ramMB: 0, cpuAvailable: false}
+	stale := &managedService{config: ServiceConfig{ServiceID: "api"}, runID: "old-api-run", ctx: context.Background(), status: "running", ramAvailable: true, ramMB: 2048, cpuAvailable: true, cpuPercent: 90}
+	registry.mu.Lock()
+	registry.projects["metrics"] = &Project{ProjectID: "metrics", RunID: "app-run", RamMB: 0, CpuPercent: 0, RamAvailable: true, CpuAvailable: false, serviceRuns: map[string]*managedService{"web": current, "api": stale}}
+	registry.mu.Unlock()
+
+	state, ok := SnapshotManagedServiceResources("metrics", "app-run", "web", "web-run")
+	if !ok || state.RamMB != 0 || !state.RamAvailable || state.CpuPercent != 0 || state.CpuAvailable {
+		t.Fatalf("current service snapshot = %+v, accepted=%v", state, ok)
+	}
+	if _, ok := SnapshotManagedServiceResources("metrics", "app-run", "api", "new-api-run"); ok {
+		t.Fatal("accepted stale service run")
+	}
+	if _, ok := SnapshotManagedServiceResources("metrics", "old-app-run", "web", "web-run"); ok {
+		t.Fatal("accepted stale application run")
+	}
+}
+
+func TestRecordManagedResourceKeepsUnmeasuredPairValuesUnknown(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	web := &managedService{config: ServiceConfig{ServiceID: "web"}, runID: "web-run", ctx: context.Background(), status: "running"}
+	api := &managedService{config: ServiceConfig{ServiceID: "api"}, runID: "api-run", ctx: context.Background(), status: "running"}
+	registry.mu.Lock()
+	registry.projects["metrics"] = &Project{ProjectID: "metrics", RunID: "app-run", ProcessStatus: "running", serviceRuns: map[string]*managedService{"web": web, "api": api}}
+	registry.mu.Unlock()
+
+	if !recordManagedResource("metrics", "app-run", web, 1536, 0, false) {
+		t.Fatal("failed to record web metrics")
+	}
+	if !recordManagedResource("metrics", "app-run", api, 512, 25, true) {
+		t.Fatal("failed to record API metrics")
+	}
+	state, err := SnapshotProject("metrics")
+	if err != nil || !state.RamAvailable || state.RamMB != 2048 || state.CpuAvailable {
+		t.Fatalf("did not preserve known RAM and unknown CPU: state=%+v err=%v", state, err)
+	}
+	if !recordManagedResource("metrics", "app-run", web, 1536, 50, true) {
+		t.Fatal("failed to record web CPU metrics")
+	}
+	state, err = SnapshotProject("metrics")
+	if err != nil || !state.RamAvailable || state.RamMB != 2048 || !state.CpuAvailable || state.CpuPercent != 75 {
+		t.Fatalf("did not aggregate both services: state=%+v err=%v", state, err)
+	}
+}
 
 func TestLegacySettingsPreserveSingleServiceAndApplyLimits(t *testing.T) {
 	root := t.TempDir()
