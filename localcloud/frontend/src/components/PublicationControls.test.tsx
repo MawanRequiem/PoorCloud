@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { PublicationControls } from "./PublicationControls";
 import { CancelOperation, GetOperation, PublishApplicationOperation, StopPublishing } from "../../wailsjs/go/main/App";
 import type { ProjectState } from "../types";
@@ -53,18 +53,31 @@ it("does not advertise publishing when disabled", () => {
   expect(screen.queryByRole("button")).toBeNull();
 });
 
-it("localizes visible and accessible publication targets when language changes", () => {
-  function LanguageSwitch() {
-    const { setLang } = useLang();
-    return <button onClick={() => setLang("id")}>Indonesian</button>;
+it("localizes publication headings, cancellation labels, and status variants", async () => {
+  for (const [lang, heading, publish, cancel, stopping, checking] of [
+    ["en", "Public API Named tunnel", "Publish API", "Cancel publication", "Starting required services…", "Checking public reachability…"],
+    ["id", "API Publik Tunnel bernama", "Publikasikan API", "Batalkan publikasi", "Memulai layanan yang diperlukan…", "Memeriksa akses publik…"],
+  ] as const) {
+    sessionStorage.clear();
+    localStorage.clear();
+    vi.mocked(PublishApplicationOperation).mockResolvedValue({ id: "op1" } as Awaited<ReturnType<typeof PublishApplicationOperation>>);
+    vi.mocked(GetOperation).mockResolvedValue({ id: "op1", projectID: "p1", status: "running", phase: "starting" } as Awaited<ReturnType<typeof GetOperation>>);
+    const view = renderLocalized(lang, <PublicationControls project={project} />);
+    const first = within(view.container);
+    expect(first.getByRole("heading", { name: heading })).toBeTruthy();
+    fireEvent.click(first.getByRole("button", { name: publish }));
+    await waitFor(() => expect(first.getByRole("status").textContent).toContain(stopping));
+    fireEvent.click(first.getByRole("button", { name: cancel }));
+    view.unmount();
+
+    vi.mocked(GetOperation).mockResolvedValue({ id: "op1", projectID: "p1", status: "running", phase: "public-readiness" } as Awaited<ReturnType<typeof GetOperation>>);
+    const checkingView = renderLocalized(lang, <PublicationControls project={project} />);
+    const checkingRender = within(checkingView.container);
+    await waitFor(() => expect(checkingRender.getByRole("status").textContent).toContain(checking));
+    fireEvent.click(checkingRender.getByRole("button", { name: cancel }));
+    await waitFor(() => expect(CancelOperation).toHaveBeenCalled());
+    checkingView.unmount();
   }
-  renderLocalized("en", <><LanguageSwitch /><PublicationControls project={project} /></>);
-  expect(screen.getByRole("heading", { name: "Public API Named tunnel" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Publish API" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Indonesian" }));
-  expect(screen.getByRole("heading", { name: "API Publik Tunnel bernama" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Publikasikan API" })).toBeTruthy();
-  expect(localStorage.getItem("lc-lang")).toBe("id");
 });
 
 it("updates native failure copy on language change without changing the saved choice", async () => {
