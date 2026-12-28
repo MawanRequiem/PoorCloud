@@ -78,6 +78,10 @@ export function DismissDeploymentTombstone(arg1) {
   return window['go']['main']['App']['DismissDeploymentTombstone'](arg1);
 }
 
+export function DockerComposeStackAction(arg1, arg2) {
+  return window['go']['main']['App']['DockerComposeStackAction'](arg1, arg2);
+}
+
 export function DockerContainerAction(arg1, arg2) {
   return window['go']['main']['App']['DockerContainerAction'](arg1, arg2);
 }

@@ -410,7 +410,7 @@ func TestDockerLinkSurvivesSettingsAndUnlinksOffline(t *testing.T) {
 
 func TestDockerComposeInventoryKeepsStackIdentity(t *testing.T) {
 	stacks, err := decodeDockerStacks([]byte(`[{"Name":"demo","Status":"running(2)","ConfigFiles":"/workspace/compose.yml"}]`))
-	if err != nil || len(stacks) != 1 || stacks[0].ID != "demo" || stacks[0].Kind != "compose" || stacks[0].Status != "running(2)" {
+	if err != nil || len(stacks) != 1 || stacks[0].ID != "demo" || stacks[0].Kind != "compose" || stacks[0].Status != "running(2)" || stacks[0].Owned {
 		t.Fatalf("stacks: %+v, %v", stacks, err)
 	}
 	if stacks, err := decodeDockerStacks([]byte(`[{"Status":"running(1)"}]`)); err == nil {

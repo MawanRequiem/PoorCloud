@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { CancelOperation, DiscardDockerReview, DockerContainerAction, DockerResourceAction, GetOperation, ListDockerInfrastructure, PickDockerBuild, ReadDockerContainerDetails, ReviewDockerCreate, ReviewDockerTransfer, SetDockerLink, StartDockerOperation } from '../../wailsjs/go/main/App';
+import { CancelOperation, DiscardDockerReview, DockerComposeStackAction, DockerContainerAction, DockerResourceAction, GetOperation, ListDockerInfrastructure, PickDockerBuild, ReadDockerContainerDetails, ReviewDockerCreate, ReviewDockerTransfer, SetDockerLink, StartDockerOperation } from '../../wailsjs/go/main/App';
 import type { ProjectState } from '../types';
 import type { main, projects } from '../../wailsjs/go/models';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { ComposeStack } from '../components/ComposeStack';
 
 const operationKey = 'poorcloud.infrastructure.operation';
 
@@ -11,6 +12,7 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<{object:projects.DockerObject;action:string}>();
+  const [composeBusy, setComposeBusy] = useState(false);
   const [projectID, setProjectID] = useState('');
   const [image, setImage] = useState('');
   const [resourceKind, setResourceKind] = useState('volume');
@@ -79,6 +81,14 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
     setBusy(true); setError('');
     try { await SetDockerLink(project.projectID,object,linked); await Promise.all([onUpdated(),refresh()]); }
     catch(err) { setError(String(err)); setBusy(false); }
+  };
+  const composeAction = async (object: projects.DockerObject, action: 'start' | 'stop') => {
+    setComposeBusy(true); setError('');
+    try {
+      await DockerComposeStackAction(object, action);
+      await refresh();
+    } catch (err) { setError(String(err)); }
+    finally { setComposeBusy(false); }
   };
   const apply = async () => {
     if (!pending) return;
@@ -167,7 +177,8 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
     {inventory&&['container','image','volume','network',...(inventory.composeAvailable?['compose']:[])].map(kind=><section key={kind} className="rounded-lg border border-line bg-surface p-3">
       <h2 className="font-semibold capitalize">{kind==='compose'?'Compose stacks':`${kind}s`}</h2>
       {kind==='volume'&&<p className="text-muted">Volumes preserve data. Removal is unavailable because Docker identifies volumes by reusable names.</p>}
-      <div className="overflow-x-auto"><table className="panel-table w-full"><thead><tr><th>Name</th><th>Identity</th><th>Status</th>{['container','image','network'].includes(kind)&&<th>Explicit actions</th>}</tr></thead><tbody>
+      {kind==='compose' ? objects.filter(object=>object.kind==='compose').map(object=><ComposeStack key={`${object.daemon}:${object.id}`} stack={object} busy={blocked||composeBusy} onAction={composeAction}/>) : null}
+      {kind!=='compose'&&<div className="overflow-x-auto"><table className="panel-table w-full"><thead><tr><th>Name</th><th>Identity</th><th>Status</th>{['container','image','network'].includes(kind)&&<th>Explicit actions</th>}</tr></thead><tbody>
         {objects.filter(object=>object.kind===kind).map(object=><tr key={`${object.id}:${object.name}`}>
           <th scope="row">{object.name}</th><td title={object.id} className="font-mono">{object.id.slice(0,16)}</td><td>{object.status||'—'}</td>
           {kind==='container'&&<td><div className="flex flex-wrap gap-2">
@@ -180,7 +191,7 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
           </div></td>}
           {(kind==='image'||kind==='network')&&<td><button type="button" className="panel-button" disabled={blocked} onClick={()=>setPending({object, action:'remove'})}>Remove</button></td>}
         </tr>)}
-      </tbody></table></div>
+      </tbody></table></div>}
       {!objects.some(object=>object.kind===kind)&&<p className="text-muted py-2">No {kind==='compose'?'Compose stacks':`${kind}s`}</p>}
     {kind==='container'&&detail&&<section className="space-y-3 border-t border-line mt-3 pt-3" aria-label="Container details">
       <div className="flex flex-wrap items-center justify-between gap-2">
