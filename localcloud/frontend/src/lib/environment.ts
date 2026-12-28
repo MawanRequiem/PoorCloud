@@ -40,3 +40,13 @@ export function mergeEnvironmentEdits(current: Record<string, string>, text: str
   for (const key of Object.keys(edits)) if (protectedSet.has(key.toUpperCase())) throw new Error(`${key} is an engine-managed or secret variable and cannot be bulk edited.`);
   return {...current, ...edits};
 }
+
+export function validateEnvironmentEdits(original: Record<string, string>, text: string, protectedKeys: string[], endpointKeys: string[]): Record<string, string> {
+  const edits = parseEnvironment(text);
+  const protectedSet = new Set([...protectedKeys, ...endpointKeys].map(key => key.toUpperCase()));
+  const originalByKey = new Map(Object.entries(original).map(([key, value]) => [key.toUpperCase(), value]));
+  for (const [key, value] of Object.entries(edits)) {
+    if (protectedSet.has(key.toUpperCase()) && originalByKey.get(key.toUpperCase()) !== value) throw new Error(`${key} is an engine-managed or secret variable and cannot be edited.`);
+  }
+  return edits;
+}

@@ -1,5 +1,5 @@
 import { useUnsavedNavigation } from "../lib/useUnsavedNavigation";
-import {formatEnvironment, parseEnvironment, reviewEnvironment as buildEnvironmentReview} from "../lib/environment";
+import {formatEnvironment, parseEnvironment, reviewEnvironment as buildEnvironmentReview, validateEnvironmentEdits} from "../lib/environment";
 import {EnvironmentReview} from "../components/EnvironmentReview";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -396,8 +396,15 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
 
     setSettingsSaving(true);
     try {
-      const fullConfig = {
-        ...project.config,
+    const originalProjectEnvironment = project.config?.environment ?? {};
+    const projectEnvironment = validateEnvironmentEdits(
+      originalProjectEnvironment,
+      environmentDraft,
+      project.config?.services?.flatMap(service => Object.keys(service.secretRefs ?? {})) ?? [],
+      project.config?.backendEndpoint?.bindings?.map(binding => binding.envKey) ?? [],
+    );
+    const fullConfig = {
+      ...project.config,
         run: hasServicePair ? project.config!.run : {
           ...project.config?.run,
           projectPath: project.projectPath,
@@ -426,7 +433,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
         },
         frontend: project.config?.frontend,
         urlActions: draftActions,
-        environment: parseEnvironment(environmentDraft),
+        environment: projectEnvironment,
         services: project.config?.services?.map(service=>{
           const mode = deploymentModes[service.serviceID];
           const edited = serviceEnvironments[service.serviceID];
@@ -438,7 +445,12 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
           if (runtimeSelection) next.runtimeSelection = runtimeSelection;
           if (mode !== undefined) next.previewKind = mode;
           if (edited) {
-            next.envBindings = parseEnvironment(edited.values);
+            next.envBindings = validateEnvironmentEdits(
+          service.envBindings ?? {},
+          edited.values,
+          [...Object.keys(service.secretRefs ?? {}), ...Object.keys(projectEnvironment)],
+          service.role === 'frontend' ? project.config?.backendEndpoint?.bindings?.map(binding => binding.envKey) ?? [] : [],
+        );
             next.inheritEnvironment = edited.inherit;
           }
           return next;
