@@ -31,7 +31,7 @@ func (a *App) startProject(projectID string, confirm func(string) bool) error {
 		cb.ConfirmHostWarning = confirm
 		return projects.StartApplication(projectID, cb)
 	}
-	return projects.StartProject(projectID,
+	return projects.StartProjectWithResourceIdentity(projectID,
 		func(projectID string, lines []string) {
 			entries := process.GetProjectLogs(projectID)
 			if len(entries) > len(lines) {
@@ -43,13 +43,8 @@ func (a *App) startProject(projectID string, confirm func(string) bool) error {
 				"entries":   entries,
 			})
 		},
-		func(projectID string, ramMB int64, cpuPercent float64, timestamp int64) {
-			wailsRuntime.EventsEmit(a.appContext(), "resource-usage", map[string]interface{}{
-				"projectID":  projectID,
-				"ramMB":      ramMB,
-				"cpuPercent": cpuPercent,
-				"timestamp":  timestamp,
-			})
+		func(projectID, runID string, ramMB int64, cpuPercent float64, timestamp int64, cpuAvailable bool) {
+			wailsRuntime.EventsEmit(a.appContext(), "resource-usage", resourceUsagePayload(projectID, runID, "", ramMB, cpuPercent, timestamp, cpuAvailable))
 		},
 		func(projectID string, memoryLimit int64) {
 			p, _ := projects.SnapshotProject(projectID)
@@ -634,6 +629,28 @@ func (a *App) manualApplicationCallbacks() projects.ApplicationCallbacks {
 	return cb
 }
 
+func resourceUsagePayload(projectID, runID, serviceRunID string, ram int64, cpu float64, ts int64, cpuAvailable bool) map[string]interface{} {
+	return map[string]interface{}{
+		"projectID":    projectID,
+		"runID":        runID,
+		"serviceRunID": serviceRunID,
+		"ramMB":        ram,
+		"ramAvailable": true,
+		"cpuPercent":   cpu,
+		"cpuAvailable": cpuAvailable,
+		"timestamp":    ts,
+	}
+}
+
+func resourceUsageSnapshot(p *projects.Project, runID, serviceRunID string) (map[string]interface{}, bool) {
+	if p == nil || p.RunID != runID {
+		return nil, false
+	}
+	payload := resourceUsagePayload(p.ProjectID, p.RunID, serviceRunID, p.RamMB, p.CpuPercent, 0, p.CpuAvailable)
+	payload["ramAvailable"] = p.RamAvailable
+	return payload, true
+}
+
 func (a *App) applicationCallbacks() projects.ApplicationCallbacks {
 	return projects.ApplicationCallbacks{
 		OnLog: func(projectID, serviceID string, lines []string) {
@@ -648,18 +665,14 @@ func (a *App) applicationCallbacks() projects.ApplicationCallbacks {
 				"entries":   entries,
 			})
 		},
-		OnResource: func(projectID, serviceID string, ramMB int64, cpuPercent float64, timestamp int64) {
-			wailsRuntime.EventsEmit(a.appContext(), "service-resource-usage", map[string]interface{}{"projectID": projectID, "serviceID": serviceID, "ramMB": ramMB, "cpuPercent": cpuPercent, "timestamp": timestamp})
-			if p, err := projects.SnapshotProject(projectID); err == nil {
-				ramMB, cpuPercent = p.RamMB, p.CpuPercent
+		OnResource: func(projectID, serviceID, appRunID, serviceRunID string, ramMB int64, cpuPercent float64, timestamp int64) {
+			if p, ok := projects.SnapshotManagedServiceResources(projectID, appRunID, serviceID, serviceRunID); ok {
+				if payload, ok := resourceUsageSnapshot(p, appRunID, serviceRunID); ok {
+					payload["timestamp"] = timestamp
+					wailsRuntime.EventsEmit(a.appContext(), "service-resource-usage", map[string]interface{}{"projectID": projectID, "serviceID": serviceID, "runID": appRunID, "ramMB": ramMB, "cpuPercent": cpuPercent, "timestamp": timestamp})
+					wailsRuntime.EventsEmit(a.appContext(), "resource-usage", payload)
+				}
 			}
-			wailsRuntime.EventsEmit(a.appContext(), "resource-usage", map[string]interface{}{
-				"projectID":  projectID,
-				"serviceID":  serviceID,
-				"ramMB":      ramMB,
-				"cpuPercent": cpuPercent,
-				"timestamp":  timestamp,
-			})
 		},
 		OnOOM: func(projectID, serviceID string, memoryLimit int64) {
 			a.recordAlert(projectID, serviceID, "oom", "Service exceeded its memory limit")

@@ -147,14 +147,15 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
       </div>
       {isRunning && (
         <div className="flex flex-wrap gap-4 text-xs">
-          {Number.isFinite(project.ramMB) && <div className="flex-[1.6_1_8rem]">
+          {project.ramAvailable !== false && Number.isFinite(project.ramMB) && <div className="flex-[1.6_1_8rem]">
             <div className="flex flex-wrap justify-between gap-1"><span className="text-muted">RAM</span><span className="font-mono">{project.ramMB}{project.memoryLimitMB > 0 && ` / ${project.memoryLimitMB}`} MB</span></div>
             {project.memoryLimitMB > 0 && <progress aria-label="RAM" className="mt-2 block h-1 w-full accent-accent" value={project.ramMB} max={project.memoryLimitMB} />}
           </div>}
-          {Number.isFinite(project.cpuPercent) && <div className="flex-[1_1_5rem]">
+          {project.cpuAvailable !== false && Number.isFinite(project.cpuPercent) && <div className="flex-[1_1_5rem]">
             <div className="flex justify-between gap-1"><span className="text-muted">CPU</span><span className="font-mono">{project.cpuPercent.toFixed(0)}%</span></div>
             <progress aria-label="CPU" className="mt-2 block h-1 w-full accent-accent" value={project.cpuPercent} max={100} />
           </div>}
+          {project.limitsStatus && project.limitsStatus !== "pending" && <p className="basis-full text-xs text-muted">Limits: {project.limitsStatus}</p>}
         </div>
       )}
       <div role="status" aria-atomic="true" className="space-y-2 text-xs text-muted empty:hidden [overflow-wrap:anywhere]">

@@ -57,6 +57,30 @@ func TestLogPipesDoNotCancelSiblingServices(t *testing.T) {
 	StopLogPipeForProject("project")
 }
 
+func TestResourceMonitorMarksInitialCPUReadingUnavailable(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	events := make(chan map[string]interface{}, 1)
+	StartResourceMonitorForService("metrics", "web", "run", ctx, os.Getpid(), 0, 0, func(event string, data interface{}) {
+		if event == "resource-usage" {
+			if sample, ok := data.(map[string]interface{}); ok {
+				select {
+				case events <- sample:
+				default:
+				}
+			}
+		}
+	})
+	select {
+	case sample := <-events:
+		if sample["cpuAvailable"] != false {
+			t.Fatalf("initial CPU sample was presented as measured: %+v", sample)
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for resource sample")
+	}
+}
+
 func TestHealthAndMonitorKeysAreServiceScoped(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

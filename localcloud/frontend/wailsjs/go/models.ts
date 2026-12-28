@@ -1629,7 +1629,9 @@ export namespace projects {
 	    limitsStatus: string;
 	    frontendStatus: string;
 	    ramMB: number;
+	    ramAvailable: boolean;
 	    cpuPercent: number;
+	    cpuAvailable: boolean;
 	    memoryLimitMB: number;
 	    cpuCores: number;
 	    runtime: string;
@@ -1675,7 +1677,9 @@ export namespace projects {
 	        this.limitsStatus = source["limitsStatus"];
 	        this.frontendStatus = source["frontendStatus"];
 	        this.ramMB = source["ramMB"];
+	        this.ramAvailable = source["ramAvailable"];
 	        this.cpuPercent = source["cpuPercent"];
+	        this.cpuAvailable = source["cpuAvailable"];
 	        this.memoryLimitMB = source["memoryLimitMB"];
 	        this.cpuCores = source["cpuCores"];
 	        this.runtime = source["runtime"];
