@@ -292,8 +292,9 @@ export const Settings: React.FC<SettingsProps> = ({
     try {
       const list = await ListConnections();
       setConnections(list || []);
-    } catch {
-      // ignore
+      setConnError(null);
+    } catch (err) {
+      setConnError(String(err));
     } finally {
       setConnectionsLoading(false);
     }
@@ -378,8 +379,8 @@ export const Settings: React.FC<SettingsProps> = ({
       const savedRuntime = localStorage.getItem("lc-default-runtime") || "auto";
       setPersistedDefaultRuntime(savedRuntime);
       setDraftDefaultRuntime(savedRuntime);
-    } catch {
-      // ignore
+    } catch (err) {
+      setToolMsg({ text: String(err), ok: false });
     }
   };
 
@@ -920,8 +921,9 @@ export const Settings: React.FC<SettingsProps> = ({
                           )}
                         </div>
                       </div>
-                      <button
-                        onClick={() => handleDisconnectProvider(c.connectionID)}
+                  <button
+                    type="button"
+                    onClick={() => handleDisconnectProvider(c.connectionID)}
                         disabled={connActionLoading}
                         className="flex items-center gap-1 rounded-lg border border-bad/30 bg-bad/10 px-3 h-10 text-[13px] text-[13px] text-bad-fg hover:bg-bad/20 disabled:opacity-50"
                       >

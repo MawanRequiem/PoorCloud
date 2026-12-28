@@ -100,6 +100,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [activeTab, setActiveTab] = useState<DetailTab>("overview");
   const runtimeInventory = useRuntimeInventory(activeTab === 'settings' && !!project.config?.services?.length);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState("");
   const [showQR, setShowQR] = useState(false);
   const [showFrontendModal, setShowFrontendModal] = useState(false);
   const [previewAction, setPreviewAction] = useState<string | null>(null);
@@ -182,7 +183,9 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
       await navigator.clipboard.writeText(project.tunnelURL);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {}
+    } catch (err) {
+      setCopyError(String(err));
+    }
   };
 
   const cpuLimitPct = Math.round((project.cpuCores || project.config?.run?.cpuCores || 1) * 100);
@@ -192,6 +195,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const hasServicePair = (project.config?.services?.length ?? 0) > 1;
   const settingsLocked = isRunning || isStarting || isStopping || project.processStatus === "partial" || (project.processStatus === "failed" && (project.services?.some(service => !!service.runID) ?? false));
   const [draftPort, setDraftPort] = useState(project.port || 3000);
+  const [serviceSettings, setServiceSettings] = useState<Record<string, {port:number; memoryMB:number; cpuCores:number; health:projects.HealthConfig; commandMode:'recipe'|'custom'; commandEdited:boolean; executable:string; args:string; recipeScript:string}>>({});
   const [draftScript, setDraftScript] = useState(project.scriptName || "dev");
   const [draftRuntime, setDraftRuntime] = useState(project.runtime || "node");
   const [draftMem, setDraftMem] = useState(project.memoryLimitMB || 1024);
@@ -305,13 +309,14 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   useEffect(() => {
     ListConnections()
       .then((conns) => {
+        setSettingsError(null);
         const cfs = (conns || []).filter((c) => c.provider === "cloudflare");
         setCfConnections(cfs);
         if (cfs.length > 0 && !draftPubConn) {
           setDraftPubConn(cfs[0].connectionID);
         }
       })
-      .catch(() => {});
+      .catch((err) => setSettingsError(String(err)));
   }, []);
 
   // Rescan scripts on mount / folder change
@@ -324,7 +329,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
             if (keys.length > 0) setAvailableScripts(keys);
           }
         })
-        .catch(() => {});
+        .catch((err) => setSettingsError(String(err)));
     }
   }, [project.projectPath]);
 
@@ -334,6 +339,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const draftDirty = useRef(false);
 
   const resetSettingsDraft = () => {
+    draftRevision.current = project.configRevision;
     setDraftPort(project.port || 3000);
     setDraftScript(project.scriptName || "dev");
     setDraftRuntime(project.runtime || "node");
@@ -352,13 +358,13 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     setRuntimeSelections({});
     setWritableHosts({});
     setEndpointDraft(projects.BackendEndpointConfig.createFrom(project.config?.backendEndpoint ?? {mode:'local',gatewayMode:'direct',apiPrefix:'/api'}));
+    setServiceSettings({});
   };
 
   // Sync draft ONLY when project ID or revision changes (telemetry updates won't erase edits!)
   useEffect(() => {
     if (previousProject.current === project.projectID && draftDirty.current && !savedPending.current) return;
     previousProject.current = project.projectID;
-    draftRevision.current = project.configRevision;
     savedPending.current = false;
     resetSettingsDraft();
   }, [project.projectID, project.configRevision]);
@@ -377,14 +383,13 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     draftHealthStartup !== (project.config?.health?.startupSeconds || 45) ||
     JSON.stringify(draftActions) !== JSON.stringify(project.config?.urlActions ?? []) ||
     environmentDraft !== formatEnvironment(project.config?.environment) || Object.keys(serviceEnvironments).length > 0 ||
-    Object.keys(deploymentModes).length > 0 || Object.keys(runtimeSelections).length > 0 || Object.keys(writableHosts).length > 0 ||
+    Object.keys(deploymentModes).length > 0 || Object.keys(runtimeSelections).length > 0 || Object.keys(writableHosts).length > 0 || Object.keys(serviceSettings).length > 0 ||
     !!(project.config?.services?.some(service => service.role === 'backend') && JSON.stringify(endpointDraft) !== JSON.stringify(project.config?.backendEndpoint ?? {mode:'local',gatewayMode:'direct',apiPrefix:'/api'}));
 
   useUnsavedNavigation(isSettingsDirty);
   draftDirty.current = isSettingsDirty;
 
   const handleDiscardSettings = () => {
-    draftRevision.current = project.configRevision;
     resetSettingsDraft();
     setSettingsError(null);
   };
@@ -394,6 +399,22 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     if (draftPort < 1025 || draftPort > 65535) {
       setSettingsError(t.portRangeError);
       return;
+    }
+    for (const service of project.config?.services ?? []) {
+      const draft = serviceSettings[service.serviceID];
+      if (!draft) continue;
+      if (!Number.isInteger(draft.port) || draft.port < 1025 || draft.port > 65535) {
+        setSettingsError(`${service.serviceID}: ${t.portRangeError}`);
+        return;
+      }
+      if (!Number.isFinite(draft.cpuCores) || draft.cpuCores <= 0 || draft.cpuCores > 128 || !Number.isInteger(draft.memoryMB) || draft.memoryMB < 1 || draft.memoryMB > 1048576) {
+        setSettingsError(`${service.serviceID}: enter valid CPU and RAM limits.`);
+        return;
+      }
+      if (!Number.isInteger(draft.health.expectedStatus) || draft.health.expectedStatus < 100 || draft.health.expectedStatus > 599 || !Number.isInteger(draft.health.startupSeconds) || draft.health.startupSeconds < 5 || draft.health.startupSeconds > 300) {
+        setSettingsError(`${service.serviceID}: enter valid health status and startup time.`);
+        return;
+      }
     }
     if (draftPubMode === "named" && !draftPubHostname.trim()) {
       setSettingsError("Custom domain hostname is required for named publishing mode.");
@@ -439,8 +460,22 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
           const edited = serviceEnvironments[service.serviceID];
           const runtimeSelection = runtimeSelections[service.serviceID];
           const writable = writableHosts[service.serviceID];
-          if (mode === undefined && !edited && !runtimeSelection && writable === undefined) return service;
+          const settings = serviceSettings[service.serviceID];
+          if (mode === undefined && !edited && !runtimeSelection && writable === undefined && !settings) return service;
           const next = projects.ServiceConfig.createFrom(service);
+          if (settings) {
+            next.port = settings.port;
+            next.memoryMB = settings.memoryMB;
+            next.cpuCores = settings.cpuCores;
+            next.health = settings.health;
+            if (settings.commandEdited && settings.commandMode === 'custom') {
+              if (!settings.executable.trim()) throw new Error(`Enter an executable for ${service.serviceID}'s structured command.`);
+              next.recipe = undefined;
+              next.devCommand = {executable:settings.executable.trim(),args:settings.args.split('\n').filter((arg,index,all)=>arg!=='' || index<all.length-1)};
+            } else if (settings.commandEdited && service.recipe && settings.recipeScript !== service.recipe.devScript) {
+              next.recipe = {...service.recipe,devScript:settings.recipeScript};
+            }
+          }
           if (writable !== undefined && service.docker) next.docker = {...service.docker,writableMountSubpaths:writable.split('\n').map(path=>path.trim()).filter(Boolean),reviewFingerprint:undefined};
           if (runtimeSelection) next.runtimeSelection = runtimeSelection;
           if (mode !== undefined) next.previewKind = mode;
@@ -668,7 +703,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                 <fieldset disabled={gitBusy} className="grid gap-1"><legend>Services to deploy</legend>{project.config.services.map(service=><label key={service.serviceID} className="flex items-center gap-2"><input type="checkbox" checked={gitServices.includes(service.serviceID)} onChange={e=>{setGitReview(undefined);setGitServices(old=>e.target.checked?[...old,service.serviceID]:old.filter(id=>id!==service.serviceID));}}/>{service.serviceID}</label>)}</fieldset>
                 <label className="grid gap-1">Remote<input className="panel-input" required disabled={gitBusy} value={gitRemote} onChange={e=>{setGitReview(undefined);setGitRemote(e.target.value);}}/></label>
                 <label className="grid gap-1">Branch<input className="panel-input" required disabled={gitBusy} value={gitBranch} onChange={e=>{setGitReview(undefined);setGitBranch(e.target.value);}}/></label>
-                <button className="panel-button" disabled={gitBusy||!gitServices.length}>{gitBusy?'Working…':'Fetch and review'}</button>
+                <button type="submit" className="panel-button" disabled={gitBusy||!gitServices.length}>{gitBusy?'Working…':'Fetch and review'}</button>
               </form>
               {gitReview && <div className="space-y-2 border-t border-line pt-3">
                 <p className="text-muted break-all">{gitReview.root} · {gitReview.branch}</p>
@@ -735,12 +770,13 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
                   </div>
                   {publicReady && <>
                     <div className="flex flex-wrap gap-2">
-                      <button onClick={handleCopy} className={action}>
+                      <button type="button" onClick={handleCopy} className={action}>
                         {copied ? <Check className="size-4 text-ok-fg" aria-hidden /> : <Copy className="size-4" aria-hidden />}{copied ? t.copied : t.copy}
                       </button>
-                      <button onClick={() => BrowserOpenURL(project.tunnelURL)} className={action}><ExternalLink className="size-4" aria-hidden />{t.open}</button>
-                      <button onClick={() => setShowQR(!showQR)} aria-expanded={showQR} className={action}><QrCode className="size-4" aria-hidden />Share QR</button>
+                      <button type="button" onClick={() => BrowserOpenURL(project.tunnelURL)} className={action}><ExternalLink className="size-4" aria-hidden />{t.open}</button>
+                      <button type="button" onClick={() => setShowQR(!showQR)} aria-expanded={showQR} className={action}><QrCode className="size-4" aria-hidden />Share QR</button>
                     </div>
+                    {copyError && <p role="alert" className="w-full text-bad-fg">{copyError}</p>}
                     {showQR && <figure className="flex w-full flex-col items-center gap-2 py-2">
                       <QRCodeSVG value={project.tunnelURL} size={156} marginSize={4} title="Public URL" />
                       <figcaption className="text-xs text-muted">Scan to open on mobile</figcaption>
@@ -818,6 +854,36 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
               <h3 className="text-base font-semibold text-fg">{text("Run settings", "Pengaturan proses")}</h3>
               {hasServicePair && <p className="text-muted">{text("Set the run mode for each service below.", "Atur mode tiap layanan di bawah.")}</p>}
+              {hasServicePair && project.config?.services?.map(service => {
+                const saved = serviceSettings[service.serviceID];
+                const draft = saved ?? {
+                  port:service.port, memoryMB:service.memoryMB, cpuCores:service.cpuCores, health:service.health ?? {path:'/',expectedStatus:200,startupSeconds:45},
+                  commandMode:service.recipe ? 'recipe' : 'custom', commandEdited:false,
+                  executable:service.recipe ? '' : service.devCommand?.executable ?? '',
+                  args:service.recipe ? '' : service.devCommand?.args?.join('\n') ?? '',
+                  recipeScript:service.recipe?.devScript ?? '',
+                };
+                const update = (patch:Partial<typeof draft>) => setServiceSettings(old=>({...old,[service.serviceID]:{...draft,...patch}}));
+                return <fieldset key={service.serviceID} disabled={settingsLocked || settingsSaving} className="space-y-3 rounded-xl border border-line p-4">
+                  <legend className="px-1 font-semibold">{service.serviceID} ({service.role})</legend>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <label className="grid gap-1">{service.serviceID} port<input aria-label={`${service.serviceID} port`} className="panel-input" type="number" min={1025} max={65535} required value={draft.port} onChange={e=>update({port:e.target.valueAsNumber})}/></label>
+                    <label className="grid gap-1">{service.serviceID} RAM limit (MB)<input aria-label={`${service.serviceID} RAM limit (MB)`} className="panel-input" type="number" min={1} max={1048576} required value={draft.memoryMB} onChange={e=>update({memoryMB:e.target.valueAsNumber})}/></label>
+                    <label className="grid gap-1">{service.serviceID} CPU limit (cores)<input aria-label={`${service.serviceID} CPU limit (cores)`} className="panel-input" type="number" min={0.01} max={128} step="any" required value={draft.cpuCores} onChange={e=>update({cpuCores:e.target.valueAsNumber})}/></label>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <label className="grid gap-1">{service.serviceID} health path<input aria-label={`${service.serviceID} health path`} className="panel-input" value={draft.health.path} onChange={e=>update({health:{...draft.health,path:e.target.value}})}/></label>
+                    <label className="grid gap-1">{service.serviceID} expected HTTP status<input className="panel-input" type="number" min={100} max={599} value={draft.health.expectedStatus} onChange={e=>update({health:{...draft.health,expectedStatus:e.target.valueAsNumber}})}/></label>
+                    <label className="grid gap-1">{service.serviceID} startup seconds<input className="panel-input" type="number" min={5} max={300} value={draft.health.startupSeconds} onChange={e=>update({health:{...draft.health,startupSeconds:e.target.valueAsNumber}})}/></label>
+                  </div>
+                  {service.recipe && service.runtimeKind !== 'docker' && <label className="grid gap-1">{service.serviceID} command source<select aria-label={`${service.serviceID} command source`} className="panel-input" value={draft.commandMode} onChange={e=>update({commandMode:e.target.value as 'recipe'|'custom',commandEdited:true})}><option value="recipe">Recipe: {service.recipe.id}</option><option value="custom">Structured command</option></select></label>}
+                  {service.runtimeKind !== 'docker' && draft.commandMode === 'recipe' && service.recipe?.id === 'node-package' && <label className="grid gap-1">{service.serviceID} recipe development script<input className="panel-input" value={draft.recipeScript} placeholder="dev" onChange={e=>update({recipeScript:e.target.value,commandEdited:true})}/></label>}
+                  {service.runtimeKind !== 'docker' && draft.commandMode === 'custom' && <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="grid gap-1">{service.serviceID} development command executable<input aria-label={`${service.serviceID} development command executable`} className="panel-input font-mono" value={draft.executable} onChange={e=>update({executable:e.target.value,commandEdited:true})}/></label>
+                    <label className="grid gap-1">{service.serviceID} development command arguments<textarea aria-label={`${service.serviceID} development command arguments`} rows={2} className="panel-input font-mono" value={draft.args} onChange={e=>update({args:e.target.value,commandEdited:true})}/></label>
+                  </div>}
+                </fieldset>;
+              })}
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>

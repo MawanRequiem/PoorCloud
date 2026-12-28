@@ -181,6 +181,38 @@ func TestPrepareLiveLimitsRejectsReplacementService(t *testing.T) {
 	}
 }
 
+func TestPairedServiceSettingsUpdateOneServiceAndRejectStaleOrCollidingPorts(t *testing.T) {
+	id, _ := applicationFixture(t, true, nil)
+	before, err := SnapshotProject(id)
+	if err != nil { t.Fatal(err) }
+	backend, frontend := before.Config.Services[0], before.Config.Services[1]
+	updated := cloneProjectConfig(before.Config)
+	updated.Services[0].Port = applicationFreePort(t)
+	for updated.Services[0].Port == frontend.Port {
+		updated.Services[0].Port = applicationFreePort(t)
+	}
+	updated.Services[0].Health.Path = "/ready"
+	if err := UpdateProjectSettings(id, updated, before.ConfigRevision); err != nil { t.Fatal(err) }
+	after, err := SnapshotProject(id)
+	if err != nil { t.Fatal(err) }
+	if after.Config.Services[0].Port == backend.Port || after.Config.Services[0].Health.Path != "/ready" || !reflect.DeepEqual(after.Config.Services[1], frontend) {
+		t.Fatalf("single-service edit changed unexpected config: %+v", after.Config.Services)
+	}
+	if err := UpdateProjectSettings(id, updated, before.ConfigRevision); err == nil || !strings.Contains(err.Error(), "settings changed elsewhere") {
+		t.Fatalf("stale revision was not rejected: %v", err)
+	}
+	collision := cloneProjectConfig(after.Config)
+	collision.Services[0].Port = collision.Services[1].Port
+	if err := UpdateProjectSettings(id, collision, after.ConfigRevision); err == nil {
+		t.Fatal("colliding service ports were accepted")
+	}
+	unchanged, err := SnapshotProject(id)
+	if err != nil { t.Fatal(err) }
+	if !reflect.DeepEqual(after.Config, unchanged.Config) || after.ConfigRevision != unchanged.ConfigRevision {
+		t.Fatal("rejected settings update mutated project config")
+	}
+}
+
 func TestPairSettingsCannotEraseTopologyOrEditActivePartialRun(t *testing.T) {
 	id, _ := applicationFixture(t, true, nil)
 	p, _ := SnapshotProject(id)

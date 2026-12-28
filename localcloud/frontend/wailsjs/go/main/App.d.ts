@@ -52,8 +52,6 @@ export function DockerContainerAction(arg1:projects.DockerObject,arg2:string):Pr
 
 export function DockerResourceAction(arg1:projects.DockerObject,arg2:string):Promise<void>;
 
-export function ReadDockerContainerDetails(arg1:projects.DockerObject):Promise<projects.DockerContainerDetails>;
-
 export function DownloadBunPortable(arg1:string):Promise<string>;
 
 export function DownloadUpdate(arg1:string,arg2:string):Promise<string>;
@@ -133,6 +131,8 @@ export function PrepareVercelDeployment(arg1:string,arg2:number):Promise<vercel.
 export function PrepareVercelStaticDeployment(arg1:string,arg2:number):Promise<vercel.DeploymentPreparation>;
 
 export function PublishApplicationOperation(arg1:string,arg2:number):Promise<operations.OperationState>;
+
+export function ReadDockerContainerDetails(arg1:projects.DockerObject):Promise<projects.DockerContainerDetails>;
 
 export function ReconcileURLAction(arg1:string,arg2:string,arg3:number,arg4:number,arg5:boolean):Promise<void>;
 
