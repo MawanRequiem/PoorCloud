@@ -359,32 +359,31 @@ func TestUpdateProjectConfig(t *testing.T) {
 	}
 }
 
-// Projects must survive an app restart: saved on change, removed on delete.
-// Uses injected storage directory; works on Linux and Windows without mutating HOME.
 func TestRemoveProjectRejectsUnknownID(t *testing.T) {
-	ResetForTesting(t.TempDir())
+	setupRemovalTest(t)
 	if err := RemoveProject("not-a-project"); err == nil {
 		t.Fatal("expected unknown project rejection")
 	}
 }
 
-// Projects must survive an app restart: saved on change, removed on delete.
-// Uses injected storage directory; works on Linux and Windows without mutating HOME.
-func TestRemoveProjectRejectsValidUnknownID(t *testing.T) {
+func setupRemovalTest(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	ResetForTesting(dir)
 	core.SetStorageDir(dir)
 	t.Cleanup(core.ResetStorageDir)
+	return dir
+}
+
+func TestRemoveProjectRejectsValidUnknownID(t *testing.T) {
+	setupRemovalTest(t)
 	if err := RemoveProject("9f893d92-5f69-4f74-8834-f8ae154bd940"); err == nil {
 		t.Fatal("expected unknown project rejection")
 	}
 }
 
 func TestRemoveProjectPendingJournalFlushFailure(t *testing.T) {
-	dir := t.TempDir()
-	ResetForTesting(dir)
-	core.SetStorageDir(dir)
-	t.Cleanup(core.ResetStorageDir)
+	setupRemovalTest(t)
 	id, err := RegisterProject(testScan("pending-journal-failure"), testConfig(3406, 512))
 	if err != nil {
 		t.Fatal(err)
@@ -406,10 +405,7 @@ func TestRemoveProjectPendingJournalFlushFailure(t *testing.T) {
 }
 
 func TestRetryPendingRemovalMalformedRecord(t *testing.T) {
-	dir := t.TempDir()
-	ResetForTesting(dir)
-	core.SetStorageDir(dir)
-	t.Cleanup(core.ResetStorageDir)
+	setupRemovalTest(t)
 	journal, err := pendingRemovalPath()
 	if err != nil {
 		t.Fatal(err)
@@ -428,10 +424,7 @@ func TestRetryPendingRemovalMalformedRecord(t *testing.T) {
 }
 
 func TestRetryPendingRemovalCleanupFailurePreservesJournalAndProjectChecksum(t *testing.T) {
-	dir := t.TempDir()
-	ResetForTesting(dir)
-	core.SetStorageDir(dir)
-	t.Cleanup(core.ResetStorageDir)
+	dir := setupRemovalTest(t)
 	id, err := RegisterProject(testScan("checksum-safe-retry"), testConfig(3407, 512))
 	if err != nil {
 		t.Fatal(err)
@@ -447,16 +440,19 @@ func TestRetryPendingRemovalCleanupFailurePreservesJournalAndProjectChecksum(t *
 	if err := os.WriteFile(artifactDir, []byte("blocks owned cache directory"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	projectsPath := filepath.Join(dir, "projects.json")
-	projectsBefore, err := os.ReadFile(projectsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
 	journal, err := pendingRemovalPath()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := writePendingRemovals([]pendingProjectRemoval{{ProjectID: id, Artifacts: []pendingRemovalArtifact{{ServiceID: serviceID, Kind: pendingArtifactStatic}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := UnregisterProject(id); err != nil {
+		t.Fatal(err)
+	}
+	projectsPath := filepath.Join(dir, "projects.json")
+	projectsBefore, err := os.ReadFile(projectsPath)
+	if err != nil {
 		t.Fatal(err)
 	}
 	journalBefore, err := os.ReadFile(journal)
@@ -491,11 +487,56 @@ func TestRetryPendingRemovalCleanupFailurePreservesJournalAndProjectChecksum(t *
 	}
 }
 
-func TestRetryPendingRemovalRepeatedOwnedCleanup(t *testing.T) {
-	dir := t.TempDir()
+func TestPendingRemovalPreservesPersistedProjectAfterRestart(t *testing.T) {
+	dir := setupRemovalTest(t)
+	id, err := RegisterProject(testScan("retained-cleanup-intent"), testConfig(3408, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, consumer := setupRemovalVaultConsumer(t, id, "retained-secret")
+	if err := core.SaveConfig(&core.AppConfig{Recovery: &core.RecoveryConfig{Projects: []core.RecoveryProject{{ProjectID: id, Priority: "high"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	serviceID := "backend"
+	artifactDir, err := goBuildDirectory(id, serviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(artifactDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	owned := filepath.Join(artifactDir, "binary")
+	if err := os.WriteFile(owned, []byte("owned build"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePendingRemovals([]pendingProjectRemoval{{ProjectID: id, Artifacts: []pendingRemovalArtifact{{ServiceID: serviceID, Kind: pendingArtifactGoBuild}}}}); err != nil {
+		t.Fatal(err)
+	}
+
 	ResetForTesting(dir)
-	core.SetStorageDir(dir)
-	t.Cleanup(core.ResetStorageDir)
+	if err := LoadPersisted(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SnapshotProject(id); err != nil {
+		t.Fatalf("persisted project was lost during cleanup recovery: %v", err)
+	}
+	if _, err := os.Stat(owned); err != nil {
+		t.Fatalf("owned Go cache was removed for a persisted project: %v", err)
+	}
+	config, err := core.LoadConfig()
+	if err != nil || len(config.Recovery.Projects) != 1 || config.Recovery.Projects[0].ProjectID != id {
+		t.Fatalf("recovery membership = %+v, error = %v", config.Recovery, err)
+	}
+	if _, err := resolveVaultSecret(item.ID, id, consumer.ServiceID, consumer.EnvKey); err != nil {
+		t.Fatalf("vault consumer was removed for a persisted project: %v", err)
+	}
+	if pending, err := pendingProjectRemovals(); err != nil || len(pending) != 0 {
+		t.Fatalf("pending removals after LoadPersisted = %v, error = %v", pending, err)
+	}
+}
+
+func TestRetryPendingRemovalRepeatedOwnedCleanup(t *testing.T) {
+	setupRemovalTest(t)
 	id := "9f893d92-5f69-4f74-8834-f8ae154bd940"
 	serviceID := "backend"
 	artifactDir, err := goBuildDirectory(id, serviceID)
@@ -527,10 +568,7 @@ func TestRetryPendingRemovalRepeatedOwnedCleanup(t *testing.T) {
 }
 
 func TestPendingRemovalRetriesOwnedArtifactAfterRestart(t *testing.T) {
-	dir := t.TempDir()
-	ResetForTesting(dir)
-	core.SetStorageDir(dir)
-	t.Cleanup(core.ResetStorageDir)
+	dir := setupRemovalTest(t)
 	id := "9f893d92-5f69-4f74-8834-f8ae154bd940"
 	serviceID := "backend"
 	artifactDir, err := goBuildDirectory(id, serviceID)
@@ -603,10 +641,7 @@ func TestPendingRemovalRetriesOwnedArtifactAfterRestart(t *testing.T) {
 }
 
 func TestPendingRemovalCleansSlashServiceIDByDigest(t *testing.T) {
-	dir := t.TempDir()
-	ResetForTesting(dir)
-	core.SetStorageDir(dir)
-	t.Cleanup(core.ResetStorageDir)
+	dir := setupRemovalTest(t)
 	id := "9f893d92-5f69-4f74-8834-f8ae154bd940"
 	serviceID := "nested/service"
 	artifactDir, err := goBuildDirectory(id, serviceID)
@@ -651,10 +686,7 @@ func TestPendingRemovalCleansSlashServiceIDByDigest(t *testing.T) {
 }
 
 func TestPendingRemovalUsesBuildMapKeyForMalformedRecord(t *testing.T) {
-	dir := t.TempDir()
-	ResetForTesting(dir)
-	core.SetStorageDir(dir)
-	t.Cleanup(core.ResetStorageDir)
+	setupRemovalTest(t)
 	projectID := "9f893d92-5f69-4f74-8834-f8ae154bd940"
 	serviceID := "owned-service"
 	arbitraryID := "untrusted/embedded-service"
@@ -671,8 +703,8 @@ func TestPendingRemovalUsesBuildMapKeyForMalformedRecord(t *testing.T) {
 		}
 	}
 	project := &Project{Builds: map[string]ServiceBuildRecord{
-		serviceID: {ServiceID: arbitraryID},
-		"":        {ServiceID: "empty-key"},
+		serviceID:    {ServiceID: arbitraryID},
+		"":           {ServiceID: "empty-key"},
 		"bad\x00key": {ServiceID: "nul-key"},
 	}}
 	artifacts := pendingRemovalArtifacts(project)
@@ -696,7 +728,7 @@ func TestPendingRemovalUsesBuildMapKeyForMalformedRecord(t *testing.T) {
 }
 
 func TestPendingRemovalRejectsNULArtifactServiceID(t *testing.T) {
-	ResetForTesting(t.TempDir())
+	setupRemovalTest(t)
 	path, err := pendingRemovalPath()
 	if err != nil {
 		t.Fatal(err)
@@ -713,11 +745,21 @@ func TestPendingRemovalRejectsNULArtifactServiceID(t *testing.T) {
 	}
 }
 
+func setupRemovalVaultConsumer(t *testing.T, projectID, value string) (VaultItem, VaultConsumer) {
+	t.Helper()
+	consumer := VaultConsumer{ProjectID: projectID, ServiceID: "backend", EnvKey: "DATABASE_URL"}
+	item, err := CreateVaultSecret("database", value, keyring.StorageModeSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = keyring.DeleteSecret(vaultNamespace, vaultKey(item)) })
+	if _, err := authorizeVaultConsumer(item.ID, consumer); err != nil {
+		t.Fatal(err)
+	}
+	return item, consumer
+}
 func TestRemoveProjectClearsRecoveryAndVaultReferences(t *testing.T) {
-	dir := t.TempDir()
-	ResetForTesting(dir)
-	core.SetStorageDir(dir)
-	t.Cleanup(core.ResetStorageDir)
+	dir := setupRemovalTest(t)
 
 	source := filepath.Join(dir, "source")
 	if err := os.Mkdir(source, 0700); err != nil {
@@ -785,23 +827,12 @@ func TestRemoveProjectClearsRecoveryAndVaultReferences(t *testing.T) {
 }
 
 func TestRemoveProjectRegistryWriteFailurePreservesCleanupReferences(t *testing.T) {
-	dir := t.TempDir()
-	ResetForTesting(dir)
-	core.SetStorageDir(dir)
-	t.Cleanup(core.ResetStorageDir)
+	setupRemovalTest(t)
 	id, err := RegisterProject(testScan("remove-persist-failure"), testConfig(3405, 512))
 	if err != nil {
 		t.Fatal(err)
 	}
-	consumer := VaultConsumer{ProjectID: id, ServiceID: "backend", EnvKey: "DATABASE_URL"}
-	item, err := CreateVaultSecret("database", "still-authorized", keyring.StorageModeSession)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = keyring.DeleteSecret(vaultNamespace, vaultKey(item)) })
-	if _, err := authorizeVaultConsumer(item.ID, consumer); err != nil {
-		t.Fatal(err)
-	}
+	item, consumer := setupRemovalVaultConsumer(t, id, "still-authorized")
 	if err := core.SaveConfig(&core.AppConfig{Recovery: &core.RecoveryConfig{Projects: []core.RecoveryProject{{ProjectID: id, Priority: "high"}}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -827,22 +858,12 @@ func TestRemoveProjectRegistryWriteFailurePreservesCleanupReferences(t *testing.
 }
 
 func TestRemoveProjectPreservesProjectAndVaultReferencesWhenRecoveryConfigIsUnreadable(t *testing.T) {
-	dir := t.TempDir()
-	ResetForTesting(dir)
-	core.SetStorageDir(dir)
-	t.Cleanup(core.ResetStorageDir)
+	dir := setupRemovalTest(t)
 	id, err := RegisterProject(testScan("remove-failure"), testConfig(3403, 512))
 	if err != nil {
 		t.Fatal(err)
 	}
-	consumer := VaultConsumer{ProjectID: id, ServiceID: "backend", EnvKey: "DATABASE_URL"}
-	item, err := CreateVaultSecret("database", "retained-secret", keyring.StorageModeSession)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := authorizeVaultConsumer(item.ID, consumer); err != nil {
-		t.Fatal(err)
-	}
+	item, consumer := setupRemovalVaultConsumer(t, id, "retained-secret")
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -859,23 +880,12 @@ func TestRemoveProjectPreservesProjectAndVaultReferencesWhenRecoveryConfigIsUnre
 }
 
 func TestRemoveProjectPreservesProjectWhenVaultMetadataIsUnreadable(t *testing.T) {
-	dir := t.TempDir()
-	ResetForTesting(dir)
-	core.SetStorageDir(dir)
-	t.Cleanup(core.ResetStorageDir)
+	dir := setupRemovalTest(t)
 	id, err := RegisterProject(testScan("remove-vault-failure"), testConfig(3404, 512))
 	if err != nil {
 		t.Fatal(err)
 	}
-	consumer := VaultConsumer{ProjectID: id, ServiceID: "backend", EnvKey: "DATABASE_URL"}
-	item, err := CreateVaultSecret("database", "retained-secret", keyring.StorageModeSession)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = keyring.DeleteSecret(vaultNamespace, vaultKey(item)) })
-	if _, err := authorizeVaultConsumer(item.ID, consumer); err != nil {
-		t.Fatal(err)
-	}
+	item, _ := setupRemovalVaultConsumer(t, id, "retained-secret")
 	if err := os.WriteFile(filepath.Join(dir, "vault.json"), []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -894,6 +904,8 @@ func TestRemoveProjectPreservesProjectWhenVaultMetadataIsUnreadable(t *testing.T
 	}
 }
 
+// Projects must survive an app restart: saved on change, removed on delete.
+// Uses injected storage directory; works on Linux and Windows without mutating HOME.
 func TestPersistenceRoundTrip(t *testing.T) {
 	testDir := t.TempDir()
 	ResetForTesting(testDir)
@@ -934,8 +946,7 @@ func TestProjectsSentinelIsolation(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	testStorage := t.TempDir()
-	ResetForTesting(testStorage)
+	setupRemovalTest(t)
 
 	id, err := RegisterProject(testScan("sentinel-proj"), testConfig(3501, 512))
 	if err != nil {

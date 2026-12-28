@@ -36,6 +36,10 @@ func publicHealthProjectFixture(t *testing.T, external bool) (string, int64) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		if err := StopApplication(id); err != nil {
+			t.Error(err)
+			return
+		}
 		if err := UnregisterProject(id); err != nil {
 			t.Error(err)
 		}

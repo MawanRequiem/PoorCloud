@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -199,6 +200,9 @@ func NewRegistry(storageDir string) *ProjectRegistry {
 }
 
 var registry = NewRegistry("")
+
+// pendingRemovalMu serializes journal read-modify-write operations across project IDs.
+var pendingRemovalMu sync.Mutex
 
 // SetStorageDir sets the storage directory used by the global registry.
 func SetStorageDir(dir string) {
@@ -1229,29 +1233,29 @@ func RemoveProject(projectID string) error {
 	}
 	p, err := SnapshotProject(projectID)
 	if err == nil {
-		if err := stopProjectAdmitted(projectID, token); err != nil {
-			return err
-		}
-		p, err = SnapshotProject(projectID)
-		if err != nil {
-			return err
-		}
-		// Admission remains held through unregister and cleanup.
+		// Journal cleanup from the admitted project snapshot before stopping it.
 		artifacts := pendingRemovalArtifacts(p)
+		if err := validatePendingRemovalArtifacts(artifacts); err != nil {
+			return fmt.Errorf("validate project cleanup artifacts: %w", err)
+		}
 		for serviceID, build := range p.Builds {
 			if build.ArtifactID != "" {
-				_, err := buildArtifactDirectory(projectID, serviceID)
-				if err != nil {
+				if _, err := buildArtifactDirectory(projectID, serviceID); err != nil {
 					return fmt.Errorf("preflight static artifact cache for %s: %w", serviceID, err)
 				}
 			}
-			_, err := goBuildDirectory(projectID, serviceID)
-			if err != nil {
+			if _, err := goBuildDirectory(projectID, serviceID); err != nil {
 				return fmt.Errorf("preflight Go build artifacts for %s: %w", serviceID, err)
 			}
 		}
 		if err := recordPendingProjectRemoval(projectID, artifacts); err != nil {
-			return fmt.Errorf("record project cleanup before unregister: %w", err)
+			return fmt.Errorf("record project cleanup before stop: %w", err)
+		}
+		if err := stopProjectAdmitted(projectID, token); err != nil {
+			if clearErr := clearPendingProjectRemoval(projectID); clearErr != nil {
+				return errors.Join(err, clearErr)
+			}
+			return err
 		}
 		if err := UnregisterProject(projectID); err != nil {
 			if clearErr := clearPendingProjectRemoval(projectID); clearErr != nil {
@@ -1312,24 +1316,33 @@ func readPendingProjectRemovals() ([]pendingProjectRemoval, error) {
 	if err != nil {
 		return nil, err
 	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return nil, fmt.Errorf("invalid pending project removal journal")
+	}
 	var raw []json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
 		return nil, err
 	}
 	records := make([]pendingProjectRemoval, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
 	for _, item := range raw {
-		var record pendingProjectRemoval
-		if err := json.Unmarshal(item, &record); err != nil {
-			return nil, err
+		item = bytes.TrimSpace(item)
+		if len(item) == 0 || (item[0] != '{' && item[0] != '"') {
+			return nil, fmt.Errorf("invalid pending project removal record")
 		}
-		if record.ProjectID == "" {
+		var record pendingProjectRemoval
+		if item[0] == '"' {
 			if err := json.Unmarshal(item, &record.ProjectID); err != nil {
 				return nil, err
 			}
+		} else if err := json.Unmarshal(item, &record); err != nil {
+			return nil, err
 		}
-		if uuid.Validate(record.ProjectID) != nil {
+		if uuid.Validate(record.ProjectID) != nil || seen[record.ProjectID] {
 			return nil, fmt.Errorf("invalid pending project removal ID")
 		}
+		seen[record.ProjectID] = true
 		if err := validatePendingRemovalArtifacts(record.Artifacts); err != nil {
 			return nil, err
 		}
@@ -1395,6 +1408,8 @@ func containsProjectID(ids []string, id string) bool {
 }
 
 func recordPendingProjectRemoval(id string, artifacts []pendingRemovalArtifact) error {
+	pendingRemovalMu.Lock()
+	defer pendingRemovalMu.Unlock()
 	records, err := readPendingProjectRemovals()
 	if err != nil {
 		return err
@@ -1409,6 +1424,8 @@ func recordPendingProjectRemoval(id string, artifacts []pendingRemovalArtifact) 
 }
 
 func clearPendingProjectRemoval(id string) error {
+	pendingRemovalMu.Lock()
+	defer pendingRemovalMu.Unlock()
 	records, err := readPendingProjectRemovals()
 	if err != nil {
 		return err
@@ -1463,12 +1480,29 @@ func finishPendingProjectRemoval(id string) error {
 	}
 	return clearPendingProjectRemoval(id)
 }
+
+// retryPendingProjectRemovals acquires registry.mu. LoadPersisted must call
+// retryPendingProjectRemovalsLocked instead, because it already holds that lock.
 func retryPendingProjectRemovals() error {
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
+	return retryPendingProjectRemovalsLocked(registry)
+}
+
+// retryPendingProjectRemovalsLocked requires r.mu held by the caller. It does
+// not invoke registry methods or acquire registry locks while that lock is held.
+func retryPendingProjectRemovalsLocked(r *ProjectRegistry) error {
 	ids, err := pendingProjectRemovals()
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
+		if _, registered := r.projects[id]; registered {
+			if err := clearPendingProjectRemoval(id); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := finishPendingProjectRemoval(id); err != nil {
 			return err
 		}

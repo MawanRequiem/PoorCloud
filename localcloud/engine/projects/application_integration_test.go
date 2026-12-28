@@ -58,8 +58,6 @@ func applicationFreePort(t *testing.T) int {
 func applicationFixture(t *testing.T, pair bool, frontendEnv map[string]string) (string, ProjectConfig) {
 	t.Helper()
 	storageDir := t.TempDir()
-	core.SetStorageDir(storageDir)
-	t.Cleanup(core.ResetStorageDir)
 	ResetForTesting(storageDir)
 	executable, err := os.Executable()
 	if err != nil {
@@ -479,6 +477,8 @@ func TestApplicationFrontendOnlyAndEarlyExit(t *testing.T) {
 }
 
 func TestStopApplicationBorrowedAdmissionUnblocksOwner(t *testing.T) {
+	core.SetStorageDir(t.TempDir())
+	t.Cleanup(core.ResetStorageDir)
 	id, _ := applicationFixture(t, false, nil)
 	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
 		t.Fatal(err)
@@ -544,6 +544,8 @@ func TestStopApplicationBorrowedAdmissionUnblocksOwner(t *testing.T) {
 }
 
 func TestRemoveRunningApplicationCompletesAndRejectsUnknownProject(t *testing.T) {
+	core.SetStorageDir(t.TempDir())
+	t.Cleanup(core.ResetStorageDir)
 	id, cfg := applicationFixture(t, true, nil)
 	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
 		t.Fatal(err)
@@ -579,6 +581,36 @@ func TestRemoveRunningApplicationCompletesAndRejectsUnknownProject(t *testing.T)
 	if err := RemoveProject(id); err == nil || err.Error() != fmt.Sprintf("project %s not found", id) {
 		t.Fatalf("remove completed project: got %v, want project %s not found", err, id)
 	}
+}
+
+func TestApplicationBlockedRemovalJournalKeepsRunningProcess(t *testing.T) {
+	core.SetStorageDir(t.TempDir())
+	t.Cleanup(core.ResetStorageDir)
+	id, cfg := applicationFixture(t, false, nil)
+	if err := StartApplication(id, ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	before := applicationState(t, id)
+	if before.ProcessStatus != "running" || len(before.Services) != 1 || before.Services[0].Health != "healthy" {
+		t.Fatalf("application not healthy before journal failure: %+v", before)
+	}
+
+	journalPath, err := pendingRemovalPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(journalPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(journalPath) })
+	if err := RemoveProject(id); err == nil {
+		t.Fatal("project removal succeeded with blocked journal path")
+	}
+	after := applicationState(t, id)
+	if after.RunID != before.RunID || after.ProcessStatus != "running" || len(after.Services) != 1 || after.Services[0].RunID != before.Services[0].RunID || after.Services[0].Health != "healthy" {
+		t.Fatalf("blocked removal journal changed project state: before=%+v after=%+v", before, after)
+	}
+	applicationGET(t, serviceURL(cfg.Services[0]), 200)
 }
 
 func TestApplicationRecoversBackendFailureBeforeGatewayCreation(t *testing.T) {
