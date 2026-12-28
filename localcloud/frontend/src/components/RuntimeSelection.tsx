@@ -22,7 +22,7 @@ export function useRuntimeInventory(enabled = true) {
     let active = true;
     setInventory({});
     // Keep system detection independent of catalog availability.
-    (async () => {
+    void (async () => {
       try {
         const catalog = await ListRuntimeCatalog();
         if (active) setInventory(old => ({...old,catalog:catalog ?? []}));
@@ -30,7 +30,7 @@ export function useRuntimeInventory(enabled = true) {
         if (active) setInventory(old => ({...old,catalogError:String(err)}));
       }
     })();
-    (async () => {
+    void (async () => {
       try {
         const candidates = await ListRuntimeCandidates();
         if (active) setInventory(old => ({...old,candidates:candidates ?? []}));

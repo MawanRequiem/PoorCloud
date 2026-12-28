@@ -217,7 +217,7 @@ function ImportDialog({onComplete, onClose, onViewProject}: Omit<Props, 'open'>)
       {!scan && !compose && <form className="space-y-3" style={{'--wails-drop-target':'drop'} as React.CSSProperties} onSubmit={e=>{e.preventDefault();void discover(false);}}>
         <p className="text-muted">{text('Choose the folder with your app, API, or both. Scanning won’t run any commands.', 'Pilih folder aplikasi, API, atau keduanya. Pemindaian tidak menjalankan perintah apa pun.')}</p>
         <label className="grid gap-1">{text('Project folder','Folder proyek')}<input className="panel-input" value={root} onChange={e=>setRoot(e.target.value)} disabled={busy} required /></label>
-        <div className="flex gap-2"><button type="button" className="panel-button" disabled={busy} onClick={()=>void discover(true)}>{text('Browse folders','Telusuri folder')}</button><button className="panel-button panel-primary" disabled={busy}>{busy?text('Scanning…','Memindai…'):text('Scan folder','Pindai folder')}</button></div>
+        <div className="flex gap-2"><button type="button" className="panel-button" disabled={busy} onClick={()=>void discover(true)}>{text('Browse folders','Telusuri folder')}</button><button type="submit" className="panel-button panel-primary" disabled={busy}>{busy?text('Scanning…','Memindai…'):text('Scan folder','Pindai folder')}</button></div>
       </form>}
       {!scan && !compose && <button type="button" className="panel-button" disabled={busy} onClick={()=>void pickCompose()}>{text('Import Docker Compose', 'Impor Docker Compose')}</button>}
       {!scan && !compose && <details className="rounded-lg border border-line p-3">
