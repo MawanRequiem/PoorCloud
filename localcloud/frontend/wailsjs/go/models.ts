@@ -863,11 +863,11 @@ export namespace projects {
 	    source: string;
 	    destination: string;
 	    readOnly: boolean;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DockerContainerMount(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.type = source["type"];
@@ -880,11 +880,11 @@ export namespace projects {
 	    containerPort: string;
 	    hostIP: string;
 	    hostPort: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DockerContainerPort(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.containerPort = source["containerPort"];
@@ -906,11 +906,11 @@ export namespace projects {
 	    configuredCPUPeriod: number;
 	    ports: DockerContainerPort[];
 	    mounts: DockerContainerMount[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DockerContainerDetails(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.logs = source["logs"];
@@ -927,7 +927,7 @@ export namespace projects {
 	        this.ports = this.convertValues(source["ports"], DockerContainerPort);
 	        this.mounts = this.convertValues(source["mounts"], DockerContainerMount);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -946,17 +946,17 @@ export namespace projects {
 		    return a;
 		}
 	}
-	
-	
+
+
 	export class DockerLink {
 	    daemon: string;
 	    containerID: string;
 	    name: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DockerLink(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.daemon = source["daemon"];

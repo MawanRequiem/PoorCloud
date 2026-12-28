@@ -13,6 +13,8 @@ This repository contains **LocalCloud**, a minimalist self-hosting desktop engin
 
 ## Development workflow (required)
 
+Before opening a PR, scan its exact revision and record the passed [SonarQube quality gate](../CONTRIBUTING.md#sonarqube-before-a-pull-request). Recheck changed revisions. Never count a skipped scan, a missing server or missing coverage as a pass.
+
 1. Compare the current code against the [panel plan](../docs/plans/2026-12-20-poorcloud-panel.md), [decisions](../docs/panel-design.md) and [acceptance evidence](../docs/flexible-hosting-acceptance.md). Search GitHub issues before coding. Reuse an existing issue or open one first, including for newly discovered bugs. Report security problems privately. Describe impact, a reproducible scenario, acceptance checks, dependencies and exclusions. Never include credentials or private data.
 2. Follow [CONTRIBUTING.md](../CONTRIBUTING.md). Start independent tasks from current `develop`, not another feature branch. Use one branch per issue, e.g. `fix/5-project-isolation`. Parallel work requires separate worktrees and non-overlapping ownership. Preserve unrelated edits. Do not rewrite shared history or merge into `main` without review.
 3. Delegate only to **GPT-6 Luna**. Select a Luna-backed role before dispatch; if unavailable or uncertain, work directly. Never fall back to a more expensive model. Give each worker the issue, worktree, owned files, exact behavior, ordered implementation steps, required checks, exclusions and reporting format. No nested delegation. The integration owner reviews, commits and pushes.
