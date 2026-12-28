@@ -56,6 +56,9 @@ func (a *App) InstallDownloadedUpdate(version, name string) error {
 	return nil
 }
 
+func (a *App) GetServiceHistoryWindows(projectID, serviceID string) (core.ServiceHistory, error) {
+	return core.LoadServiceHistoryWindows(projectID, serviceID)
+}
 func (a *App) GetServiceHistory(projectID, serviceID string) ([]core.ServiceDayRollup, error) {
 	return core.LoadServiceHistory(projectID, serviceID)
 }

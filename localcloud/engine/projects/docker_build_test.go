@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,12 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestDockerBuildArgumentsUseSupportedCLIOptions(t *testing.T) {
+	want := []string{"build", "--file", "-", "--tag", "image:reviewed", "--", "/tmp/context"}
+	if got := dockerBuildArguments("image:reviewed", "/tmp/context"); !slices.Equal(got, want) {
+		t.Fatalf("dockerBuildArguments() = %v, want %v", got, want)
+	}
+}
 func TestDockerBuildReviewRejectsOutsideAndChangedDockerfile(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	file := filepath.Join(root, "Dockerfile")
@@ -52,6 +59,19 @@ func TestDockerImageReviewRequiresExplicitSafeReference(t *testing.T) {
 	}
 	if validDockerActionImage("alpine@sha256:"+strings.Repeat("a", 64), "build") {
 		t.Fatal("accepted immutable digest as build tag")
+	}
+}
+
+func TestDockerReviewIdentifiesRegistry(t *testing.T) {
+	for image, want := range map[string]string{
+		"ghcr.io/team/app:stable": "ghcr.io",
+		"localhost:5000/app:dev":  "localhost:5000",
+		"team/app:dev":            "docker.io",
+		"app:dev":                 "docker.io",
+	} {
+		if got := dockerRegistryForImage(image); got != want {
+			t.Errorf("dockerRegistryForImage(%q) = %q, want %q", image, got, want)
+		}
 	}
 }
 
