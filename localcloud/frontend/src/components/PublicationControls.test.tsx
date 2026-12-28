@@ -40,6 +40,30 @@ it("stops only publication after readiness", async () => {
   expect(PublishApplicationOperation).not.toHaveBeenCalled();
 });
 
+it("shows Indonesian polling failure and does not retry the failed operation", async () => {
+  vi.mocked(PublishApplicationOperation).mockResolvedValue({ id: "op-poll-fail" } as Awaited<ReturnType<typeof PublishApplicationOperation>>);
+  vi.mocked(GetOperation).mockRejectedValue(new Error("poll unavailable"));
+
+  renderLocalized("id", <PublicationControls project={project} />);
+  fireEvent.click(screen.getByRole("button", { name: "Publikasikan API" }));
+
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Gagal memeriksa status publikasi: Error: poll unavailable"));
+  expect(PublishApplicationOperation).toHaveBeenCalledTimes(1);
+  expect(GetOperation).toHaveBeenCalledTimes(1);
+  expect(StopPublishing).not.toHaveBeenCalled();
+});
+
+it("shows Indonesian stop failure without issuing duplicate stop actions", async () => {
+  vi.mocked(StopPublishing).mockRejectedValue(new Error("stop unavailable"));
+
+  renderLocalized("id", <PublicationControls project={{ ...project, publishingStatus: "connected", processStatus: "running" }} />);
+  fireEvent.click(screen.getByRole("button", { name: "Hentikan publikasi" }));
+
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Tindakan publikasi gagal: Error: stop unavailable"));
+  expect(StopPublishing).toHaveBeenCalledTimes(1);
+  expect(StopPublishing).toHaveBeenCalledWith("p1");
+  expect(PublishApplicationOperation).not.toHaveBeenCalled();
+});
 it("shows rejection without inventing a successful publication", async () => {
   vi.mocked(PublishApplicationOperation).mockRejectedValue(new Error("settings changed"));
   render(<PublicationControls project={project} />);
