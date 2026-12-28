@@ -30,6 +30,14 @@ it('disables Compose actions for stacks without ownership', async () => {
   expect((await screen.findByRole('button',{name:'Start stack'}) as HTMLButtonElement).disabled).toBe(true);
 });
 
+it('explains linked stack unavailability with the linked project count', async () => {
+  const stack = {id:'project-a',name:'project-a',kind:'compose',daemon:'daemon-a',status:'stopped',linkedProjects:3,owned:true};
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[stack],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()}/>);
+  expect((await screen.findByRole('button',{name:'Start stack'}) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText('Unavailable while linked to 3 projects.')).toBeTruthy();
+});
+
 it('starts and stops the exact reviewed stack on its target daemon', async () => {
   const stopped = {id:'project-a',name:'project-a',kind:'compose',daemon:'daemon-a',status:'stopped',linkedProjects:0,owned:true};
   const running = {...stopped,status:'running'};

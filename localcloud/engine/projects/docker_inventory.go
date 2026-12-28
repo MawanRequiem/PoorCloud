@@ -523,6 +523,18 @@ func (run dockerRunner) inventoryWithComposeReceipt(ctx context.Context, receipt
 			stacks[i].Daemon = daemon
 			ids, discoveryErr := discoverDockerComposeMembers(ctx, stacks[i], daemon, run, receipt)
 			stacks[i].Owned = discoveryErr == nil && len(ids) > 0
+			if discoveryErr == nil {
+				registry.mu.RLock()
+				for _, project := range registry.projects {
+					for _, link := range project.Config.DockerLinks {
+						if link.Daemon == daemon && slices.Contains(ids, link.ContainerID) {
+							stacks[i].LinkedProjects++
+							break
+						}
+					}
+				}
+				registry.mu.RUnlock()
+			}
 		}
 		inventory = append(inventory, stacks...)
 	} else if !errors.Is(err, errComposeUnavailable) {

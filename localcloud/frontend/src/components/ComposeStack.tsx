@@ -26,6 +26,7 @@ export function ComposeStack({stack, busy = false, onAction}: {stack: projects.D
         {running ? 'Stop stack' : 'Start stack'}
       </button>
     </div>
+    {stack.linkedProjects > 0 && <p className="mt-2 text-xs text-muted">Unavailable while linked to {stack.linkedProjects} {stack.linkedProjects === 1 ? 'project' : 'projects'}.</p>}
     {error && <p role="alert" className="mt-3 text-xs text-danger">{error}</p>}
     {pending && <ConfirmModal open title={`${pending === 'stop' ? 'Stop' : 'Start'} Compose stack?`} body={`${stack.name} will affect only fresh, verified PoorCloud-owned containers on this daemon. Shared or external containers are never changed.`} confirmLabel={acting ? 'Working…' : pending === 'stop' ? 'Stop stack' : 'Start stack'} onConfirm={() => void action()} onClose={() => { if (!acting) setPending(undefined); }} />}
   </section>;

@@ -10,8 +10,12 @@ import (
 
 func TestDockerInventoryMarksOnlyReceiptVerifiedComposeMembersOwned(t *testing.T) {
 	const daemon = "daemon-1"
-	id := strings.Repeat("e", 64)
-	stackJSON := `[{"Name":"owned-stack","Status":"running(1)"},{"Name":"external-stack","Status":"running(1)"}]`
+	ids := []string{strings.Repeat("e", 64), strings.Repeat("f", 64)}
+	ResetForTesting(t.TempDir())
+	registry.projects["one"] = &Project{ProjectID: "one", Config: ProjectConfig{DockerLinks: []DockerLink{{Daemon: daemon, ContainerID: ids[0]}, {Daemon: daemon, ContainerID: ids[1]}}}}
+	registry.projects["two"] = &Project{ProjectID: "two", Config: ProjectConfig{DockerLinks: []DockerLink{{Daemon: daemon, ContainerID: ids[1]}}}}
+	registry.projects["other-daemon"] = &Project{ProjectID: "other-daemon", Config: ProjectConfig{DockerLinks: []DockerLink{{Daemon: "daemon-2", ContainerID: ids[0]}}}}
+	stackJSON := `[{"Name":"owned-stack","Status":"running(2)"},{"Name":"external-stack","Status":"running(1)"}]`
 	for _, tc := range []struct {
 		name   string
 		verify func(context.Context, string, string, string) error
@@ -31,7 +35,7 @@ func TestDockerInventoryMarksOnlyReceiptVerifiedComposeMembersOwned(t *testing.T
 					return []byte(stackJSON), nil
 				case args[2] == "container" && args[3] == "ls":
 					if args[len(args)-1] == "{{.ID}}" {
-						return []byte(id + "\n"), nil
+						return []byte(strings.Join(ids, "\n") + "\n"), nil
 					}
 					return []byte{}, nil
 				case args[2] == "image" && args[3] == "ls", args[2] == "volume" && args[3] == "ls", args[2] == "network" && args[3] == "ls":
@@ -39,7 +43,7 @@ func TestDockerInventoryMarksOnlyReceiptVerifiedComposeMembersOwned(t *testing.T
 				case args[2] == "compose" && args[3] == "version":
 					return []byte("2.0"), nil
 				case args[2] == "container" && args[3] == "inspect":
-					return []byte(id + "|svc_01234567-89ab-cdef-0123-456789abcdef|owned-stack"), nil
+					return []byte(args[len(args)-1] + "|svc_01234567-89ab-cdef-0123-456789abcdef|owned-stack"), nil
 				default:
 					t.Fatalf("unexpected command %v", args)
 					return nil, nil
@@ -57,8 +61,15 @@ func TestDockerInventoryMarksOnlyReceiptVerifiedComposeMembersOwned(t *testing.T
 			}
 			owned, external := map[string]bool{}, map[string]bool{}
 			for _, stack := range stacks {
-				if stack.Name == "owned-stack" {
-					owned[stack.Name] = stack.Owned
+					if stack.Name == "owned-stack" {
+						owned[stack.Name] = stack.Owned
+						wantLinkedProjects := 0
+						if tc.owned {
+							wantLinkedProjects = 2
+						}
+						if stack.LinkedProjects != wantLinkedProjects {
+							t.Fatalf("owned stack linked project count=%d, want %d", stack.LinkedProjects, wantLinkedProjects)
+						}
 				} else if stack.Name == "external-stack" {
 					external[stack.Name] = stack.Owned
 				}
@@ -212,6 +223,54 @@ func TestDockerComposeStackActionRejectsUnownedOrStaleStack(t *testing.T) {
 	}
 }
 
+func TestDockerComposeStackActionRejectsFreshlyLinkedMemberBeforeMutation(t *testing.T) {
+	const daemon = "daemon-1"
+	const runID = "svc_01234567-89ab-cdef-0123-456789abcdef"
+	ids := []string{strings.Repeat("1", 64), strings.Repeat("2", 64)}
+	for _, action := range []string{"start", "stop"} {
+		t.Run(action, func(t *testing.T) {
+			ResetForTesting(t.TempDir())
+			registry.mu.Lock()
+			registry.projects["linked-project"] = &Project{ProjectID: "linked-project", Config: ProjectConfig{DockerLinks: []DockerLink{{Daemon: daemon, ContainerID: ids[1]}}}}
+			registry.mu.Unlock()
+			var acted []string
+			cli := dockerRunner(func(_ context.Context, args ...string) ([]byte, error) {
+				switch {
+				case args[0] == "context":
+					return []byte("unix:///var/run/docker.sock"), nil
+				case args[2] == "info":
+					return []byte(daemon), nil
+				case args[2] == "container" && args[3] == "ls":
+					return []byte(strings.Join(ids, "\n") + "\n"), nil
+				case args[2] == "container" && args[3] == "inspect":
+					return []byte(args[len(args)-1] + "|" + runID + "|stack-a"), nil
+				case args[2] == "container" && args[3] == action:
+					acted = append(acted, args[4])
+					return nil, nil
+				default:
+					t.Fatalf("unexpected command %v", args)
+					return nil, nil
+				}
+			})
+			object := DockerObject{ID: "stack-a", Kind: "compose", Daemon: daemon}
+			if err := dockerComposeStackAction(t.Context(), object, action, cli, func(context.Context, string, string, string) error { return nil }); err == nil {
+				t.Fatal("stack action accepted a linked member")
+			}
+			if len(acted) != 0 {
+				t.Fatalf("mutated members before rejecting linked stack: %v", acted)
+			}
+			registry.mu.Lock()
+			registry.projects = map[string]*Project{}
+			registry.mu.Unlock()
+			if err := dockerComposeStackAction(t.Context(), object, action, cli, func(context.Context, string, string, string) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(acted, ids) {
+				t.Fatalf("acted=%v, want %v", acted, ids)
+			}
+		})
+	}
+}
 func TestDockerComposeStackActionRejectsContainerMovedToAnotherComposeProject(t *testing.T) {
 	const daemon = "daemon-1"
 	id := strings.Repeat("c", 64)
