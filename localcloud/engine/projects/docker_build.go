@@ -25,6 +25,7 @@ type DockerActionReview struct {
 	ID               string `json:"id"`
 	Kind             string `json:"kind"`
 	Image            string `json:"image,omitempty"`
+	Registry         string `json:"registry,omitempty"`
 	Context          string `json:"context,omitempty"`
 	Dockerfile       string `json:"dockerfile,omitempty"`
 	DockerfileSHA256 string `json:"dockerfileSHA256,omitempty"`
@@ -118,6 +119,15 @@ var dockerDigestImage = regexp.MustCompile(`^(?:[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/
 var dockerResourceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 var dockerActionActive atomic.Bool
 
+func dockerRegistryForImage(image string) string {
+	repository := strings.SplitN(image, "@", 2)[0]
+	first, _, hasSlash := strings.Cut(repository, "/")
+	if hasSlash && (first == "localhost" || strings.ContainsAny(first, ".:")) {
+		return first
+	}
+	return "docker.io"
+}
+
 func validDockerActionImage(image, kind string) bool {
 	if kind == "push" {
 		registry, _, ok := strings.Cut(image, "/")
@@ -168,6 +178,10 @@ func ReviewDockerAction(ctx context.Context, kind, image, root, file, name strin
 			}
 			return nil, errors.New("enter an explicit image tag (repository:tag) or, for pull, a SHA-256 digest")
 		}
+		if kind == "pull" || kind == "push" {
+			review.Registry = dockerRegistryForImage(image)
+		}
+
 		if kind == "build" {
 			source, err := readDockerBuildSource(root, file)
 			if err != nil {
@@ -252,6 +266,10 @@ func (run dockerRunner) recheckDockerAction(ctx context.Context, review DockerAc
 	return endpoint, run.checkActionDaemon(ctx, endpoint, review.Daemon)
 }
 
+func dockerBuildArguments(image, context string) []string {
+	return []string{"build", "--file", "-", "--tag", image, "--", context}
+}
+
 // Docker progress may include Dockerfile RUN output, credential-helper messages
 // or arbitrary registry content. Discard stdout; retain bounded stderr solely
 // for safe diagnostic classification, never expose the raw text.
@@ -274,7 +292,7 @@ func executeDockerAction(ctx context.Context, review DockerActionReview) error {
 		}
 		// Use stdin for the reviewed Dockerfile bytes; never read a substituted
 		// Dockerfile after review. The context remains a live local directory.
-		args = []string{"build", "--file", "-", "--tag", review.Image, "--", review.Context}
+		args = dockerBuildArguments(review.Image, review.Context)
 	case "pull", "push":
 		args = []string{"image", review.Kind, "--", review.Image}
 	case "volume":
