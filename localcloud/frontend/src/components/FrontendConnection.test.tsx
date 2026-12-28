@@ -131,7 +131,11 @@ it("invalidates a reviewed preparation when auto-deploy consent changes", async 
 
 it.each([
   ["team", () => fireEvent.change(screen.getByLabelText(/Team ID/), {target:{value:"team_new"}})],
-  ["auto-sync consent", () => fireEvent.click(screen.getByRole("checkbox"))],
+  ["consent", () => fireEvent.click(screen.getByRole("checkbox"))],
+  ["target", () => fireEvent.change(screen.getByLabelText(/Target Environment/), {target:{value:"production"}})],
+  ["branch", () => fireEvent.change(screen.getByLabelText(/Preview Git branch/), {target:{value:"release"}})],
+  ["connection", () => fireEvent.change(screen.getByLabelText(/Vercel Connection/), {target:{value:"__new__"}})],
+  ["environment key", () => fireEvent.change(screen.getByLabelText(/Environment Variable Name/), {target:{value:"API_ENDPOINT"}})],
 ])("does not restore approval after %s changes during preparation", async (_change, changeInputs) => {
   const { promise, resolve } = Promise.withResolvers<vercel.DeploymentPreparation>();
   vi.mocked(PrepareVercelDeployment).mockReturnValue(promise);
@@ -143,6 +147,27 @@ it.each([
   await act(async () => resolve(prep));
   expect(screen.queryByRole("button", {name:/approve and deploy/i})).toBeNull();
   expect(DeployFrontend).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["project ID", /Vercel Project ID/, ""],
+  ["environment key", /Environment Variable Name/, ""],
+  ["connection", /Vercel Connection/, ""],
+  ["preview branch", /Preview Git branch/, ""],
+])("blocks review when required %s is missing", async (_field, label, value) => {
+  view();
+  await screen.findByRole("option", {name:"v"});
+  fireEvent.change(screen.getByLabelText(label), {target:{value}});
+  fireEvent.click(screen.getByRole("button", {name:/review deployment/i}));
+  expect((await screen.findByRole("alert")).textContent).toMatch(/required|choose the git branch/i);
+  expect(PrepareVercelDeployment).not.toHaveBeenCalled();
+});
+
+it("disables review without a healthy public endpoint", async () => {
+  view({...project, healthStatus:"unhealthy"} as ProjectState);
+  await screen.findByRole("option", {name:"v"});
+  expect(screen.getByRole("button", {name:/review deployment/i}).hasAttribute("disabled")).toBe(true);
+  expect(PrepareVercelDeployment).not.toHaveBeenCalled();
 });
 
 it("prepares static artifact delivery with the current revision", async () => {
