@@ -419,6 +419,73 @@ func TestUpdateServiceEnvironmentFileProtectsConsumersAndRevision(t *testing.T) 
 	}
 }
 
+func TestUpdateServiceEnvironmentFileRejectsAdmissionAndMalformedRequests(t *testing.T) {
+	projectID := registerSecretServiceProject(t)
+	project, err := SnapshotProject(projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := project.Config.Services[0]
+	service.EnvBindings = map[string]string{"DATABASE_URL": "saved-value"}
+	if err := changeProject(projectID, func(p *Project) error { p.Config.Services[0] = service; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	project, err = SnapshotProject(projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(service.RootDir, ".env")
+	original := []byte("DATABASE_URL=old\n")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	invoke := func(id, key string, confirm func(string, string) bool) (bool, error) {
+		return UpdateServiceEnvironmentFile(projectID, id, key, project.ConfigRevision, path, confirm)
+	}
+	for _, tc := range []struct {
+		name, id, key string
+		confirm       func(string, string) bool
+	}{
+		{"nil confirmation", service.ServiceID, "DATABASE_URL", nil},
+		{"invalid key", service.ServiceID, "BAD=KEY", func(string, string) bool { return true }},
+		{"missing service", "missing-service", "DATABASE_URL", func(string, string) bool { return true }},
+	} {
+		if updated, err := invoke(tc.id, tc.key, tc.confirm); err == nil || updated {
+			t.Errorf("%s: update=%t err=%v", tc.name, updated, err)
+		}
+	}
+	admission, err := AcquireProjectAdmission(projectID, "test busy environment update")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated, err := invoke(service.ServiceID, "DATABASE_URL", func(string, string) bool { t.Error("busy update prompted confirmation"); return true }); err == nil || updated {
+		t.Errorf("busy admission: update=%t err=%v", updated, err)
+	}
+	admission.Release()
+	for _, key := range []string{"VITE_API_URL", "GITHUB_TOKEN"} {
+		if updated, err := invoke(service.ServiceID, key, func(string, string) bool { t.Errorf("protected key %s prompted confirmation", key); return true }); err == nil || updated {
+			t.Errorf("protected key %s: update=%t err=%v", key, updated, err)
+		}
+	}
+	for _, content := range [][]byte{[]byte("DATABASE_URL='unterminated\n"), []byte("DATABASE_URL=one\nDATABASE_URL=two\n")} {
+		if err := os.WriteFile(path, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if updated, err := invoke(service.ServiceID, "DATABASE_URL", func(string, string) bool { return true }); err == nil || updated {
+			t.Errorf("invalid saved syntax %q: update=%t err=%v", content, updated, err)
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if updated, err := invoke(service.ServiceID, "DATABASE_URL", func(string, string) bool { return true }); err == nil || updated {
+		t.Errorf("directory accepted: update=%t err=%v", updated, err)
+	}
+}
+
 func TestUpdateServiceEnvironmentFilePreservesAmbiguousInlineComment(t *testing.T) {
 	projectID := registerSecretServiceProject(t)
 	project, err := SnapshotProject(projectID)
