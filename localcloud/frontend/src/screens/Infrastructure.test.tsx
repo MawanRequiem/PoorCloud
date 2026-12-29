@@ -45,6 +45,36 @@ it('explains linked stack unavailability with the linked project count', async (
   expect((await screen.findByRole('button',{name:'Start stack'}) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText('Unavailable while linked to 3 projects.')).toBeTruthy();
 });
+it('shows same-name linked consumers by project ID once each', async () => {
+  const container = {id:'shared-container-id',name:'shared-container',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,owned:false};
+  const links = [{daemon:'daemon-a',containerID:container.id,name:container.name}];
+  const managed = [
+    {projectID:'alpha',name:'API',config:{dockerLinks:links}},
+    {projectID:'alpha',name:'API',config:{dockerLinks:links}},
+    {projectID:'beta',name:'API',config:{dockerLinks:links}},
+  ] as unknown as projects.ProjectState[];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/>);
+  const row = await screen.findByRole('row', {name:/shared-container/});
+  expect(within(row).getByText('Shared by: API (alpha), API (beta)')).toBeTruthy();
+  expect(within(row).getAllByText('Shared by: API (alpha), API (beta)')).toHaveLength(1);
+});
+it('shows projects sharing a container only on the matching daemon and disables lifecycle actions', async () => {
+  const container = {id:'shared-container-id',name:'shared-container',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,owned:false};
+  const links = [{daemon:'daemon-a',containerID:container.id,name:container.name}];
+  const managed = [
+    {projectID:'api-project',name:'API',config:{dockerLinks:links}},
+    {projectID:'web-project',name:'Web',config:{dockerLinks:links}},
+    {projectID:'worker-project',name:'Worker',config:{dockerLinks:[{daemon:'daemon-b',containerID:container.id,name:container.name}]}}
+  ] as unknown as projects.ProjectState[];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/>);
+  const row = await screen.findByRole('row', {name:/shared-container/});
+  expect(within(row).getByText('Shared by: API, Web')).toBeTruthy();
+  expect(within(row).queryByText(/Worker/)).toBeNull();
+  expect((within(row).getByRole('button',{name:'Start'}) as HTMLButtonElement).disabled).toBe(true);
+  expect((within(row).getByRole('button',{name:'Stop'}) as HTMLButtonElement).disabled).toBe(true);
+});
 
 it('starts and stops the exact reviewed stack on its target daemon', async () => {
   const stopped = {id:'project-a',name:'project-a',kind:'compose',daemon:'daemon-a',status:'stopped',linkedProjects:0,owned:true};

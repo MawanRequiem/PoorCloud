@@ -133,6 +133,24 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
     catch(err) { setError(String(err)); setCanceling(false); }
   };
   const objects = inventory?.objects ?? [];
+  const linkedNamesByObject = new Map<projects.DockerObject, string[]>();
+  const linkedProjects = new Map<string, Map<string, Map<string, string>>>();
+  for (const item of managed) {
+    for (const link of item.config?.dockerLinks ?? []) {
+      let byContainer = linkedProjects.get(link.daemon);
+      if (!byContainer) linkedProjects.set(link.daemon, byContainer = new Map());
+      let byProject = byContainer.get(link.containerID);
+      if (!byProject) byContainer.set(link.containerID, byProject = new Map());
+      if (!byProject.has(item.projectID)) byProject.set(item.projectID, item.name);
+    }
+  }
+  const linkedProjectNames = (object: projects.DockerObject) => {
+    const projectsForObject = linkedProjects.get(object.daemon)?.get(object.id);
+    if (!projectsForObject) return [];
+    const nameCounts = new Map<string, number>();
+    for (const name of projectsForObject.values()) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+    return [...projectsForObject].map(([id, name]) => nameCounts.get(name)! > 1 ? `${name} (${id})` : name);
+  };
   const actionLabel = pending?.action === 'cleanup' ? 'Remove abandoned container' : pending?.action === 'remove' ? `Remove ${pending.object.kind}` : pending?.action === 'stop' ? 'Stop' : 'Start';
   return <main className={`workspace ${sidebarOpen?'rail-open':''}`}><div className="page-frame space-y-4 text-sm">
     <header className="flex flex-wrap justify-between gap-3"><div><h1 className="text-2xl font-semibold">Infrastructure</h1><p className="text-muted">Local Docker inventory. Project stop removes only its own disposable containers; linked and external resources remain untouched.</p></div><button className="panel-button" disabled={busy} onClick={()=>void refresh()}>{busy?'Refreshing…':'Refresh'}</button></header>
@@ -167,7 +185,9 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
       {kind==='volume'&&<p className="text-muted">Volumes preserve data. Removal is unavailable because Docker identifies volumes by reusable names.</p>}
       {kind==='compose' ? objects.filter(object=>object.kind==='compose').map(object=><ComposeStack key={`${object.daemon}:${object.id}`} stack={object} busy={blocked||composeBusy} onAction={composeAction}/>) : null}
       {kind!=='compose'&&<div className="overflow-x-auto"><table className="panel-table w-full"><thead><tr><th>Name</th><th>Identity</th><th>Status</th>{['container','image','network'].includes(kind)&&<th>Explicit actions</th>}</tr></thead><tbody>
-        {objects.filter(object=>object.kind===kind).map(object=><tr key={`${object.id}:${object.name}`}>
+        {objects.filter(object=>object.kind===kind).map(object=>{
+          const linkedNames = kind === 'container' ? linkedProjectNames(object) : [];
+          return <tr key={`${object.id}:${object.name}`}>
           <th scope="row">{object.name}</th><td title={object.id} className="font-mono">{object.id.slice(0,16)}</td><td>{object.status||'—'}</td>
           {kind==='container'&&<td><div className="flex flex-wrap gap-2">
             {!object.owned&&<button type="button" aria-label={`Details: ${object.name}`} className="panel-button" disabled={blocked} onClick={()=>void readDetails(object)}>Details</button>}
@@ -176,9 +196,10 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
             {project&&!object.owned&&!project.config?.dockerLinks?.some(link=>link.daemon===object.daemon&&link.containerID===object.id)&&<button type="button" disabled={blocked} className="panel-button" onClick={()=>void updateLink(object,true)}>Link to project</button>}
             {object.owned&&<><span className="text-muted">PoorCloud owned</span><button type="button" className="panel-button" disabled={blocked||object.linkedProjects>0} onClick={()=>setPending({object,action:'cleanup'})}>Clean up abandoned run</button></>}
             {object.linkedProjects>0&&<span className="text-muted">{object.linkedProjects} linked</span>}
+            {linkedNames.length>0&&<span className="text-muted">{lang === 'id' ? 'Dibagikan oleh: ' : 'Shared by: '}{linkedNames.join(', ')}</span>}
           </div></td>}
           {(kind==='image'||kind==='network')&&<td><button type="button" className="panel-button" disabled={blocked} onClick={()=>setPending({object, action:'remove'})}>Remove</button></td>}
-        </tr>)}
+        </tr>})}
       </tbody></table></div>}
       {!objects.some(object=>object.kind===kind)&&<p className="text-muted py-2">No {kind==='compose'?'Compose stacks':`${kind}s`}</p>}
     {kind==='container'&&detail&&<section className="space-y-3 border-t border-line mt-3 pt-3" aria-label="Container details">
