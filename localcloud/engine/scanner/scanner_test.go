@@ -162,6 +162,67 @@ func TestScanApplicationDetectsFrontendBackendMonorepo(t *testing.T) {
 	}
 }
 
+func TestScanApplicationPrefersLaravelInMixedRoot(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		composer      string
+		wantRuntime   string
+		wantFramework string
+		wantRecipeID  string
+	}{
+		{name: "laravel", composer: `{"require":{"laravel/framework":"^11.0"}}`, wantRuntime: "php", wantFramework: "laravel", wantRecipeID: "php"},
+		{name: "non-laravel", composer: `{"require":{"symfony/console":"^7.0"}}`, wantRuntime: "node", wantFramework: "vite", wantRecipeID: "node-package"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			composerPath := filepath.Join(root, "composer.json")
+			packagePath := filepath.Join(root, "package.json")
+			if err := os.Mkdir(filepath.Join(root, "public"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			composer := []byte(tc.composer)
+			packageData := []byte(`{"name":"app","scripts":{"dev":"vite --host 0.0.0.0"},"devDependencies":{"vite":"^5.0.0"}}`)
+			if err := os.WriteFile(composerPath, composer, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(packagePath, packageData, 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := ScanApplication(root)
+			if err != nil {
+				t.Fatalf("ScanApplication failed: %v", err)
+			}
+			if len(result.Services) != 1 {
+				t.Fatalf("detected %d services, want 1: %+v", len(result.Services), result.Services)
+			}
+			service := result.Services[0]
+			if service.Runtime != tc.wantRuntime || service.Framework != tc.wantFramework {
+				t.Fatalf("service = %+v, want runtime %s framework %s", service, tc.wantRuntime, tc.wantFramework)
+			}
+			if service.Recipe == nil || service.Recipe.ID != tc.wantRecipeID {
+				t.Fatalf("recipe = %+v, want ID %q", service.Recipe, tc.wantRecipeID)
+			}
+			manifest, err := ReadServiceManifest(root)
+			if err != nil {
+				t.Fatalf("ReadServiceManifest failed: %v", err)
+			}
+			if manifest.Runtime != service.Runtime || manifest.Framework != service.Framework {
+				t.Fatalf("manifest = %+v, scan service = %+v", manifest, service)
+			}
+			for path, want := range map[string][]byte{composerPath: composer, packagePath: packageData} {
+				got, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("manifest %s changed: got %q, want %q", filepath.Base(path), got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestScanApplicationDetectsComposerAndGoManifests(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
