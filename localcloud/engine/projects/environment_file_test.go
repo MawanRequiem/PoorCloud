@@ -514,3 +514,57 @@ func TestUpdateServiceEnvironmentFilePreservesAmbiguousInlineComment(t *testing.
 		t.Fatalf("ambiguous input changed: %q %v", got, err)
 	}
 }
+
+func TestUpdateServiceEnvironmentFileParserBoundaryFixtures(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content []byte
+		want    []byte
+	}{
+		{
+			name:    "BOM on first assignment without final newline",
+			content: []byte("\xef\xbb\xbfDATABASE_URL=old"),
+			want:    []byte("\xef\xbb\xbfDATABASE_URL=saved-value"),
+		},
+		{name: "missing target", content: []byte("OTHER_KEY=old\n")},
+		{name: "CR-only multiline ambiguity", content: []byte("OTHER_KEY=old\rDATABASE_URL=old\r")},
+		{name: "case-only duplicate", content: []byte("DATABASE_URL=old\ndatabase_url=old\n")},
+		{name: "malformed unrelated syntax", content: []byte("OTHER_KEY=old\nnot-an-assignment\nDATABASE_URL=old\n")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			projectID := registerSecretServiceProject(t)
+			project, err := SnapshotProject(projectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			service := project.Config.Services[0]
+			service.EnvBindings = map[string]string{"DATABASE_URL": "saved-value"}
+			if err := changeProject(projectID, func(p *Project) error { p.Config.Services[0] = service; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			project, err = SnapshotProject(projectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(service.RootDir, ".env")
+			if err := os.WriteFile(path, tc.content, 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", project.ConfigRevision, path, func(string, string) bool { return true })
+			got, readErr := os.ReadFile(path)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if tc.want == nil {
+				if err == nil || updated || !bytes.Equal(got, tc.content) {
+					t.Fatalf("rejected update=%t err=%v file=%q; want unchanged %q", updated, err, got, tc.content)
+				}
+				return
+			}
+			if err != nil || !updated || !bytes.Equal(got, tc.want) {
+				t.Fatalf("update=%t err=%v file=%q; want exact %q", updated, err, got, tc.want)
+			}
+		})
+	}
+}

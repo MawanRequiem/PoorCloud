@@ -55,6 +55,93 @@ func TestUpdateServiceEnvironmentFileRootedNestedReview(t *testing.T) {
 	}
 }
 
+func TestReplaceReviewedEnvironmentFileRechecksBeforeReplacing(t *testing.T) {
+	t.Run("file changed after review", func(t *testing.T) {
+		dir := t.TempDir()
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		if err := os.Mkdir(filepath.Join(dir, "nested"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "nested", ".env")
+		original := []byte("DATABASE_URL=reviewed\n")
+		changed := []byte("DATABASE_URL=external-change\n")
+		if err := os.WriteFile(path, original, 0600); err != nil {
+			t.Fatal(err)
+		}
+		before, err := readReviewedEnvironmentFile(root, filepath.Join("nested", ".env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, changed, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := replaceReviewedEnvironmentFile(root, filepath.Join("nested", ".env"), before, []byte("DATABASE_URL=overwrite\n")); err == nil {
+			t.Fatal("changed file was overwritten")
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(got, changed) {
+			t.Fatalf("changed file=%q err=%v", got, err)
+		}
+		entries, err := os.ReadDir(filepath.Dir(path))
+		if err != nil || len(entries) != 1 || entries[0].Name() != ".env" {
+			t.Fatalf("temporary files remain: %v err=%v", entries, err)
+		}
+	})
+
+	t.Run("parent replaced by file", func(t *testing.T) {
+		dir := t.TempDir()
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		parent := filepath.Join(dir, "nested")
+		if err := os.Mkdir(parent, 0700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(parent, ".env")
+		if err := os.WriteFile(path, []byte("DATABASE_URL=reviewed\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		before, err := readReviewedEnvironmentFile(root, filepath.Join("nested", ".env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(parent); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(parent, []byte("not a directory"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := replaceReviewedEnvironmentFile(root, filepath.Join("nested", ".env"), before, []byte("DATABASE_URL=overwrite\n")); err == nil {
+			t.Fatal("replacement accepted a regular-file parent")
+		}
+		got, err := os.ReadFile(parent)
+		if err != nil || string(got) != "not a directory" {
+			t.Fatalf("parent file=%q err=%v", got, err)
+		}
+	})
+
+	t.Run("rejects traversal path", func(t *testing.T) {
+		dir := t.TempDir()
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		if err := replaceReviewedEnvironmentFile(root, "nested/../.env", reviewedEnvironmentFile{}, []byte("x")); err == nil {
+			t.Fatal("accepted traversal path")
+		}
+	})
+}
+
 func TestReviewedEnvironmentFileRejectsUnsafePathsAndLinks(t *testing.T) {
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
