@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { CancelOperation, DiscardDockerReview, DockerComposeStackAction, GetOperation, PickDockerBuild, ReviewDockerTransfer, ReviewDockerCreate, StartDockerOperation, ListDockerInfrastructure, ReadDockerContainerDetails } from '../../wailsjs/go/main/App';
+import { CancelOperation, DiscardDockerReview, DockerComposeStackAction, DockerResourceAction, GetOperation, PickDockerBuild, ReviewDockerTransfer, ReviewDockerCreate, StartDockerOperation, ListDockerInfrastructure, ReadDockerContainerDetails } from '../../wailsjs/go/main/App';
 import { Infrastructure } from './Infrastructure';
 import { LangProvider } from '../i18n';
 import { main, operations, projects } from '../../wailsjs/go/models';
@@ -154,6 +154,47 @@ it('reports Compose action failure and refreshes inventory after success', async
 });
 
 const snapshot = {logs:'fixture output',logsTruncated:false,logsUnavailable:false,statsAvailable:true,cpuPercent:12.5,memoryUsageBytes:1048576,memoryLimitBytes:134217728,configuredMemoryBytes:134217728,configuredNanoCPUs:500000000,configuredCPUQuota:0,configuredCPUPeriod:0,ports:[{containerPort:'80/tcp',hostIP:'127.0.0.1',hostPort:'8080'},{containerPort:'90/tcp',hostIP:'',hostPort:''}],mounts:[{type:'volume',source:'fixture-data',destination:'/data',readOnly:true}]};
+
+it('confirms localized image and network removals with exact identity; cancel preserves selection', async () => {
+  localStorage.setItem('lc-lang', 'id');
+  const objects = [
+    {id:'sha256:image-fixture',name:'fixture:local',kind:'image',daemon:'daemon-image',status:'unused',linkedProjects:0,owned:false},
+    {id:'network-fixture-id',name:'fixture-network',kind:'network',daemon:'daemon-network',status:'unused',linkedProjects:0,owned:false},
+  ];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects,composeAvailable:true}));
+  render(<LangProvider><Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()} /></LangProvider>);
+  localStorage.removeItem('lc-lang');
+  fireEvent.click(within(await screen.findByRole('row',{name:/fixture:local/})).getByRole('button',{name:'Hapus'}));
+const imageReview = await screen.findByRole('alertdialog');
+  expect(within(imageReview).getByText(/sha256:image-fixture.*daemon-image/)).toBeTruthy();
+  fireEvent.click(within(imageReview).getByRole('button',{name:'Batal'}));
+  expect(DockerResourceAction).not.toHaveBeenCalled();
+  fireEvent.click(within(await screen.findByRole('row',{name:/fixture-network/})).getByRole('button',{name:'Hapus'}));
+const networkReview = await screen.findByRole('alertdialog');
+  expect(within(networkReview).getByText(/network-fixture-id.*daemon-network/)).toBeTruthy();
+  fireEvent.click(within(networkReview).getByRole('button',{name:'Hapus network'}));
+  await waitFor(()=>expect(DockerResourceAction).toHaveBeenCalledWith(objects[1],'remove'));
+});
+
+it('shows localized unavailable logs and read-only logs with quota CPU fallback', async () => {
+  localStorage.setItem('lc-lang', 'id');
+  const object = {id:'container-fixture-id',name:'fixture',kind:'container',daemon:'local-daemon',status:'running',linkedProjects:0,owned:false};
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[object],composeAvailable:true}));
+  render(<LangProvider><Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()} /></LangProvider>);
+  localStorage.removeItem('lc-lang');
+  vi.mocked(ReadDockerContainerDetails).mockResolvedValueOnce(projects.DockerContainerDetails.createFrom({...snapshot,logsUnavailable:true,statsAvailable:false,configuredNanoCPUs:0,configuredCPUQuota:50000,configuredCPUPeriod:100000}));
+  fireEvent.click(await screen.findByRole('button',{name:'Detail: fixture'}));
+  expect(await screen.findByText('Log tidak tersedia')).toBeTruthy();
+  expect(screen.getByText('0.50 inti')).toBeTruthy();
+  expect(screen.queryByRole('textbox',{name:'Log kontainer terbaru'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Tutup detail kontainer'}));
+  vi.mocked(ReadDockerContainerDetails).mockResolvedValueOnce(projects.DockerContainerDetails.createFrom({...snapshot,configuredNanoCPUs:0,configuredCPUQuota:25000,configuredCPUPeriod:100000}));
+  fireEvent.click(screen.getByRole('button',{name:'Detail: fixture'}));
+  const logs = await screen.findByRole('textbox',{name:'Log kontainer terbaru'});
+  expect(logs).toHaveProperty('readOnly',true);
+  expect(logs).toHaveProperty('value','fixture output');
+  expect(screen.getByText('0.25 inti')).toBeTruthy();
+});
 
 it('loads read-only details on demand for the selected external container', async () => {
   const object = {id:'a'.repeat(64),name:'fixture',kind:'container',daemon:'local',status:'running',linkedProjects:1,owned:false};
