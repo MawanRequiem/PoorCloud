@@ -55,6 +55,30 @@ it('uses native service totals for chart caps and displays enforcement status', 
  expect(screen.getByTestId('chart-cpu').getAttribute('data-limits-status')).toBe('partial');
 });
 
+it('uses paired service caps with external Docker links and updates chart limits after rerender', () => {
+ const p = (frontendMemoryMB:number, backendMemoryMB:number, frontendCPUCores:number, backendCPUCores:number, limitsStatus:string) => ({
+  ...project,
+  runID:'app-run',
+  status:'running',
+  processStatus:'running',
+  limitsStatus,
+  config:{...project.config,services:[
+   {serviceID:'frontend',runtimeKind:'native',memoryMB:frontendMemoryMB,cpuCores:frontendCPUCores},
+   {serviceID:'backend',runtimeKind:'docker',memoryMB:backendMemoryMB,cpuCores:backendCPUCores},
+  ],dockerLinks:[{daemon:'external',containerID:'linked',name:'linked'}]},
+ } as unknown as ProjectState);
+ const view = render(<View p={p(1024,512,2,1,'enforced')} />);
+ expect(screen.getByTestId('chart-ram').getAttribute('data-limit')).toBe('1536');
+ expect(screen.getByTestId('chart-cpu').getAttribute('data-limit')).toBe('300');
+ expect(screen.getByTestId('chart-ram').getAttribute('data-limits-status')).toBe('enforced');
+ expect(screen.getByTestId('chart-cpu').getAttribute('data-limits-status')).toBe('enforced');
+
+ view.rerender(<View p={p(2048,512,3,1,'partial')} />);
+ expect(screen.getByTestId('chart-ram').getAttribute('data-limit')).toBe('2560');
+ expect(screen.getByTestId('chart-cpu').getAttribute('data-limit')).toBe('400');
+ expect(screen.getByTestId('chart-ram').getAttribute('data-limits-status')).toBe('partial');
+ expect(screen.getByTestId('chart-cpu').getAttribute('data-limits-status')).toBe('partial');
+});
 it('retains legacy chart caps without a service pair', () => {
  render(<View p={{...project,runID:'app-run',status:'running',processStatus:'running',memoryLimitMB:640,cpuCores:1.5,config:{...project.config,services:undefined}} as unknown as ProjectState} />);
  expect(screen.getByTestId('chart-ram').getAttribute('data-limit')).toBe('640');

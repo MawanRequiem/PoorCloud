@@ -55,6 +55,25 @@ it('shows aggregate service caps and unknown resource readings without fabricati
  expect(screen.getByText('— / 2048 MB')).toBeTruthy();
 });
 
+it('sums service allocations only, shows measured zero, and refreshes changed limits', async () => {
+ const paired = models.ProjectState.createFrom({...api, status:'running', processStatus:'running', ramMB:0, ramAvailable:true, cpuPercent:0, cpuAvailable:true, config:models.ProjectConfig.createFrom({...api.config, dockerLinks:[{daemon:'local',containerID:'linked',name:'linked'}], services:[
+  {serviceID:'api',role:'backend',runtimeKind:'native',memoryMB:1024,cpuCores:2},
+  {serviceID:'web',role:'frontend',runtimeKind:'native',memoryMB:512,cpuCores:1},
+ ]})});
+ const revised = models.ProjectState.createFrom({...paired, config:models.ProjectConfig.createFrom({...paired.config, services:[
+  {serviceID:'api',role:'backend',runtimeKind:'native',memoryMB:1024,cpuCores:2},
+ ]})});
+ vi.mocked(ListProjects).mockResolvedValue([paired]);
+ render(view);
+ expect(await screen.findByText('0.0%')).toBeTruthy();
+ expect(screen.getByText('0 / 1536 MB')).toBeTruthy();
+ expect(screen.getByText('3 core limit')).toBeTruthy();
+vi.mocked(ListProjects).mockResolvedValue([revised]);
+act(() => events.get('process-limits')!({}));
+ expect(await screen.findByText('0 / 1024 MB')).toBeTruthy();
+ expect(screen.getByText('2 core limit')).toBeTruthy();
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(LoadConfig).mockImplementation(async () => core.AppConfig.createFrom({revision: 1}));
