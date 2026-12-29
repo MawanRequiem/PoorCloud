@@ -77,7 +77,7 @@ func detectLinuxLimiter() string {
 	}
 
 	// Check for taskset/prlimit fallback
-	if exec.Command("taskset", "--version").Run() == nil {
+	if taskset, ok := linuxLimitExecutable("taskset"); ok && exec.Command(taskset, "--version").Run() == nil {
 		return "posix"
 	}
 
@@ -264,17 +264,36 @@ func applyCgroupsV1(pid int, memMB int64, cpuCores float64) error {
 	return nil
 }
 
+func linuxLimitExecutable(name string) (string, bool) {
+	for _, dir := range []string{"/usr/bin", "/bin"} {
+		path := filepath.Join(dir, name)
+		info, err := os.Stat(path)
+		if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+			return path, true
+		}
+	}
+	return "", false
+}
+
 // applyPosixLimits uses taskset for CPU affinity and prlimit for memory.
 func applyPosixLimits(pid int, memMB int64, cpuCores float64) error {
 	pidStr := strconv.Itoa(pid)
+	taskset, hasTaskset := linuxLimitExecutable("taskset")
+	prlimit, hasPrlimit := linuxLimitExecutable("prlimit")
+	if cpuCores > 0 && !hasTaskset {
+		return fmt.Errorf("taskset not found in /usr/bin or /bin")
+	}
+	if memMB > 0 && !hasPrlimit {
+		return fmt.Errorf("prlimit not found in /usr/bin or /bin")
+	}
 	if cpuCores > 0 {
 		last := max(0, int(math.Ceil(cpuCores))-1)
-		if err := exec.Command("taskset", "-pc", "0-"+strconv.Itoa(last), pidStr).Run(); err != nil {
+		if err := exec.Command(taskset, "-pc", "0-"+strconv.Itoa(last), pidStr).Run(); err != nil {
 			return fmt.Errorf("taskset failed: %w", err)
 		}
 	}
 	if memMB > 0 {
-		if err := exec.Command("prlimit", "--pid="+pidStr, "--as="+strconv.FormatInt(memMB<<20, 10)).Run(); err != nil {
+		if err := exec.Command(prlimit, "--pid="+pidStr, "--as="+strconv.FormatInt(memMB<<20, 10)).Run(); err != nil {
 			return fmt.Errorf("prlimit failed: %w", err)
 		}
 	}
