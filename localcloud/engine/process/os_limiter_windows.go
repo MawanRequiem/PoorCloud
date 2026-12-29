@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -22,7 +23,6 @@ var (
 	procAssignProcessToJobObject = kernel32DLL.NewProc("AssignProcessToJobObject")
 	procSetInformationJobObject  = kernel32DLL.NewProc("SetInformationJobObject")
 	procCloseHandle              = kernel32DLL.NewProc("CloseHandle")
-	procTerminateJobObject       = kernel32DLL.NewProc("TerminateJobObject")
 )
 
 const (
@@ -222,10 +222,55 @@ func setWindowsJobMemoryCap(pid int, memoryMB int64) error {
 // cleanupWindowsJob terminates all processes in the Job Object for the given PID.
 func cleanupWindowsJob(pid int) {
 	windowsJobMu.Lock()
-	defer windowsJobMu.Unlock()
-	if h, ok := activeJobs.LoadAndDelete(pid); ok {
-		handle := h.(uintptr)
-		procTerminateJobObject.Call(handle, 1)
-		procCloseHandle.Call(handle)
+	h, ok := activeJobs.LoadAndDelete(pid)
+	windowsJobMu.Unlock()
+	if !ok {
+		return
+	}
+	job := windows.Handle(h.(uintptr))
+	defer windows.CloseHandle(job)
+
+	const maxPIDs = 4096
+	type processIDList struct {
+		Assigned uint32
+		Count    uint32
+		IDs      [maxPIDs]uintptr
+	}
+	buffer := new(processIDList)
+	if err := windows.QueryInformationJobObject(
+		job,
+		windows.JobObjectBasicProcessIdList,
+		uintptr(unsafe.Pointer(buffer)),
+		uint32(unsafe.Sizeof(*buffer)),
+		nil,
+	); err != nil {
+		_ = windows.TerminateJobObject(job, 1)
+		return
+	}
+	count := min(int(buffer.Count), maxPIDs)
+	handles := make([]windows.Handle, 0, count)
+	defer func() {
+		for _, handle := range handles {
+			_ = windows.CloseHandle(handle)
+		}
+	}()
+	for _, processID := range buffer.IDs[:count] {
+		handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(processID))
+		if err == nil {
+			handles = append(handles, handle)
+		}
+	}
+
+	// Open handles first: termination may complete quickly; one shared deadline
+	// keeps total cleanup waiting bounded regardless of the number of processes.
+	_ = windows.TerminateJobObject(job, 1)
+	deadline := time.Now().Add(time.Second)
+	for _, handle := range handles {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		milliseconds := uint32((remaining + time.Millisecond - 1) / time.Millisecond)
+		_, _ = windows.WaitForSingleObject(handle, milliseconds)
 	}
 }
