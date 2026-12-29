@@ -153,7 +153,24 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
     catch(err) { setError(String(err)); setCanceling(false); }
   };
   const objects = inventory?.objects ?? [];
-  const {label: actionLabel, body: actionBody} = getActionCopy(text, pending);
+const {label: actionLabel, body: actionBody} = getActionCopy(text, pending);
+const linkedProjects = new Map<string, Map<string, Map<string, string>>>();
+for (const item of managed) {
+  for (const link of item.config?.dockerLinks ?? []) {
+    let byContainer = linkedProjects.get(link.daemon);
+    if (!byContainer) linkedProjects.set(link.daemon, byContainer = new Map());
+    let byProject = byContainer.get(link.containerID);
+    if (!byProject) byContainer.set(link.containerID, byProject = new Map());
+    if (!byProject.has(item.projectID)) byProject.set(item.projectID, item.name);
+  }
+}
+const linkedProjectNames = (object: projects.DockerObject) => {
+  const projectsForObject = linkedProjects.get(object.daemon)?.get(object.id);
+  if (!projectsForObject) return [];
+  const nameCounts = new Map<string, number>();
+  for (const name of projectsForObject.values()) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  return [...projectsForObject].map(([id, name]) => nameCounts.get(name)! > 1 ? `${name} (${id})` : name);
+};
   return <main className={`workspace ${sidebarOpen?'rail-open':''}`}><div className="page-frame space-y-4 text-sm">
     <header className="flex flex-wrap justify-between gap-3"><div><h1 className="text-2xl font-semibold">{text.title}</h1><p className="text-muted">{text.intro}</p></div><button className="panel-button" disabled={busy} onClick={()=>void refresh()}>{busy ? text.refreshing : text.refresh}</button></header>
     {error&&<p role="alert" className="rounded-lg border border-warn p-3 text-warn-fg">{error}. {text.native}</p>}
@@ -187,7 +204,9 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
       {kind==='volume'&&<p className="text-muted">{text.volumeIntro}</p>}
       {kind==='compose' ? objects.filter(object=>object.kind==='compose').map(object=><ComposeStack key={`${object.daemon}:${object.id}`} stack={object} busy={blocked||composeBusy} onAction={composeAction}/>) : null}
       {kind!=='compose'&&<div className="overflow-x-auto"><table className="panel-table w-full"><thead><tr><th>{text.name}</th><th>{text.identity}</th><th>{text.status}</th>{['container','image','network'].includes(kind)&&<th>{text.actions}</th>}</tr></thead><tbody>
-        {objects.filter(object=>object.kind===kind).map(object=><tr key={`${object.id}:${object.name}`}>
+        {objects.filter(object=>object.kind===kind).map(object=>{
+          const linkedNames = kind === 'container' ? linkedProjectNames(object) : [];
+          return <tr key={`${object.id}:${object.name}`}>
           <th scope="row">{object.name}</th><td title={object.id} className="font-mono">{object.id.slice(0,16)}</td><td>{object.status||'—'}</td>
           {kind==='container'&&<td><div className="flex flex-wrap gap-2">
             {!object.owned&&<button type="button" aria-label={`${text.details}: ${object.name}`} className="panel-button" disabled={blocked} onClick={()=>void readDetails(object)}>{text.details}</button>}
@@ -196,9 +215,10 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
             {project&&!object.owned&&!project.config?.dockerLinks?.some(link=>link.daemon===object.daemon&&link.containerID===object.id)&&<button type="button" disabled={blocked} className="panel-button" onClick={()=>void updateLink(object,true)}>{text.link}</button>}
             {object.owned&&<><span className="text-muted">{text.owned}</span><button type="button" className="panel-button" disabled={blocked||object.linkedProjects>0} onClick={()=>setPending({object,action:'cleanup'})}>{text.cleanup}</button></>}
             {object.linkedProjects>0&&<span className="text-muted">{object.linkedProjects} {text.linked}</span>}
+            {linkedNames.length>0&&<span className="text-muted">{lang === 'id' ? 'Dibagikan oleh: ' : 'Shared by: '}{linkedNames.join(', ')}</span>}
           </div></td>}
           {(kind==='image'||kind==='network')&&<td><button type="button" className="panel-button" disabled={blocked} onClick={()=>setPending({object, action:'remove'})}>{text.remove}</button></td>}
-        </tr>)}
+        </tr>})}
       </tbody></table></div>}
       {!objects.some(object=>object.kind===kind)&&<p className="text-muted py-2">{text.noItems(kind)}</p>}
     {kind==='container'&&detail&&<section className="space-y-3 border-t border-line mt-3 pt-3" aria-label={text.containerDetails}>
@@ -211,7 +231,7 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
         <dl className="grid gap-2 sm:grid-cols-2">
           <div><dt className="text-muted">{text.cpu}</dt><dd>{detail.data.statsAvailable?`${detail.data.cpuPercent.toFixed(1)}%`:text.unavailable}</dd></div>
           <div><dt className="text-muted">{text.memory}</dt><dd>{detail.data.statsAvailable?`${(detail.data.memoryUsageBytes/1048576).toFixed(1)} / ${(detail.data.memoryLimitBytes/1048576).toFixed(1)} MiB`:text.unavailable}</dd></div>
-          <div><dt className="text-muted">{text.cpuCap}</dt><dd>{detail.data.configuredNanoCPUs>0?`${detail.data.configuredNanoCPUs/1e9} ${text.cores}`:detail.data.configuredCPUQuota>0&&detail.data.configuredCPUPeriod>0?`: ${(detail.data.configuredCPUQuota/detail.data.configuredCPUPeriod).toFixed(2)} ${text.cores}`:text.noResourceCap}</dd></div>
+          <div><dt className="text-muted">{text.cpuCap}</dt><dd>{detail.data.configuredNanoCPUs>0?`${detail.data.configuredNanoCPUs/1e9} ${text.cores}`:detail.data.configuredCPUQuota>0&&detail.data.configuredCPUPeriod>0?`${(detail.data.configuredCPUQuota/detail.data.configuredCPUPeriod).toFixed(2)} ${text.cores}`:text.noResourceCap}</dd></div>
           <div><dt className="text-muted">{text.memoryCap}</dt><dd>{detail.data.configuredMemoryBytes>0?`${(detail.data.configuredMemoryBytes/1048576).toFixed(1)} MiB`:text.noResourceCap}</dd></div>
         </dl>
         <h3 className="font-semibold">{text.ports}</h3>
@@ -219,9 +239,9 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
         <h3 className="font-semibold">{text.mounts}</h3>
         {detail.data.mounts?.length ? <ul className="space-y-1">{detail.data.mounts.map(mount=><li className="break-all" key={mount.destination}>{mount.type}: {mount.source} to {mount.destination} ({mount.readOnly?text.readOnly:text.readWrite})</li>)}</ul>:<p className="text-muted">{text.noMounts}</p>}
         <h3 className="font-semibold">{text.logs}</h3>
-        <p className="text-muted">External logs may contain sensitive data. This snapshot is not stored by PoorCloud.</p>
+        <p className="text-muted">{text.logsPrivacy}</p>
         {detail.data.logsTruncated&&<p role="status" className="text-warn-fg">{text.logsTruncated}</p>}
-        {detail.data.logsUnavailable?<p className="text-muted">{text.logsUnavailable}</p>:<pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-bg p-3 font-mono text-xs" tabIndex={0} aria-label="Recent container logs">{detail.data.logs||text.noLogs}</pre>}
+        {detail.data.logsUnavailable?<p className="text-muted">{text.logsUnavailable}</p>:<textarea readOnly rows={8} className="max-h-64 min-h-32 w-full resize-y overflow-auto whitespace-pre-wrap break-all rounded-lg bg-bg p-3 font-mono text-xs" aria-label={text.logs} value={detail.data.logs||text.noLogs}/>}
       </>}
     </section>}
     </section>)}
