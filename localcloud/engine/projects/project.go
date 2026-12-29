@@ -738,6 +738,21 @@ func startProjectWithResource(projectID string, onLog func(projectID string, lin
 		return fmt.Errorf("script %q is no longer present in package.json", runCfg.ScriptName)
 	}
 
+	if err := dockerRunner(dockerCommand).startDockerLinks(runCtx, projectID, project.Config.DockerLinks); err != nil {
+		if finishCanceledStart() {
+			return nil
+		}
+		cancel()
+		registry.mu.Lock()
+		if p, ok := registry.projects[projectID]; ok && p.RunID == runID {
+			p.Status = StatusError
+			p.ProcessStatus = "failed"
+			p.HealthStatus = "unhealthy"
+		}
+		registry.mu.Unlock()
+		return err
+	}
+
 	rp, err := process.RunDevServer(runCtx, runCfg, func(event string, data interface{}) {
 		// RunID ownership check on event callbacks
 		registry.mu.RLock()

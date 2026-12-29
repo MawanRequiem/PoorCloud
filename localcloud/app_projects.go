@@ -595,6 +595,10 @@ func (a *App) SetDockerLink(projectID string, object projects.DockerObject, link
 	return projects.SetDockerLink(a.appContext(), projectID, object, linked)
 }
 
+func (a *App) SetDockerLinkStartup(projectID string, object projects.DockerObject, enabled bool) error {
+	return projects.SetDockerLinkStartup(a.appContext(), projectID, object, enabled)
+}
+
 func (a *App) DockerContainerAction(object projects.DockerObject, action string) error {
 	return projects.DockerContainerAction(a.appContext(), object, action)
 }

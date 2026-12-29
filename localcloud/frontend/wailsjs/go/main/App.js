@@ -362,6 +362,10 @@ export function SetDockerLink(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetDockerLink'](arg1, arg2, arg3);
 }
 
+export function SetDockerLinkStartup(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetDockerLinkStartup'](arg1, arg2, arg3);
+}
+
 export function SetLoginEnabled(arg1) {
   return window['go']['main']['App']['SetLoginEnabled'](arg1);
 }

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1197,6 +1198,9 @@ func startApplicationAdmitted(projectID string, expectedRevision int64, cb Appli
 			return fail(fmt.Errorf("build service %s: %w", serviceID, err))
 		}
 	}
+	if err := dockerRunner(dockerCommand).startDockerLinks(startupCtx, projectID, config.DockerLinks); err != nil {
+		return fail(err)
+	}
 	// 1. Start backend and check local health
 	if backend != nil {
 		if err = startAndCheckService(projectID, *backend, configuredServicePurpose(*backend), runID, runCtx, startupCtx, endpointResolution, cb); err != nil {
@@ -1411,6 +1415,45 @@ func checkApplicationPortsLocked(projectID string, services []ServiceConfig) err
 			if other.Running != nil && other.RunConfig.Port == service.Port {
 				return fmt.Errorf("port %d is in use by project %s", service.Port, id)
 			}
+		}
+	}
+	return nil
+}
+
+func (run dockerRunner) startDockerLinks(ctx context.Context, projectID string, links []DockerLink) error {
+	if !slices.ContainsFunc(links, func(link DockerLink) bool { return link.StartWithProject }) {
+		return nil
+	}
+	dockerLinkMu.Lock()
+	defer dockerLinkMu.Unlock()
+
+	project, err := SnapshotProject(projectID)
+	if err != nil {
+		return err
+	}
+	for _, link := range links {
+		if !link.StartWithProject {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		persisted := slices.ContainsFunc(project.Config.DockerLinks, func(current DockerLink) bool {
+			return current.Daemon == link.Daemon && current.ContainerID == link.ContainerID && current.StartWithProject
+		})
+		object := DockerObject{Kind: "container", Daemon: link.Daemon, ID: link.ContainerID, Name: link.Name}
+		if !persisted || dockerLinkCount(object) != 1 {
+			return fmt.Errorf("Docker link changed or is not exclusive; refresh project configuration")
+		}
+		endpoint, err := run.inspectDockerActionContainer(ctx, object)
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := run(ctx, "--host", endpoint, "container", "start", object.ID); err != nil {
+			return err
 		}
 	}
 	return nil

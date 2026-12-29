@@ -1025,6 +1025,7 @@ export namespace projects {
 	    daemon: string;
 	    containerID: string;
 	    name: string;
+	    startWithProject?: boolean;
 
 	    static createFrom(source: any = {}) {
 	        return new DockerLink(source);
@@ -1035,6 +1036,7 @@ export namespace projects {
 	        this.daemon = source["daemon"];
 	        this.containerID = source["containerID"];
 	        this.name = source["name"];
+	        this.startWithProject = source["startWithProject"];
 	    }
 	}
 	export class DockerObject {

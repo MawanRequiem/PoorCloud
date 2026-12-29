@@ -30,9 +30,10 @@ type DockerObject struct {
 }
 
 type DockerLink struct {
-	Daemon      string `json:"daemon"`
-	ContainerID string `json:"containerID"`
-	Name        string `json:"name"`
+	Daemon           string `json:"daemon"`
+	ContainerID      string `json:"containerID"`
+	Name             string `json:"name"`
+	StartWithProject bool   `json:"startWithProject,omitempty"`
 }
 
 type DockerContainerPort struct {
@@ -232,22 +233,31 @@ func readExternalDockerLogs(ctx context.Context, endpoint, id string) (string, b
 
 var dockerLinkMu sync.Mutex
 
-func dockerLinkCount(object DockerObject) int {
+func dockerLinkUsage(object DockerObject) (count int, reserved bool) {
 	registry.mu.RLock()
 	defer registry.mu.RUnlock()
-	count := 0
 	for _, p := range registry.projects {
 		for _, link := range p.Config.DockerLinks {
 			if link.Daemon == object.Daemon && link.ContainerID == object.ID {
 				count++
+				reserved = reserved || link.StartWithProject
 				break
 			}
 		}
 	}
+	return count, reserved
+}
+
+func dockerLinkCount(object DockerObject) int {
+	count, _ := dockerLinkUsage(object)
 	return count
 }
 
 func SetDockerLink(ctx context.Context, projectID string, object DockerObject, linked bool) error {
+	return dockerRunner(dockerCommand).setDockerLink(ctx, projectID, object, linked)
+}
+
+func (run dockerRunner) setDockerLink(ctx context.Context, projectID string, object DockerObject, linked bool) error {
 	if object.Kind != "container" || !dockerFullID.MatchString(object.ID) || object.Daemon == "" || len(object.Daemon) > 512 || len(object.Name) > 256 {
 		return fmt.Errorf("invalid Docker link identity")
 	}
@@ -259,13 +269,19 @@ func SetDockerLink(ctx context.Context, projectID string, object DockerObject, l
 	}
 	defer token.Release()
 	if linked {
-		if _, err := inspectDockerActionContainer(ctx, object); err != nil {
+		if _, err := run.inspectDockerActionContainer(ctx, object); err != nil {
 			return err
 		}
 	}
+	_, reserved := dockerLinkUsage(object)
 	return changeProject(projectID, func(p *Project) error {
 		links := p.Config.DockerLinks
-		index := slices.IndexFunc(links, func(link DockerLink) bool { return link.Daemon == object.Daemon && link.ContainerID == object.ID })
+		index := slices.IndexFunc(links, func(link DockerLink) bool {
+			return link.Daemon == object.Daemon && link.ContainerID == object.ID
+		})
+		if linked && reserved && index < 0 {
+			return fmt.Errorf("startup policy must be disabled before sharing Docker link")
+		}
 		if linked && index < 0 {
 			if len(links) >= 32 {
 				return fmt.Errorf("project already has 32 Docker links")
@@ -279,6 +295,41 @@ func SetDockerLink(ctx context.Context, projectID string, object DockerObject, l
 }
 
 var dockerFullID = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func SetDockerLinkStartup(ctx context.Context, projectID string, object DockerObject, enabled bool) error {
+	return dockerRunner(dockerCommand).setDockerLinkStartup(ctx, projectID, object, enabled)
+}
+
+func (run dockerRunner) setDockerLinkStartup(ctx context.Context, projectID string, object DockerObject, enabled bool) error {
+	if object.Kind != "container" || !dockerFullID.MatchString(object.ID) || object.Daemon == "" || len(object.Daemon) > 512 || len(object.Name) > 256 {
+		return fmt.Errorf("invalid Docker link identity")
+	}
+	dockerLinkMu.Lock()
+	defer dockerLinkMu.Unlock()
+	token, err := AcquireProjectAdmission(projectID, "Docker link startup policy")
+	if err != nil {
+		return err
+	}
+	defer token.Release()
+	if enabled {
+		if dockerLinkCount(object) != 1 {
+			return fmt.Errorf("startup requires dedicated Docker link")
+		}
+		if _, err := run.inspectDockerActionContainer(ctx, object); err != nil {
+			return err
+		}
+	}
+	return changeProject(projectID, func(p *Project) error {
+		for i := range p.Config.DockerLinks {
+			link := &p.Config.DockerLinks[i]
+			if link.Daemon == object.Daemon && link.ContainerID == object.ID {
+				link.StartWithProject = enabled
+				return nil
+			}
+		}
+		return fmt.Errorf("Docker link not found in project")
+	})
+}
 
 func localDockerEndpoint(endpoint string) bool {
 	if strings.HasPrefix(endpoint, "unix:///") {
@@ -578,7 +629,7 @@ func DockerContainerAction(ctx context.Context, object DockerObject, action stri
 	if action == "cleanup" {
 		return cleanupAbandonedDockerRun(ctx, object)
 	}
-	endpoint, err := inspectDockerActionContainer(ctx, object)
+	endpoint, err := dockerRunner(dockerCommand).inspectDockerActionContainer(ctx, object)
 	if err != nil {
 		return err
 	}
@@ -586,11 +637,10 @@ func DockerContainerAction(ctx context.Context, object DockerObject, action stri
 	return err
 }
 
-func inspectDockerActionContainer(ctx context.Context, object DockerObject) (string, error) {
+func (run dockerRunner) inspectDockerActionContainer(ctx context.Context, object DockerObject) (string, error) {
 	if object.Kind != "container" || !dockerFullID.MatchString(object.ID) {
 		return "", fmt.Errorf("invalid container identity")
 	}
-	run := dockerRunner(dockerCommand)
 	endpoint, err := run.endpoint(ctx)
 	if err != nil {
 		return "", err
@@ -602,7 +652,7 @@ func inspectDockerActionContainer(ctx context.Context, object DockerObject) (str
 	if err := checkDockerDaemon(object, daemon); err != nil {
 		return "", err
 	}
-	current, err := dockerCommand(ctx, "--host", endpoint, "container", "inspect", "--format", "{{.Id}}|{{index .Config.Labels \"io.poorcloud.run\"}}", object.ID)
+	current, err := run(ctx, "--host", endpoint, "container", "inspect", "--format", "{{.Id}}|{{index .Config.Labels \"io.poorcloud.run\"}}", object.ID)
 	if err != nil {
 		return "", err
 	}

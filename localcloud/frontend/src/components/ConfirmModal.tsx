@@ -53,7 +53,7 @@ function Confirmation({ title, body, confirmLabel, onConfirm, onClose }: Omit<Co
         </div>
         <div className="min-w-0">
           <h3 className="text-base font-semibold [overflow-wrap:anywhere] tracking-tight text-fg">{title}</h3>
-          <p className="mt-1 text-sm leading-relaxed text-muted">{body}</p>
+          <p className="mt-1 text-sm leading-relaxed text-muted [overflow-wrap:anywhere]">{body}</p>
         </div>
       </div>
       <div className="mt-5 flex justify-end gap-2">
