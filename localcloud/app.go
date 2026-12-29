@@ -179,6 +179,53 @@ func (a *App) PickImportService() (*scanner.ApplicationScanResult, error) {
 	return scan, nil
 }
 
+// PickEnvironmentUpdate selects a local file and confirms replacement natively.
+// The chosen path and file contents never cross the WebView bridge.
+func (a *App) PickEnvironmentUpdate(projectID, serviceID, key string, revision int64) (bool, error) {
+	ctx := a.appContext()
+	if a.ctx == nil || ctx.Err() != nil {
+		return false, fmt.Errorf("application context is unavailable")
+	}
+
+	a.hostDialogMu.Lock()
+	if ctx.Err() != nil {
+		a.hostDialogMu.Unlock()
+		return false, fmt.Errorf("application context is unavailable")
+	}
+	path, err := wailsRuntime.OpenFileDialog(ctx, wailsRuntime.OpenDialogOptions{Title: "Select destination environment file", ShowHiddenFiles: true})
+	a.hostDialogMu.Unlock()
+	if err != nil {
+		return false, fmt.Errorf("could not select environment file")
+	}
+	if path == "" || ctx.Err() != nil {
+		return false, nil
+	}
+
+	updated, err := projects.UpdateServiceEnvironmentFile(projectID, serviceID, key, revision, path, func(path, key string) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		a.hostDialogMu.Lock()
+		defer a.hostDialogMu.Unlock()
+		if ctx.Err() != nil {
+			return false
+		}
+		answer, err := wailsRuntime.MessageDialog(ctx, wailsRuntime.MessageDialogOptions{
+			Type: wailsRuntime.QuestionDialog, Title: "Write environment value",
+			Message: fmt.Sprintf("Write the saved service value for %s to the selected environment file?\n\n%s", key, path),
+			Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No",
+		})
+		return err == nil && answer == "Yes" && ctx.Err() == nil
+	})
+	if ctx.Err() != nil {
+		return false, fmt.Errorf("application context is unavailable")
+	}
+	if err != nil {
+		return false, fmt.Errorf("could not update environment value")
+	}
+	return updated, nil
+}
+
 // ScanProject delegates to the engine scanner for framework/port/runtime detection.
 // ponytail: delegates to scanner.ScanProject, returns typed result.
 func (a *App) ScanProject(projectPath string) (*scanner.ScanResult, error) {
