@@ -114,7 +114,11 @@ func appBinDir() (string, error) {
 	if err := os.MkdirAll(bin, 0700); err != nil {
 		return "", err
 	}
-	_ = os.Chmod(bin, 0700)
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(bin, 0700); err != nil {
+			return "", err
+		}
+	}
 	return bin, nil
 }
 
@@ -254,7 +258,7 @@ func installCloudflaredAsset(ctx context.Context, asset CloudflaredAsset, httpCl
 	}
 
 	if runtime.GOOS != "windows" {
-		if err := os.Chmod(tmpPath, 0755); err != nil {
+		if err := os.Chmod(tmpPath, 0700); err != nil {
 			return "", fmt.Errorf("chmod binary: %w", err)
 		}
 	}
@@ -387,7 +391,11 @@ func copyExecutableFile(src, dst string) error {
 		_ = tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(0755); err != nil {
+	mode := os.FileMode(0755)
+	if runtime.GOOS != "windows" {
+		mode = 0700
+	}
+	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
 		return err
 	}

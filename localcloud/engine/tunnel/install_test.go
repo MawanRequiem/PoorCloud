@@ -38,6 +38,69 @@ func TestConnectorDownloadDestinationPolicy(t *testing.T) {
 	}
 }
 
+func TestAppBinDirCorrectsPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permission bits are not enforced on Windows")
+	}
+	tempDir := t.TempDir()
+	core.SetStorageDir(tempDir)
+	defer core.ResetStorageDir()
+
+	bin := filepath.Join(tempDir, "bin")
+	if err := os.MkdirAll(bin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(bin, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := appBinDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != bin {
+		t.Fatalf("appBinDir() = %q, want %q", got, bin)
+	}
+	info, err := os.Stat(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0700 {
+		t.Fatalf("bin directory mode = %04o, want 0700", mode)
+	}
+}
+
+func TestCopyExecutableFilePreservesPayloadAndOwnerOnlyMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("active executable mode is platform-specific")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "versioned")
+	dst := filepath.Join(dir, "cloudflared")
+	payload := mockExecutableContent("2024.8.3")
+	if err := os.WriteFile(src, payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := copyExecutableFile(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(payload) {
+		t.Fatalf("active executable payload = %q, want %q", got, payload)
+	}
+	info, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0700 {
+		t.Fatalf("active executable mode = %04o, want 0700", mode)
+	}
+}
+
 func TestInstallCloudflaredProbeFailurePreservesActiveBinary(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses a POSIX executable")
@@ -260,7 +323,11 @@ func TestInstallCloudflaredSuccessAndProbe(t *testing.T) {
 	if !progressCalled {
 		t.Fatal("expected progress callback to be invoked")
 	}
-	if _, err := os.Stat(installedPath); err != nil {
+	info, err := os.Stat(installedPath)
+	if err != nil {
 		t.Fatalf("installed binary not found: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0700 {
+		t.Fatalf("installed binary mode = %04o, want owner-only 0700", got)
 	}
 }
