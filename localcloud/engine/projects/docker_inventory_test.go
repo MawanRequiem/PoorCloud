@@ -366,6 +366,259 @@ func TestDockerLinkedContainerIsNotMutable(t *testing.T) {
 	}
 }
 
+func TestDockerLinkProjectStartupPolicy(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	projectID, err := RegisterProject(testScan("linked"), testConfig(3219, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondID, err := RegisterProject(testScan("second consumer"), testConfig(3221, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const daemonID = "local-daemon"
+	object := DockerObject{ID: strings.Repeat("a", 64), Kind: "container", Daemon: daemonID, Name: "database"}
+	var commands [][]string
+	currentID, owner := object.ID, ""
+	cli := dockerRunner(func(ctx context.Context, args ...string) ([]byte, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		commands = append(commands, append([]string(nil), args...))
+		if args[0] == "context" {
+			return []byte("unix:///var/run/docker.sock"), nil
+		}
+		switch args[2] {
+		case "info":
+			return []byte(daemonID), nil
+		case "container":
+			if args[3] == "inspect" {
+				return []byte(currentID + "|" + owner), nil
+			}
+			if args[3] == "start" {
+				return nil, nil
+			}
+		}
+		return nil, errors.New("unexpected Docker command")
+	})
+	link := func(id string, object DockerObject, linked bool) error {
+		return cli.setDockerLink(context.Background(), id, object, linked)
+	}
+	if err := link(projectID, object, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := cli.setDockerLinkStartup(context.Background(), projectID, object, true); err != nil {
+		t.Fatalf("dedicated opt-in: %v", err)
+	}
+	project, err := SnapshotProject(projectID)
+	if err != nil || len(project.Config.DockerLinks) != 1 || !project.Config.DockerLinks[0].StartWithProject {
+		t.Fatalf("dedicated startup preference = %+v, %v", project, err)
+	}
+	commands = nil
+	owner = "external-run"
+	if err := cli.startDockerLinks(context.Background(), projectID, project.Config.DockerLinks); err == nil {
+		t.Fatal("started a container after an external ownership receipt appeared")
+	}
+	for _, args := range commands {
+		if strings.Join(args, " ") == "--host unix:///var/run/docker.sock container start "+object.ID {
+			t.Fatalf("started container with external ownership receipt: %q", commands)
+		}
+	}
+	commands = nil
+	owner = ""
+	commands = nil
+	if err := cli.startDockerLinks(context.Background(), projectID, project.Config.DockerLinks); err != nil {
+		t.Fatalf("opted-in start: %v", err)
+	}
+	inspectIndex, startIndex := -1, -1
+	for i, args := range commands {
+		if len(args) >= 4 && args[2] == "container" && args[3] == "inspect" {
+			inspectIndex = i
+		}
+		if strings.Join(args, " ") == "--host unix:///var/run/docker.sock container start "+object.ID {
+			startIndex = i
+		}
+	}
+	if len(commands) < 4 || commands[0][0] != "context" || commands[1][2] != "info" || inspectIndex < 2 || startIndex <= inspectIndex {
+		t.Fatalf("start commands (expected live inspect before exact start): %q", commands)
+	}
+	commands = nil
+	links := append([]DockerLink(nil), project.Config.DockerLinks...)
+	links[0].StartWithProject = false
+	if err := cli.startDockerLinks(context.Background(), projectID, links); err != nil || len(commands) != 0 {
+		t.Fatalf("non-opted-in start: commands=%q err=%v", commands, err)
+	}
+	failingStart := dockerRunner(func(context.Context, ...string) ([]byte, error) {
+		return nil, errors.New("simulated start failure")
+	})
+	if err := failingStart.startDockerLinks(context.Background(), projectID, project.Config.DockerLinks); err == nil {
+		t.Fatal("reported successful startup after CLI failure")
+	}
+	project, err = SnapshotProject(projectID)
+	if err != nil || !project.Config.DockerLinks[0].StartWithProject {
+		t.Fatalf("failed start changed saved preference: %+v, %v", project, err)
+	}
+
+	if err := cli.setDockerLink(context.Background(), secondID, object, true); err == nil {
+		t.Fatal("second consumer joined an opted-in dedicated resource")
+	}
+	if err := cli.setDockerLinkStartup(context.Background(), projectID, object, false); err != nil {
+		t.Fatalf("shared startup disable: %v", err)
+	}
+	if err := cli.setDockerLink(context.Background(), secondID, object, true); err != nil {
+		t.Fatalf("second consumer could not join after startup was disabled: %v", err)
+	}
+	if err := cli.setDockerLinkStartup(context.Background(), projectID, object, true); err == nil {
+		t.Fatal("enabled startup after resource became shared")
+	}
+	project, err = SnapshotProject(projectID)
+	if err != nil || project.Config.DockerLinks[0].StartWithProject {
+		t.Fatalf("shared disable preference = %+v, %v", project, err)
+	}
+
+	// Unlink before testing daemon and identity drift on a dedicated link.
+	if err := link(secondID, object, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := cli.setDockerLinkStartup(context.Background(), projectID, object, true); err != nil {
+		t.Fatal(err)
+	}
+	changedDaemon := dockerRunner(func(ctx context.Context, args ...string) ([]byte, error) {
+		if args[0] == "context" {
+			return []byte("unix:///var/run/docker.sock"), nil
+		}
+		if args[2] == "info" {
+			return []byte("changed-daemon"), nil
+		}
+		return nil, errors.New("unexpected Docker command")
+	})
+	if err := changedDaemon.setDockerLinkStartup(context.Background(), projectID, object, true); err == nil {
+		t.Fatal("accepted changed daemon on enable")
+	}
+	wrongID := dockerRunner(func(ctx context.Context, args ...string) ([]byte, error) {
+		if args[0] == "context" {
+			return []byte("unix:///var/run/docker.sock"), nil
+		}
+		if args[2] == "info" {
+			return []byte(daemonID), nil
+		}
+		if args[3] == "inspect" {
+			return []byte(strings.Repeat("b", 64) + "|"), nil
+		}
+		return nil, errors.New("unexpected Docker command")
+	})
+	if err := wrongID.setDockerLinkStartup(context.Background(), projectID, object, true); err == nil {
+		t.Fatal("accepted changed container ID on enable")
+	}
+	wrongOwner := dockerRunner(func(ctx context.Context, args ...string) ([]byte, error) {
+		if args[0] == "context" {
+			return []byte("unix:///var/run/docker.sock"), nil
+		}
+		if args[2] == "info" {
+			return []byte(daemonID), nil
+		}
+		if args[3] == "inspect" {
+			return []byte(object.ID + "|poorcloud-run"), nil
+		}
+		return nil, errors.New("unexpected Docker command")
+	})
+	if err := wrongOwner.setDockerLinkStartup(context.Background(), projectID, object, true); err == nil {
+		t.Fatal("accepted owned container on enable")
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := cli.setDockerLinkStartup(canceled, projectID, object, true); err == nil {
+		t.Fatal("accepted canceled enable")
+	}
+
+	if err := cli.setDockerLinkStartup(context.Background(), projectID, object, false); err != nil {
+		t.Fatalf("offline disable: %v", err)
+	}
+	offline := dockerRunner(func(context.Context, ...string) ([]byte, error) { return nil, errors.New("offline") })
+	if err := offline.setDockerLinkStartup(context.Background(), projectID, object, false); err != nil {
+		t.Fatalf("disable required Docker: %v", err)
+	}
+	project, err = SnapshotProject(projectID)
+	if err != nil || project.Config.DockerLinks[0].StartWithProject {
+		t.Fatalf("offline disable preference = %+v, %v", project, err)
+	}
+	for _, args := range commands {
+		if len(args) >= 4 && args[2] == "container" && (args[3] == "stop" || args[3] == "rm" || args[3] == "remove") {
+			t.Fatalf("link policy stopped or deleted resource: %q", args)
+		}
+	}
+}
+
+func TestDockerOptedInLegacyStartFailsBeforeServer(t *testing.T) {
+	storage := t.TempDir()
+	ResetForTesting(storage)
+	root := t.TempDir()
+	if err := os.WriteFile(root+"/package.json", []byte(`{"scripts":{"dev":"node server.js"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	scan := testScan("legacy-start")
+	scan.ProjectPath = root
+	cfg := testConfig(3223, 512)
+	cfg.ProjectPath = root
+	id, err := RegisterProject(scan, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	object := DockerObject{ID: strings.Repeat("a", 64), Kind: "container", Daemon: "offline-daemon", Name: "database"}
+	if err := changeProject(id, func(p *Project) error {
+		p.Config.DockerLinks = []DockerLink{{Daemon: object.Daemon, ContainerID: object.ID, Name: object.Name, StartWithProject: true}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if err := StartProject(id, nil, nil, nil, nil, nil); err == nil || !strings.Contains(strings.ToLower(err.Error()), "docker") {
+		t.Fatalf("expected Docker admission failure, got %v", err)
+	}
+	project, err := SnapshotProject(id)
+	if err != nil || project.Status != StatusError {
+		t.Fatalf("failed Docker admission status = %+v, %v", project, err)
+	}
+	if err := SetDockerLinkStartup(context.Background(), id, object, false); err != nil {
+		t.Fatalf("offline startup disable: %v", err)
+	}
+	project, err = SnapshotProject(id)
+	if err != nil || project.Config.DockerLinks[0].StartWithProject {
+		t.Fatalf("offline disable not saved: %+v, %v", project, err)
+	}
+}
+
+func TestDockerOptedInLinkBlocksActionsAndUnlinkPreservesOtherProject(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	first, err := RegisterProject(testScan("first"), testConfig(3225, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := RegisterProject(testScan("second"), testConfig(3227, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	object := DockerObject{ID: strings.Repeat("a", 64), Kind: "container", Daemon: "offline-daemon", Name: "database"}
+	for _, id := range []string{first, second} {
+		if err := changeProject(id, func(p *Project) error {
+			p.Config.DockerLinks = []DockerLink{{Daemon: object.Daemon, ContainerID: object.ID, Name: object.Name, StartWithProject: id == first}}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, action := range []string{"start", "stop", "cleanup"} {
+		if err := checkDockerActionTarget(object, action); err == nil {
+			t.Fatalf("%s allowed for opted-in linked container", action)
+		}
+	}
+	if err := SetDockerLink(context.Background(), first, object, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkDockerActionTarget(object, "stop"); err == nil {
+		t.Fatal("unlink cleared protection for another project")
+	}
+}
 func TestDockerLinkSurvivesSettingsAndUnlinksOffline(t *testing.T) {
 	storage := t.TempDir()
 	ResetForTesting(storage)

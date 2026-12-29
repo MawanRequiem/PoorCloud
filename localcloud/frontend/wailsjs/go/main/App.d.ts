@@ -190,6 +190,8 @@ export function ScanProject(arg1:string):Promise<scanner.ScanResult>;
 
 export function SetDockerLink(arg1:string,arg2:projects.DockerObject,arg3:boolean):Promise<void>;
 
+export function SetDockerLinkStartup(arg1:string,arg2:projects.DockerObject,arg3:boolean):Promise<void>;
+
 export function SetLoginEnabled(arg1:boolean):Promise<void>;
 
 export function StartApplication(arg1:string):Promise<void>;
