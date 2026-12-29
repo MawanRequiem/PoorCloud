@@ -1,0 +1,133 @@
+package projects
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestUpdateServiceEnvironmentFileRootedNestedReview(t *testing.T) {
+	projectID := registerSecretServiceProject(t)
+	project, err := SnapshotProject(projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := project.Config.Services[0]
+	service.EnvBindings = map[string]string{"DATABASE_URL": "saved-value"}
+	if err := changeProject(projectID, func(p *Project) error { p.Config.Services[0] = service; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	project, err = SnapshotProject(projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(service.RootDir, "nested")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".env.local")
+	original := []byte("DATABASE_URL=old\nKEEP=yes\n")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", project.ConfigRevision, path, func(got, key string) bool {
+		return got == path && key == "DATABASE_URL"
+	})
+	if err != nil || !updated {
+		t.Fatalf("update=%t err=%v", updated, err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, []byte("DATABASE_URL=saved-value\nKEEP=yes\n")) {
+		t.Fatalf("nested result=%q err=%v", got, err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != before.Mode().Perm() {
+		t.Fatalf("mode=%v want=%v err=%v", info, before.Mode().Perm(), err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != ".env.local" {
+		t.Fatalf("temporary files remain: %v err=%v", entries, err)
+	}
+}
+
+func TestReviewedEnvironmentFileRejectsUnsafePathsAndLinks(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, path := range []string{"", ".", "../.env", "nested/../.env", filepath.Join(dir, ".env")} {
+		if _, err := readReviewedEnvironmentFile(root, path); err == nil {
+			t.Errorf("accepted malformed relative path %q", path)
+		}
+	}
+	outside := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(outside, []byte("DATABASE_URL=old\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(outside), filepath.Join(dir, "linked")); err == nil {
+		if _, err := readReviewedEnvironmentFile(root, filepath.Join("linked", ".env")); err == nil {
+			t.Fatal("directory symlink accepted")
+		}
+	}
+	large := filepath.Join(dir, ".env.large")
+	if err := os.WriteFile(large, bytes.Repeat([]byte{'x'}, maxEnvironmentFileSize+1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readReviewedEnvironmentFile(root, ".env.large"); err == nil {
+		t.Fatal("oversized file accepted")
+	}
+}
+
+func TestUpdateServiceEnvironmentFileRejectsStaleModeWithoutWrites(t *testing.T) {
+	projectID := registerSecretServiceProject(t)
+	project, err := SnapshotProject(projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := project.Config.Services[0]
+	service.EnvBindings = map[string]string{"DATABASE_URL": "saved-value"}
+	if err := changeProject(projectID, func(p *Project) error { p.Config.Services[0] = service; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	project, err = SnapshotProject(projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(service.RootDir, "nested")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".env")
+	original := []byte("DATABASE_URL=old\n")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", project.ConfigRevision, path, func(string, string) bool {
+		if err := os.Chmod(path, 0400); err != nil {
+			return false
+		}
+		t.Cleanup(func() {
+			if err := os.Chmod(path, 0600); err != nil {
+				t.Errorf("restore file permissions: %v", err)
+			}
+		})
+		return true
+	}); err == nil || updated {
+		t.Fatalf("stale mode accepted: update=%t err=%v", updated, err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("target changed: %q err=%v", got, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != ".env" || strings.HasSuffix(entries[0].Name(), ".tmp") {
+		t.Fatalf("unexpected directory entries: %v err=%v", entries, err)
+	}
+}

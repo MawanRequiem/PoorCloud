@@ -304,6 +304,121 @@ func TestUpdateServiceEnvironmentFileRejectsExchangedRootAfterConfirmation(t *te
 	}
 }
 
+func TestUpdateServiceEnvironmentFileProtectsConsumersAndRevision(t *testing.T) {
+	projectID := registerSecretServiceProject(t)
+	project, err := SnapshotProject(projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := project.Config.Services[0]
+	service.EnvBindings = map[string]string{"SAFE_KEY": "saved value # exact", "GITHUB_TOKEN": "provider-value"}
+	if err := changeProject(projectID, func(p *Project) error { p.Config.Services[0] = service; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	project, err = SnapshotProject(projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(service.RootDir, ".env")
+	original := []byte("SAFE_KEY=old\n")
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name      string
+		configure func(*ProjectConfig)
+	}{
+		{"provider", func(c *ProjectConfig) {}},
+		{"endpoint", func(c *ProjectConfig) {
+			c.BackendEndpoint = &BackendEndpointConfig{Mode: EndpointModeExternal, EndpointURL: "https://api.example.test", EndpointEnvKey: "SAFE_KEY"}
+		}},
+		{"default frontend", func(c *ProjectConfig) {
+			c.Frontend = &FrontendConfig{ConnectionID: "conn_test", ProjectID: "project_test", Target: FrontendTargetPreview, EnvKey: "SAFE_KEY", RequestMode: FrontendRequestModeBrowser}
+		}},
+		{"URL action", func(c *ProjectConfig) { c.URLActions = []URLAction{{ID: "open", Kind: "env", Key: "SAFE_KEY"}} }},
+		{"project environment", func(c *ProjectConfig) { c.Environment = map[string]string{"SAFE_KEY": "project-value"} }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := changeProject(projectID, func(p *Project) error {
+				p.Config.Services[0] = service
+				p.Config.BackendEndpoint = nil
+				p.Config.Frontend = nil
+				p.Config.URLActions = nil
+				p.Config.Environment = nil
+				tc.configure(&p.Config)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			current, err := SnapshotProject(projectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := "SAFE_KEY"
+			if tc.name == "provider" {
+				key = "GITHUB_TOKEN"
+			}
+			confirmed := false
+			updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, key, current.ConfigRevision, path, func(string, string) bool { confirmed = true; return true })
+			if err == nil || updated || confirmed {
+				t.Fatalf("protected update=%t confirm=%t err=%v", updated, confirmed, err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(got, original) {
+				t.Fatalf("protected update changed file: %q %v", got, err)
+			}
+		})
+	}
+	if err := changeProject(projectID, func(p *Project) error {
+		p.Config.Services[0] = service
+		p.Config.BackendEndpoint = nil
+		p.Config.Frontend = nil
+		p.Config.URLActions = nil
+		p.Config.Environment = nil
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	current, err := SnapshotProject(projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "SAFE_KEY", current.ConfigRevision, path, func(string, string) bool { return true })
+	if err != nil || !updated {
+		t.Fatalf("saved update=%t err=%v", updated, err)
+	}
+	want := []byte("SAFE_KEY='saved value # exact'\n")
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("saved value output=%q err=%v want=%q", got, err, want)
+	}
+	if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "SAFE_KEY", current.ConfigRevision, path, func(string, string) bool { t.Fatal("no-op prompted confirmation"); return true }); err != nil || updated {
+		t.Fatalf("repeat update=%t err=%v", updated, err)
+	}
+	if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "SAFE_KEY", current.ConfigRevision, filepath.Join(service.RootDir, "config.txt"), func(string, string) bool { t.Fatal("non-service file prompted confirmation"); return true }); err == nil || updated {
+		t.Fatalf("non-environment file update=%t err=%v", updated, err)
+	}
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := false
+	if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "SAFE_KEY", current.ConfigRevision, path, func(string, string) bool {
+		confirmed = true
+		return changeProject(projectID, func(p *Project) error {
+			p.Config.Publishing.RequiresSSE = !p.Config.Publishing.RequiresSSE
+			p.ConfigRevision++
+			return nil
+		}) == nil
+	}); err == nil || updated || !confirmed {
+		t.Fatalf("stale confirmed update=%t confirm=%t err=%v", updated, confirmed, err)
+	}
+	got, err = os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("stale revision changed file: %q %v", got, err)
+	}
+}
+
 func TestUpdateServiceEnvironmentFilePreservesAmbiguousInlineComment(t *testing.T) {
 	projectID := registerSecretServiceProject(t)
 	project, err := SnapshotProject(projectID)
