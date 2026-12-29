@@ -149,7 +149,7 @@ export function DropZone({ onScanned }: DropZoneProps) {
           </span>
         </div>
         <p className="text-center text-base font-semibold tracking-tight">{t.dropHere}</p>
-        <button onClick={handleBrowse} disabled={scanning} aria-label={lang === "id" ? t.browse : "Browse for folder"}
+        <button type="button" onClick={handleBrowse} disabled={scanning} aria-label={lang === "id" ? t.browse : "Browse for folder"}
           className="flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-accent px-5 text-sm font-semibold text-on-accent hover:bg-accent-strong disabled:opacity-50">
           <FolderPlus size={16} aria-hidden /> {t.browse}
         </button>
@@ -160,7 +160,7 @@ export function DropZone({ onScanned }: DropZoneProps) {
           <input id="project-path" type="text" value={path} onChange={e => setPath(e.target.value)} placeholder={t.pathPlaceholder}
             aria-label={lang === "id" ? "Lokasi folder proyek" : "Project folder path"}
             className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-bg px-3 font-mono text-[13px] text-fg placeholder:text-muted focus:border-accent" />
-          <button disabled={scanning} className="flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-line bg-raised px-4 text-sm font-medium hover:border-accent disabled:opacity-50">
+          <button type="submit" disabled={scanning} className="flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-line bg-raised px-4 text-sm font-medium hover:border-accent disabled:opacity-50">
             {scanning && <Loader2 size={16} className="motion-safe:animate-spin text-accent" aria-hidden />}
             {scanning ? t.scanning : t.scanBtn}
           </button>
@@ -185,6 +185,7 @@ export function DropZone({ onScanned }: DropZoneProps) {
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button
+                type="button"
                 onClick={handleDownloadBun}
                 disabled={downloadingBun}
                 className="flex items-center gap-2 px-4 h-10 bg-warn/20 hover:bg-warn/30 border border-warn/40 rounded-lg text-xs font-bold text-warn-fg transition-all cursor-pointer disabled:opacity-50"
@@ -202,6 +203,7 @@ export function DropZone({ onScanned }: DropZoneProps) {
                 )}
               </button>
               <button
+                type="button"
                 onClick={() => path && handleScan(path)}
                 disabled={downloadingBun || scanning}
                 className="flex items-center gap-1.5 px-3 h-10 bg-surface hover:bg-line/40 border border-line rounded-lg text-xs font-medium text-muted transition-all cursor-pointer"
