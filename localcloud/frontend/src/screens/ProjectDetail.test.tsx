@@ -4,7 +4,7 @@ import { ProjectDetail } from './ProjectDetail';
 import { LangProvider } from '../i18n';
 import { core } from '../../wailsjs/go/models';
 import type { ProjectState } from '../types';
-import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, RemoveProject, GetServiceHistoryWindows, BuildService, GetOperation, CancelOperation, PrepareGitDeployment, ApplyGitDeployment } from '../../wailsjs/go/main/App';
+import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, RemoveProject, GetServiceHistoryWindows, BuildService, GetOperation, CancelOperation, LoadConfig, PrepareGitDeployment, ApplyGitDeployment } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
  RunURLActions:vi.fn(async()=>[{id:'a',status:'unknown',configRevision:1,endpointGeneration:3}]),ReconcileURLAction:vi.fn().mockResolvedValue(undefined),
@@ -354,7 +354,7 @@ it('keeps long builds cancellable across delayed remounts and clears them at com
 });
 
 it('blocks protected direct environment edits but allows ordinary service variables', async () => {
- const config = {...project.config,environment:{APP_MODE:'stable'},secretRefs:{TOKEN:'vault:project-private'},backendEndpoint:{mode:'local',apiPrefix:'/api',bindings:[{serviceID:'web',envKey:'API_URL'}]},services:[{serviceID:'web',role:'frontend',envBindings:{TOKEN:'vault-value',API_URL:'https://api.example',MODE:'old'},secretRefs:{TOKEN:'vault:private'}}]};
+  const config = {...project.config,environment:{APP_MODE:'stable'},secretRefs:{TOKEN:'vault:project-private'},backendEndpoint:{mode:'local',apiPrefix:'/api',bindings:[{serviceID:'web',envKey:'API_URL'}]},services:[{serviceID:'web',role:'frontend',envBindings:{TOKEN:'vault-value',API_URL:'https://api.example',MODE:'old'},secretRefs:{TOKEN:'vault:private'}}]};
  render(<View p={{...project,config} as unknown as ProjectState}/>);
  fireEvent.click(screen.getByRole('button',{name:'Settings'}));
  const projectVariables = screen.getByLabelText('Project variables (NAME=value)');
@@ -386,8 +386,126 @@ it('preserves credential references when applying service environment overrides'
  expect(vi.mocked(UpdateProjectSettings).mock.calls[0][1].services).toEqual([{...service,inheritEnvironment:false,envBindings:{MODE:'new'},secretRefs:{TOKEN:'vault:private'}}]);
 });
 
-it('treats endpoint key casing as a Windows collision in the environment review', async () => {
- const config = {...project.config,backendEndpoint:{mode:'local',apiPrefix:'/api',bindings:[{serviceID:'web',envKey:'API_URL'}]},services:[{serviceID:'web',role:'frontend',envBindings:{api_url:'stale'}}]};
+it('discards a late environment review after project draft edits', async () => {
+ const deferredConfig = Promise.withResolvers<{environment: Record<string,string>}>();
+ vi.mocked(LoadConfig).mockReturnValueOnce(deferredConfig.promise as never);
+ const service = {serviceID:'api',role:'backend',inheritEnvironment:true,envBindings:{MODE:'old'}};
+ render(<View p={{...project,config:{...project.config,environment:{MODE:'project'},services:[service]}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.click(screen.getByRole('button',{name:'Review api variable sources'}));
+ await waitFor(()=>expect(LoadConfig).toHaveBeenCalled());
+ fireEvent.change(screen.getByLabelText('Project variables (NAME=value)'),{target:{value:'MODE=draft'}});
+ deferredConfig.resolve({environment:{MODE:'global'}});
+ await waitFor(()=>expect(screen.queryByLabelText('Environment review')).toBeNull());
+ expect(screen.queryByText('MODE')).toBeNull();
+});
+
+it('hides inherited rows after disabling service environment inheritance', async () => {
+ const service = {serviceID:'api',role:'backend',inheritEnvironment:true,envBindings:{MODE:'local'}};
+ render(<View p={{...project,config:{...project.config,environment:{PROJECT_MODE:'project'},services:[service]}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.click(screen.getByRole('button',{name:'Review api variable sources'}));
+ expect(await screen.findByText('PROJECT_MODE')).toBeTruthy();
+ fireEvent.click(screen.getByRole('checkbox',{name:'Inherit global and project variables'}));
+ expect(screen.queryByText('PROJECT_MODE')).toBeNull();
+ expect(screen.queryByLabelText('Environment review')).toBeNull();
+});
+it('shows service-specific restart impact after reviewing environment changes', async () => {
+const service = {serviceID:'api',role:'backend',envBindings:{MODE:'old'}};
+render(<View p={{...project,config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+fireEvent.click(screen.getByRole('button',{name:'Review api variable sources'}));
+fireEvent.change(await screen.findByLabelText('Bulk non-secret edits (NAME=value)'),{target:{value:'MODE=new'}});
+fireEvent.click(screen.getByRole('button',{name:'Apply environment edits'}));
+expect(await screen.findByText('Restart api after saving.')).toBeTruthy();
+expect(screen.queryByText(/browser endpoint changes require a rebuild/i)).toBeNull();
+});
+
+it('keeps inherited project changes masked by a local service override', async () => {
+
+ const service = {serviceID:'api',role:'backend',inheritEnvironment:true,envBindings:{MODE:'local'}};
+
+ render(<View p={{...project,config:{...project.config,environment:{MODE:'project'},services:[service]}} as unknown as ProjectState}/>);
+
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.change(screen.getByLabelText('Project variables (NAME=value)'),{target:{value:'MODE=project-draft'}});
+ fireEvent.click(screen.getByRole('button',{name:'Review api variable sources'}));
+ expect(await screen.findByText('Service overrides Project')).toBeTruthy();
+ expect(screen.getByText('MODE')).toBeTruthy();
+ expect(await screen.findByText('No environment changes for api.')).toBeTruthy();
+ expect(screen.queryByText('Restart api after saving.')).toBeNull();
+ expect(screen.queryByText(/browser endpoint changes require a rebuild/i)).toBeNull();
+});
+
+it('does not warn about browser rebuild for unrelated environment changes', async () => {
+ const frontend = {serviceID:'ui',role:'frontend',inheritEnvironment:true,envBindings:{MODE:'old'}};
+ const backend = {serviceID:'api',role:'backend',envBindings:{MODE:'old'}};
+ const p = {...project,config:{...project.config,environment:{MODE:'old'},backendEndpoint:{mode:'local',apiPrefix:'/api',bindings:[{consumer:'browser',envKey:'API_URL'}]},services:[frontend,backend]}} as unknown as ProjectState;
+
+ render(<View p={p}/>);
+
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.click(screen.getByRole('button',{name:'Review ui variable sources'}));
+ fireEvent.change(await screen.findByLabelText('Bulk non-secret edits (NAME=value)'),{target:{value:'UI_HINT=new'}});
+ fireEvent.click(screen.getByRole('button',{name:'Apply environment edits'}));
+ expect(await screen.findByText('Restart ui after saving.')).toBeTruthy();
+ expect(screen.queryByText('Rebuild web after saving.')).toBeNull();
+});
+
+it('protects browser-bound frontend keys while allowing backend variables with the same name', async () => {
+ const frontend = {serviceID:'ui',role:'frontend',envBindings:{API_URL:'https://api.example.test'}};
+ const backend = {serviceID:'api',role:'backend',envBindings:{API_URL:'https://internal.example.test'}};
+ const config = {...project.config,backendEndpoint:{mode:'local',apiPrefix:'/api',bindings:[{consumer:'browser',envKey:'API_URL'}]},services:[frontend,backend]};
+ render(<View p={{...project,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ const frontendVariables = screen.getByLabelText('ui overrides (NAME=value)');
+ fireEvent.change(frontendVariables,{target:{value:'API_URL=https://attacker.test'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ expect((await screen.findByRole('alert')).textContent).toMatch(/engine-managed or secret/i);
+ fireEvent.change(frontendVariables,{target:{value:'API_URL=https://api.example.test'}});
+ const backendVariables = screen.getByLabelText('api overrides (NAME=value)');
+ fireEvent.change(backendVariables,{target:{value:'API_URL=https://backend-new.example.test'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalled());
+ expect(vi.mocked(UpdateProjectSettings).mock.calls[0][1].services?.find(service=>service.serviceID==='api')?.envBindings).toEqual({API_URL:'https://backend-new.example.test'});
+});
+
+it('restarts frontend for server-only endpoint route changes', async () => {
+ const frontend = {serviceID:'ui',role:'frontend',envBindings:{MODE:'old'}};
+ const backend = {serviceID:'api',role:'backend',envBindings:{MODE:'old'}};
+ const p = {...project,config:{...project.config,backendEndpoint:{mode:'local',apiPrefix:'/api',bindings:[{consumer:'server',envKey:'SERVER_API_URL'}]},services:[frontend,backend]}} as unknown as ProjectState;
+ render(<View p={p}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.change(screen.getByLabelText('API prefix'),{target:{value:'/v2'}});
+ fireEvent.click(screen.getByRole('button',{name:'Review ui variable sources'}));
+ expect(await screen.findByText('Restart ui after saving.')).toBeTruthy();
+ expect(screen.queryByText('Rebuild ui after saving.')).toBeNull();
+ expect(screen.queryByText('Restart api after saving.')).toBeNull();
+});
+
+it('shows browser endpoint changes require frontend rebuild without backend restart', async () => {
+ const frontend = {serviceID:'ui',role:'frontend',inheritEnvironment:true,envBindings:{MODE:'old'}};
+ const backend = {serviceID:'api',role:'backend',envBindings:{MODE:'old'}};
+ const p = {...project,config:{...project.config,environment:{MODE:'old'},backendEndpoint:{mode:'local',apiPrefix:'/api',bindings:[{consumer:'browser',envKey:'API_URL'}]},services:[frontend,backend]}} as unknown as ProjectState;
+ render(<View p={p}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.change(screen.getByLabelText('API endpoint'),{target:{value:'external'}});
+ fireEvent.change(screen.getByLabelText('External API URL'),{target:{value:'https://api.example.test/v2'}});
+ fireEvent.click(screen.getByRole('button',{name:'Review ui variable sources'}));
+ expect(await screen.findByText('Rebuild ui after saving.')).toBeTruthy();
+ expect(screen.queryByText('Restart ui after saving.')).toBeNull();
+ expect(vi.mocked(UpdateProjectSettings)).not.toHaveBeenCalled();
+});
+
+it('reports no environment changes for a service when review is unchanged', async () => {
+const service = {serviceID:'api',role:'backend',envBindings:{MODE:'old'}};
+render(<View p={{...project,config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+fireEvent.click(screen.getByRole('button',{name:'Review api variable sources'}));
+expect(await screen.findByText('No environment changes for api.')).toBeTruthy();
+});
+ it('treats endpoint key casing as a Windows collision in the environment review', async () => {
+  const config = {...project.config,backendEndpoint:{mode:'local',apiPrefix:'/api',bindings:[{serviceID:'web',envKey:'API_URL'}]},services:[{serviceID:'web',role:'frontend',envBindings:{api_url:'stale'}}]};
  render(<View p={{...project,config} as unknown as ProjectState}/>);
  fireEvent.click(screen.getByRole('button',{name:'Settings'}));
  fireEvent.click(screen.getByRole('checkbox',{name:'Inherit global and project variables'}));

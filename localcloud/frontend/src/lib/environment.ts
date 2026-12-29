@@ -50,3 +50,34 @@ export function validateEnvironmentEdits(original: Record<string, string>, text:
   }
   return edits;
 }
+
+export function draftEnvironmentImpact(input: {
+  windows: boolean;
+  originalInherit: boolean;
+  draftInherit: boolean;
+  originalGlobal?: Record<string, string>;
+  draftGlobal?: Record<string, string>;
+  originalProject?: Record<string, string>;
+  draftProject?: Record<string, string>;
+  originalService?: Record<string, string>;
+  draftService?: Record<string, string>;
+  secretKeys?: string[];
+  endpointKeys?: string[];
+}) {
+  const normalize = (key: string) => input.windows ? key.toUpperCase() : key;
+  const effective = (inherit: boolean, global: Record<string, string> = {}, project: Record<string, string> = {}, service: Record<string, string> = {}) => {
+    const values = new Map<string, string>();
+    if (inherit) {
+      for (const [key, value] of Object.entries(global)) values.set(normalize(key), value);
+      for (const [key, value] of Object.entries(project)) values.set(normalize(key), value);
+    }
+    for (const [key, value] of Object.entries(service)) values.set(normalize(key), value);
+      for (const key of [...(input.secretKeys ?? []), ...(input.endpointKeys ?? [])]) values.delete(normalize(key));
+    return values;
+  };
+  const original = effective(input.originalInherit, input.originalGlobal, input.originalProject, input.originalService);
+  const draft = effective(input.draftInherit, input.draftGlobal, input.draftProject, input.draftService);
+  return {
+    changed: original.size !== draft.size || [...original].some(([key, value]) => draft.get(key) !== value),
+  };
+}
