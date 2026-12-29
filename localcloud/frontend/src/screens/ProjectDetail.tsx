@@ -1150,8 +1150,8 @@ run: hasServicePair ? project.config!.run : {
             </section>}
 
             {project.config?.services?.some(service => service.runtimeKind !== 'docker' && service.runtime && service.runtime !== 'custom') && <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Service runtimes</h3><button type="button" className="panel-button" onClick={runtimeInventory.refresh}>Refresh runtimes</button></div>
-              <p className="text-muted">Select an installed version for each service. Changes apply to the next build or launch.</p>
+              <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{text("Service runtimes", "Runtime layanan")}</h3><button type="button" className="panel-button" onClick={runtimeInventory.refresh}>{text("Refresh runtimes", "Muat ulang runtime")}</button></div>
+              <p className="text-muted">{text("Select an installed version for each service. Changes apply to the next build or launch.", "Pilih versi terpasang untuk setiap layanan. Perubahan berlaku pada build atau peluncuran berikutnya.")}</p>
               {project.config.services.map(service => {
                 const draft = runtimeSelections[service.serviceID];
                 const selection = {...service,runtime:singleService && legacyRuntimeEditable ? draftRuntime : service.runtime,runtimeSelection:draft ?? service.runtimeSelection};
@@ -1163,7 +1163,7 @@ run: hasServicePair ? project.config!.run : {
                     else next[service.serviceID] = value;
                     return next;
                   })}/>
-                  {draft && <p className="text-muted">Will use: {runtimeChoice(selection,runtimeInventory).label}</p>}
+                  {draft && <p className="text-muted">{text("Will use:", "Akan menggunakan:")} {runtimeChoice(selection,runtimeInventory,t).label}</p>}
                 </div>;
               })}
             </section>}
