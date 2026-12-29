@@ -363,12 +363,15 @@ func (m *Manager) readReceipt(installDir string) (*InstallationReceipt, error) {
 // AcquireRuntimeLease acquires a lease on an installed managed runtime.
 // Fails if the runtime is not installed or fails validation.
 func (m *Manager) AcquireRuntimeLease(catalogID string) (*RuntimeLease, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	if _, err := LookupCatalog(catalogID); err != nil {
 		return nil, err
 	}
+	lock := m.getInstallLock(catalogID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
 
 	installDir := filepath.Join(m.storageDir, catalogID)
 	receipt, err := m.readReceipt(installDir)
@@ -410,18 +413,17 @@ func (m *Manager) RemoveManagedRuntime(catalogID string) error {
 	lock.Lock()
 	defer lock.Unlock()
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	if count := m.leases[catalogID]; count > 0 {
+		m.mu.Unlock()
 		return fmt.Errorf("runtime %s is in use (%d active leases); cannot remove", catalogID, count)
 	}
+	m.mu.Unlock()
 
 	installDir := filepath.Join(m.storageDir, catalogID)
 	if _, err := os.Stat(installDir); os.IsNotExist(err) {
 		return nil // Already absent
 	}
-
-	return os.RemoveAll(installDir)
+	return removeRuntime(installDir)
 }
 
 // ListRuntimeCatalog returns status for each entry in the catalog.
