@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CancelOperation, DiscardDockerReview, DockerComposeStackAction, DockerContainerAction, DockerResourceAction, GetOperation, ListDockerInfrastructure, PickDockerBuild, ReadDockerContainerDetails, ReviewDockerCreate, ReviewDockerTransfer, SetDockerLink, StartDockerOperation } from '../../wailsjs/go/main/App';
 import type { ProjectState } from '../types';
 import type { main, projects } from '../../wailsjs/go/models';
+import { useLang } from '../i18n';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { DockerActionReview } from '../components/DockerActionReview';
 import { ComposeStack } from '../components/ComposeStack';
@@ -9,6 +10,7 @@ import { ComposeStack } from '../components/ComposeStack';
 const operationKey = 'poorcloud.infrastructure.operation';
 
 export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:boolean; managed:ProjectState[]; onUpdated:()=>Promise<void>}) {
+  const { lang } = useLang();
   const [inventory, setInventory] = useState<main.DockerInfrastructure>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -136,7 +138,7 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
     <header className="flex flex-wrap justify-between gap-3"><div><h1 className="text-2xl font-semibold">Infrastructure</h1><p className="text-muted">Local Docker inventory. Project stop removes only its own disposable containers; linked and external resources remain untouched.</p></div><button className="panel-button" disabled={busy} onClick={()=>void refresh()}>{busy?'Refreshing…':'Refresh'}</button></header>
     {error&&<p role="alert" className="rounded-lg border border-warn p-3 text-warn-fg">{error}. Native hosting does not require Docker.</p>}
     <section className="space-y-3 rounded-lg border border-line bg-surface p-3">
-      <h2 className="font-semibold">Images and storage</h2>
+      <h2 className="font-semibold">{lang === 'id' ? 'Citra dan penyimpanan' : 'Images and storage'}</h2>
       <p className="text-muted">Build from a local Dockerfile or transfer an image using Docker’s existing registry credentials. Scanning and starting projects never build, pull, or push.</p>
       <label className="flex flex-wrap items-center gap-2">Image reference<input className="panel-input min-w-0 flex-1" placeholder="repository:tag" value={image} disabled={blocked} onChange={e=>setImage(e.target.value)}/></label>
       <div className="flex flex-wrap gap-2">
@@ -154,7 +156,7 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
       {message&&<p role="status" className="text-muted">{message}</p>}
     </section>
     <section className="space-y-2 rounded-lg border border-line bg-surface p-3">
-      <h2 className="font-semibold">Project links</h2>
+      <h2 className="font-semibold">{lang === 'id' ? 'Tautan proyek' : 'Project links'}</h2>
       <p className="text-muted">Links do not start, stop, or transfer ownership of containers.</p>
       <label className="flex flex-wrap items-center gap-2">Project<select className="panel-input" value={projectID} onChange={e=>setProjectID(e.target.value)}><option value="">Select project</option>{managed.map(p=><option key={p.projectID} value={p.projectID}>{p.name}</option>)}</select></label>
       {project?.config?.dockerLinks?.map(link=><div key={`${link.daemon}/${link.containerID}`} className="flex flex-wrap items-center gap-2"><span>{link.name || link.containerID.slice(0,16)}</span><button type="button" className="panel-button" disabled={blocked} onClick={()=>void updateLink({id:link.containerID,name:link.name,daemon:link.daemon,kind:'container',status:'',linkedProjects:0,owned:false},false)}>Unlink</button></div>)}

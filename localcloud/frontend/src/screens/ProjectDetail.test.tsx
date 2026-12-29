@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ProjectDetail } from './ProjectDetail';
 import { LangProvider } from '../i18n';
@@ -27,11 +27,12 @@ vi.mock('../components/FrontendConnection',()=>({FrontendConnection:()=>null}));
 const project={projectID:'p1',revision:1,configRevision:1,name:'Fixture',framework:'vite',status:'stopped',processStatus:'stopped',projectPath:'/fixture',port:5173,scriptName:'dev',runtime:'node',memoryLimitMB:512,cpuCores:1,config:{run:{framework:'vite'},publishing:{mode:'off'},health:{path:'/',expectedStatus:200,startupSeconds:45}}} as unknown as ProjectState;
 const View=({p,onBack=vi.fn(),onUpdated=vi.fn()}:{p:ProjectState;onBack?:()=>void;onUpdated?:()=>void})=><LangProvider><ProjectDetail project={p} sidebarOpen={false} onBack={onBack} onUpdated={onUpdated} onStart={()=>{}} onStop={()=>{}} /></LangProvider>;
 beforeEach(()=>{localStorage.setItem('lc-lang','en');vi.clearAllMocks()});
+afterEach(()=>vi.restoreAllMocks());
 
 it('refreshes the project list before leaving after removal', async () => {
  const onBack = vi.fn();
  const onUpdated = vi.fn();
- vi.stubGlobal('confirm', vi.fn(() => true));
+ vi.spyOn(window, 'confirm').mockReturnValue(true);
  vi.mocked(RemoveProject).mockResolvedValue(undefined);
  render(<View p={project} onBack={onBack} onUpdated={onUpdated} />);
  fireEvent.click(screen.getByRole('button', {name:'Settings'}));
@@ -39,7 +40,6 @@ it('refreshes the project list before leaving after removal', async () => {
  await waitFor(() => expect(onUpdated).toHaveBeenCalledTimes(1));
  expect(onBack).toHaveBeenCalledTimes(1);
  expect(onUpdated.mock.invocationCallOrder[0]).toBeLessThan(onBack.mock.invocationCallOrder[0]);
- vi.unstubAllGlobals();
 });
 
 it('uses native service totals for chart caps and displays enforcement status', () => {
@@ -58,6 +58,14 @@ it('retains legacy chart caps without a service pair', () => {
  render(<View p={{...project,runID:'app-run',status:'running',processStatus:'running',memoryLimitMB:640,cpuCores:1.5,config:{...project.config,services:undefined}} as unknown as ProjectState} />);
  expect(screen.getByTestId('chart-ram').getAttribute('data-limit')).toBe('640');
  expect(screen.getByTestId('chart-cpu').getAttribute('data-limit')).toBe('150');
+});
+it('runs pending URL actions from Indonesian endpoint section',async()=>{
+localStorage.setItem('lc-lang','id');
+const p={...project,config:{...project.config,urlActions:[{id:'a',kind:'env',key:'API_URL',path:'/fixture/.env'}]}} as ProjectState;
+render(<View p={p}/>);
+expect(screen.getByRole('heading',{name:'Tindakan endpoint'})).toBeTruthy();
+fireEvent.click(screen.getByRole('button',{name:'Jalankan tindakan URL tertunda'}));
+await waitFor(()=>expect(RunURLActions).toHaveBeenCalledWith('p1', 1));
 });
 
 it('requires a file review before retrying an interrupted environment update',async()=>{
