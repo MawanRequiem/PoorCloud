@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { CancelOperation, DiscardDockerReview, DockerComposeStackAction, DockerResourceAction, GetOperation, PickDockerBuild, ReviewDockerTransfer, ReviewDockerCreate, StartDockerOperation, ListDockerInfrastructure, ReadDockerContainerDetails } from '../../wailsjs/go/main/App';
+import { CancelOperation, DiscardDockerReview, DockerComposeStackAction, DockerContainerAction, DockerResourceAction, GetOperation, PickDockerBuild, ReviewDockerTransfer, ReviewDockerCreate, StartDockerOperation, ListDockerInfrastructure, ReadDockerContainerDetails } from '../../wailsjs/go/main/App';
 import { Infrastructure } from './Infrastructure';
 import { LangProvider } from '../i18n';
 import { main, operations, projects } from '../../wailsjs/go/models';
@@ -174,6 +174,20 @@ const networkReview = await screen.findByRole('alertdialog');
   expect(within(networkReview).getByText(/network-fixture-id.*daemon-network/)).toBeTruthy();
   fireEvent.click(within(networkReview).getByRole('button',{name:'Hapus network'}));
   await waitFor(()=>expect(DockerResourceAction).toHaveBeenCalledWith(objects[1],'remove'));
+});
+
+it('confirms owned abandoned container cleanup only after exact warning and confirmation', async () => {
+  const container = {id:'abandoned-container-id',name:'abandoned-run',kind:'container',daemon:'daemon-cleanup',status:'running',linkedProjects:0,owned:true};
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()}/>);
+  fireEvent.click(within(await screen.findByRole('row',{name:/abandoned-run/})).getByRole('button',{name:'Clean up abandoned run'}));
+  const review = await screen.findByRole('alertdialog');
+  expect(within(review).getByText('If this container has a matching PoorCloud receipt and no active owner, it will be stopped and removed. Changes inside the container will be lost. Images and volumes are kept.')).toBeTruthy();
+  fireEvent.click(within(review).getByRole('button',{name:/Cancel/i}));
+  expect(DockerContainerAction).not.toHaveBeenCalled();
+  fireEvent.click(within(await screen.findByRole('row',{name:/abandoned-run/})).getByRole('button',{name:'Clean up abandoned run'}));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button',{name:/Clean up abandoned run/i}));
+  await waitFor(()=>expect(DockerContainerAction).toHaveBeenCalledWith(container,'cleanup'));
 });
 
 it('shows localized unavailable logs and read-only logs with quota CPU fallback', async () => {
