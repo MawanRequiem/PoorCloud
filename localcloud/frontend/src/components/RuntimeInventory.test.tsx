@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { CancelOperation, GetOperation, InstallRuntime, ListRuntimeCandidates, ListRuntimeCatalog, RemoveManagedRuntime } from '../../wailsjs/go/main/App';
 import { operations, runtimes } from '../../wailsjs/go/models';
 import { LangProvider, useLang } from '../i18n';
+import { STRINGS } from '../i18n/strings';
 import type { ProjectState } from '../types';
 import { RuntimeInventory } from './RuntimeInventory';
 import { RuntimeSelection, runtimeChoice } from './RuntimeSelection';
@@ -73,6 +74,24 @@ it('updates active runtime installation status when the language changes', async
   expect(screen.getByText('Memasang go-1…')).toBeTruthy();
 });
 
+it('localizes available, unavailable selected, and pending system runtime choices', () => {
+const service = {serviceID:'api',runtime:'node',runtimeKind:'native',runtimeSelection:{source:'managed',catalogID:'node-missing'}} as const;
+const inventory = {
+catalog:[runtimes.RuntimeStatus.createFrom({catalogEntry:{id:'node-available',product:'node',version:'20.18.0'},available:true,installed:true}), runtimes.RuntimeStatus.createFrom({catalogEntry:{id:'node-missing',product:'node',version:'20.18.0'},available:false,installed:false})],
+candidates:[],
+};
+const choice = runtimeChoice(service, inventory, STRINGS.id);
+expect(choice.selected).toBe('node-missing');
+expect(choice.label).toBe('Dikelola node-missing (tidak tersedia)');
+const installed = runtimeChoice({...service,runtimeSelection:{source:'managed',catalogID:'node-available'}}, inventory, STRINGS.id);
+expect(installed.label).toBe('Dikelola Node.js 20.18.0');
+const system = runtimeChoice({...service,runtimeSelection:{source:'system'}}, inventory, STRINGS.id);
+expect(system.selected).toBe('system');
+expect(system.label).toBe('Sistem Node.js (tidak terdeteksi atau tidak didukung)');
+const pending = runtimeChoice({...service,runtimeSelection:{source:'system'}}, {}, STRINGS.id);
+expect(pending.selected).toBe('system');
+expect(pending.label).toBe('Sistem Node.js (mendeteksi…)');
+});
 it('keeps keyboard focus in removal confirmation and returns it on Escape', async () => {
   render(<LangProvider><RuntimeInventory projects={[]}/></LangProvider>);
   const trigger = await screen.findByRole('button', {name: 'Remove Node.js 20.18.0'});

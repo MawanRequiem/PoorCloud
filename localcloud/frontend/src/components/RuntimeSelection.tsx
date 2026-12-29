@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ListRuntimeCatalog, ListRuntimeCandidates } from '../../wailsjs/go/main/App';
 import type { projects, runtimes } from '../../wailsjs/go/models';
-import { useT } from '../i18n';
+import { useT, type Strings } from '../i18n';
+import { STRINGS } from '../i18n/strings';
 
 export function runtimeName(product: string) {
   return ({node:'Node.js',bun:'Bun',go:'Go',python:'Python',php:'PHP CLI',frankenphp:'FrankenPHP'} as Record<string,string>)[product] ?? product;
@@ -46,7 +47,7 @@ export function useRuntimeInventory(enabled = true) {
 
 type Service = Pick<projects.ServiceConfig,'serviceID'|'runtime'|'runtimeKind'|'runtimeSelection'|'recipe'>;
 
-export function runtimeChoice(service: Service, inventory: Inventory) {
+export function runtimeChoice(service: Service, inventory: Inventory, t: Strings = STRINGS.en) {
   const hostedPHP = service.runtime === 'php' && service.recipe?.id === 'php';
   const product = hostedPHP ? 'frankenphp' : service.runtime;
   const name = runtimeName(product);
@@ -56,10 +57,17 @@ export function runtimeChoice(service: Service, inventory: Inventory) {
   const system = hostedPHP ? candidates.find(row => managed.length > 0 && /^FrankenPHP v1\.12\.7 PHP (8\.5\.11 Caddy v2\.11\.7|8\.5\.10 Caddy v2\.11\.4)(?:\s|$)/.test(row.probeOutput)) : candidates[0];
   const selected = service.runtimeSelection?.source === 'managed' ? service.runtimeSelection.catalogID ?? '' : 'system';
   const managedSelection = selected !== 'system' ? managed.find(row => row.catalogEntry.id === selected) : undefined;
-  const systemLabel = system ? `System ${name} ${system.version}` : `System ${name}`;
+  const systemLabel = t.runtimeSystem(name, system?.version);
   const detectionPending = (!inventory.candidates && !inventory.candidatesError) || (hostedPHP && !inventory.catalog && !inventory.catalogError);
-  const detectionLabel = detectionPending ? 'detecting…' : 'not detected or unsupported';
-  const label = selected === 'system' ? service.runtime === 'custom' ? 'Custom executable' : system ? systemLabel : `${systemLabel} (${detectionLabel})` : managedSelection ? `Managed ${name} ${managedSelection.catalogEntry.version}` : `Managed ${selected} (unavailable)`;
+  const detectionLabel = detectionPending ? t.runtimeDetecting : t.runtimeUnavailableOrUnsupported;
+  let label: string;
+  if (selected === 'system') {
+    if (service.runtime === 'custom') label = t.runtimeCustomExecutable;
+    else if (system) label = systemLabel;
+    else label = `${systemLabel} (${detectionLabel})`;
+  } else {
+    label = managedSelection ? t.runtimeManaged(name, managedSelection.catalogEntry.version) : t.runtimeUnavailable(selected);
+  }
   const unavailable = selected !== 'system' ? !managedSelection?.installed : hostedPHP && !system;
   return { hostedPHP, managed, system, selected, label, systemLabel, detectionLabel, unavailable };
 }
@@ -72,12 +80,12 @@ export function RuntimeSelection({ service, inventory, disabled, onChange }: {
 }) {
   const t = useT();
   if (service.runtimeKind === 'docker' || !service.runtime || service.runtime === 'custom') return null;
-  const {hostedPHP, managed, system, selected, detectionLabel, unavailable} = runtimeChoice(service, inventory);
+  const {hostedPHP, managed, system, selected, systemLabel, detectionLabel, unavailable} = runtimeChoice(service, inventory, t);
   return <div className="min-w-0 space-y-1">
     <label className="grid gap-1">
       {t.runtimeVersionLabel(service.serviceID)}
       <select className="panel-input w-full" value={selected} disabled={disabled} onChange={e=>onChange(e.target.value === 'system' ? {source:'system'} : {source:'managed',catalogID:e.target.value})}>
-        <option value="system">{service.runtime === 'custom' ? t.runtimeCustomSystem : t.runtimeSystem(runtimeName(hostedPHP ? 'frankenphp' : service.runtime), system?.version)}{!system ? ` (${detectionLabel === 'detecting…' ? t.runtimeDetecting : t.runtimeUnavailableOrUnsupported})` : ''}</option>
+        <option value="system">{systemLabel}{!system ? ` (${detectionLabel})` : ''}</option>
         {managed.map(row=><option key={row.catalogEntry.id} value={row.catalogEntry.id} disabled={!row.installed}>{t.runtimeManaged(runtimeName(row.catalogEntry.product),row.catalogEntry.version)}{row.installed?'':` ${t.runtimeNotInstalled}`}</option>)}
         {selected !== 'system' && !managed.some(row=>row.catalogEntry.id === selected) && <option value={selected} disabled>{t.runtimeUnavailable(selected)}</option>}
       </select>
