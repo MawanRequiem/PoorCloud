@@ -434,12 +434,26 @@ func isSafeServiceDirectory(dir string) bool {
 	return err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
 }
 
+// Laravel ships a package.json for frontend assets, not for the PHP server.
+func selectComposer(root string) (ServiceCandidate, bool, error) {
+	candidate, found, err := scanComposerCandidate(root)
+	if err != nil || !found || candidate.Framework == "laravel" {
+		return candidate, found, err
+	}
+	if _, err := os.Stat(filepath.Join(root, "package.json")); err == nil {
+		return ServiceCandidate{}, false, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return ServiceCandidate{}, false, err
+	}
+	return candidate, true, nil
+}
+
 func scanServiceCandidate(root string) (ServiceCandidate, error) {
+	if candidate, ok, err := selectComposer(root); err != nil || ok {
+		return candidate, err
+	}
 	if _, err := os.Stat(filepath.Join(root, "package.json")); err == nil {
 		return scanPackageCandidate(root)
-	}
-	if candidate, ok, err := scanComposerCandidate(root); err != nil || ok {
-		return candidate, err
 	}
 	if candidate, ok, err := scanPythonCandidate(root); err != nil || ok {
 		return candidate, err
@@ -676,6 +690,11 @@ func ReadServiceManifest(root string) (ServiceManifest, error) {
 	if err := core.ValidatePath(root); err != nil {
 		return ServiceManifest{}, err
 	}
+	if candidate, ok, err := selectComposer(root); err != nil {
+		return ServiceManifest{}, err
+	} else if ok {
+		return ServiceManifest{Runtime: candidate.Runtime, Framework: candidate.Framework}, nil
+	}
 	if _, err := os.Stat(filepath.Join(root, "package.json")); err == nil {
 		result, err := ScanProject(root)
 		if err != nil {
@@ -684,11 +703,6 @@ func ReadServiceManifest(root string) (ServiceManifest, error) {
 		return ServiceManifest{Runtime: "node", Framework: result.Framework, Scripts: maps.Clone(result.Scripts), Fingerprint: result.ManifestFingerprint}, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return ServiceManifest{}, err
-	}
-	if candidate, ok, err := scanComposerCandidate(root); err != nil {
-		return ServiceManifest{}, err
-	} else if ok {
-		return ServiceManifest{Runtime: candidate.Runtime, Framework: candidate.Framework}, nil
 	}
 	if candidate, ok, err := scanPythonCandidate(root); err != nil {
 		return ServiceManifest{}, err
