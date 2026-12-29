@@ -1,5 +1,5 @@
 import { useUnsavedNavigation } from "../lib/useUnsavedNavigation";
-import {formatEnvironment, parseEnvironment, reviewEnvironment as buildEnvironmentReview, validateEnvironmentEdits} from "../lib/environment";
+import {draftEnvironmentImpact, formatEnvironment, parseEnvironment, reviewEnvironment as buildEnvironmentReview, validateEnvironmentEdits} from "../lib/environment";
 import {EnvironmentReview} from "../components/EnvironmentReview";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -72,6 +72,30 @@ interface ProjectDetailProps {
 type DetailTab = "overview" | "settings";
 
 const activeBuilds = new Map<string, {serviceID:string;id?:string;phase?:string;previewKind?:string;pending?:Promise<{id:string;phase?:string}>}>();
+function endpointKeysForService(endpoint: projects.BackendEndpointConfig, serviceRole: string) {
+if (serviceRole !== 'frontend') return [];
+const keys = (endpoint.bindings ?? []).map(binding => binding.envKey);
+if (endpoint.endpointEnvKey) keys.push(endpoint.endpointEnvKey);
+if (!(endpoint.bindings ?? []).length) keys.push('VITE_API_URL');
+return keys;
+}
+
+function endpointImpact(service: projects.ServiceConfig, endpoint: projects.BackendEndpointConfig, savedEndpoint: projects.BackendEndpointConfig) {
+if (service.role !== 'frontend') return {changed:false,browserBuild:false};
+const browserBindings = (endpoint.bindings ?? []).filter(binding => binding.consumer === 'browser').map(binding => binding.envKey);
+const savedBrowserBindings = (savedEndpoint.bindings ?? []).filter(binding => binding.consumer === 'browser').map(binding => binding.envKey);
+const serverBindings = (endpoint.bindings ?? []).filter(binding => binding.consumer === 'server').map(binding => binding.envKey);
+const savedServerBindings = (savedEndpoint.bindings ?? []).filter(binding => binding.consumer === 'server').map(binding => binding.envKey);
+if (!(endpoint.bindings ?? []).length) browserBindings.push('VITE_API_URL');
+if (!(savedEndpoint.bindings ?? []).length) savedBrowserBindings.push('VITE_API_URL');
+const bindingChanged = (current: string[], saved: string[]) => current.length !== saved.length || current.some((key,index)=>key !== saved[index]);
+const routeChanged = endpoint.mode !== savedEndpoint.mode || endpoint.gatewayMode !== savedEndpoint.gatewayMode || endpoint.apiPrefix !== savedEndpoint.apiPrefix || endpoint.endpointURL !== savedEndpoint.endpointURL || endpoint.endpointEnvKey !== savedEndpoint.endpointEnvKey;
+const browserChanged = bindingChanged(browserBindings, savedBrowserBindings);
+const serverChanged = bindingChanged(serverBindings, savedServerBindings);
+const relevant = browserBindings.length > 0 || savedBrowserBindings.length > 0 || serverBindings.length > 0 || savedServerBindings.length > 0 || Boolean(endpoint.endpointEnvKey || savedEndpoint.endpointEnvKey);
+const changed = relevant && (routeChanged || browserChanged || serverChanged);
+return {changed,browserBuild:relevant && (browserChanged || (routeChanged && (browserBindings.length > 0 || savedBrowserBindings.length > 0)))};
+}
 
 function ProjectActivity({projectID}: {projectID:string}) {
   const [journal,setJournal] = useState<'events'|'deployments'>();
@@ -281,25 +305,43 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [endpointDraft, setEndpointDraft] = useState(() => projects.BackendEndpointConfig.createFrom(project.config?.backendEndpoint ?? {mode:'local',gatewayMode:'direct',apiPrefix:'/api'}));
   const singleService = project.config?.services?.length === 1 ? project.config.services[0] : undefined;
   const legacyRuntimeEditable = !hasServicePair && (!singleService || ['node','bun'].includes(singleService.runtime)) && singleService?.runtimeKind !== 'docker';
-  const [environmentReview, setEnvironmentReview] = useState<{serviceID:string; sources:{source:string;values?:Record<string,string>;keys?:string[]}[]}>();
+  const [environmentReview, setEnvironmentReview] = useState<{serviceID:string; sources:{source:string;values?:Record<string,string>;keys?:string[]}[]; context:{windows:boolean;originalInherit:boolean;draftInherit:boolean;originalGlobal:Record<string,string>;draftGlobal:Record<string,string>;originalProject:Record<string,string>;draftProject:Record<string,string>;originalService:Record<string,string>;draftService:Record<string,string>;secretKeys:string[];endpointKeys:string[];endpointChanged:boolean;browserBuild:boolean}}>();
+  const [environmentImpact, setEnvironmentImpact] = useState<{serviceID:string; changed:boolean; browserBuild:boolean}>();
   const [environmentReviewError, setEnvironmentReviewError] = useState('');
   const environmentReviewRequest = useRef(0);
+  const invalidateEnvironmentReview = () => {
+    environmentReviewRequest.current++;
+    setEnvironmentReview(undefined);
+    setEnvironmentImpact(undefined);
+    setEnvironmentReviewError('');
+  };
   async function reviewEnvironment(service: projects.ServiceConfig) {
     const request = ++environmentReviewRequest.current;
     setEnvironmentReview(undefined);
+    setEnvironmentImpact(undefined);
     setEnvironmentReviewError('');
     try {
-      const draft = serviceEnvironments[service.serviceID];
-      const inherits = draft?.inherit ?? service.inheritEnvironment;
-      const [host, config] = await Promise.all([GetSystemInfo(), inherits ? LoadConfig() : undefined]);
+    const draft = serviceEnvironments[service.serviceID];
+    const inherits = draft?.inherit ?? Boolean(service.inheritEnvironment);
+    const [host, config] = await Promise.all([GetSystemInfo(), LoadConfig()]);
       const sources: {source:string;values?:Record<string,string>;keys?:string[]}[] = [];
-      if (config) sources.push({source:'Global',values:config.environment??{}},{source:'Project',values:parseEnvironment(environmentDraft)});
+      if (config && inherits) sources.push({source:'Global',values:config.environment??{}},{source:'Project',values:parseEnvironment(environmentDraft)});
       sources.push({source:'Service',values:draft ? parseEnvironment(draft.values) : service.envBindings??{}},{source:'Credential',keys:Object.keys(service.secretRefs??{})});
-      const endpoint = project.config?.backendEndpoint;
-      const endpointKeys = (endpoint?.bindings??[]).filter(binding => service.role==='frontend').map(binding=>binding.envKey);
-      if (endpointKeys.length) sources.push({source:'Endpoint',values:Object.fromEntries(endpointKeys.map(key=>[key,project.backendEndpointURL??project.tunnelURL??'']))});
+      const endpoint = endpointDraft;
+      const endpointKeys = endpointKeysForService(endpoint, service.role);
+      const reservedEndpointKeys = endpointKeys;
+      if (endpointKeys.length) sources.push({source:'Endpoint',values:Object.fromEntries(endpointKeys.map(key=>[key,endpoint.endpointURL ?? project.backendEndpointURL ?? project.tunnelURL ?? '']))});
       const normalized = host.os==='windows' ? sources.map(source=>({...source,values:source.values && Object.fromEntries(Object.entries(source.values).map(([key,value])=>[key.toUpperCase(),value])),keys:source.keys?.map(key=>key.toUpperCase())})) : sources;
-      if (request === environmentReviewRequest.current) setEnvironmentReview({serviceID:service.serviceID,sources:normalized});
+      const savedEndpoint = projects.BackendEndpointConfig.createFrom(project.config?.backendEndpoint ?? {mode:'local',gatewayMode:'direct',apiPrefix:'/api'});
+      const endpointChange = endpointImpact(service, endpoint, savedEndpoint);
+      const serviceValues = draft ? parseEnvironment(draft.values) : service.envBindings??{};
+      const secretKeys = Object.keys(service.secretRefs??{});
+      const context = {windows:host.os==='windows',originalInherit:Boolean(service.inheritEnvironment),draftInherit:Boolean(inherits),originalGlobal:config?.environment??{},draftGlobal:config?.environment??{},originalProject:project.config?.environment??{},draftProject:parseEnvironment(environmentDraft),originalService:service.envBindings??{},draftService:serviceValues,secretKeys,endpointKeys:reservedEndpointKeys,endpointChanged:endpointChange.changed,browserBuild:endpointChange.browserBuild};
+      const impact = draftEnvironmentImpact(context);
+      if (request === environmentReviewRequest.current) {
+        setEnvironmentReview({serviceID:service.serviceID,sources:normalized,context});
+        setEnvironmentImpact({serviceID:service.serviceID,changed:impact.changed||endpointChange.changed,browserBuild:endpointChange.browserBuild});
+      }
     } catch (err) { if (request === environmentReviewRequest.current) setEnvironmentReviewError(String(err)); }
   }
   const [actionResults, setActionResults] = useState<projects.URLActionResult[]>([]);
@@ -383,6 +425,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
 
   const resetSettingsDraft = () => {
     draftRevision.current = project.configRevision;
+    invalidateEnvironmentReview();
     setDraftPort(project.port || 3000);
     setDraftScript(project.scriptName || "dev");
     setDraftRuntime(project.runtime || "node");
@@ -1079,7 +1122,7 @@ run: hasServicePair ? project.config!.run : {
               </div>
             </div>
 
-            {!!project.config?.services?.some(service => service.role === 'backend') && <GatewaySettings value={endpointDraft} disabled={settingsLocked || settingsSaving} onChange={value => { draftDirty.current = true; setEndpointDraft(value); }}/>}
+            {!!project.config?.services?.some(service => service.role === 'backend') && <GatewaySettings value={endpointDraft} disabled={settingsLocked || settingsSaving} onChange={value => { invalidateEnvironmentReview(); draftDirty.current = true; setEndpointDraft(value); }} />}
             {!!project.config?.services?.length && <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
               <h3 className="font-semibold">Service deployment modes</h3>
               <p className="text-muted">Changing settings invalidates saved builds. Build again before starting static or production services.</p>
@@ -1235,7 +1278,7 @@ run: hasServicePair ? project.config!.run : {
             {!!project.config?.services?.length && <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
               <h3 className="font-semibold">Environment variables</h3>
               <p className="text-muted">For opted-in services: global defaults, then project values, then service overrides. Store credentials in Vault, not here. Browser builds can expose non-secret values.</p>
-              <label className="grid gap-1">Project variables (NAME=value)<textarea rows={3} className="panel-input font-mono" value={environmentDraft} disabled={settingsLocked} onChange={e=>{setEnvironmentReview(undefined);setEnvironmentDraft(e.target.value);}}/></label>
+              <label className="grid gap-1">Project variables (NAME=value)<textarea rows={3} className="panel-input font-mono" value={environmentDraft} disabled={settingsLocked} onChange={e=>{invalidateEnvironmentReview();setEnvironmentDraft(e.target.value);}}/></label>
               <button type="button" className="panel-button" disabled={settingsLocked || settingsSaving} onClick={async()=>{
                 setEnvironmentReviewError('');
                 try {
@@ -1244,17 +1287,18 @@ run: hasServicePair ? project.config!.run : {
                   if (!imported) return;
                   const keys = new Set(Object.keys(current).map(key=>key.toUpperCase()));
                   if (Object.keys(imported).some(key=>keys.has(key.toUpperCase()))) throw new Error('Imported keys overlap this draft. Remove those assignments before importing.');
+                  invalidateEnvironmentReview();
                   setEnvironmentDraft(formatEnvironment({...current,...imported}));
-                  setEnvironmentReview(undefined);
                 } catch (err) { setEnvironmentReviewError(String(err)); }
               }}>Import non-secret .env into draft</button>
               {project.config.services.map(service=>{
-                const draft=serviceEnvironments[service.serviceID]??{inherit:!!service.inheritEnvironment,values:formatEnvironment(service.envBindings)};
+                const draft=serviceEnvironments[service.serviceID]??{inherit:Boolean(service.inheritEnvironment),values:formatEnvironment(service.envBindings ?? {})};
                 return <fieldset key={service.serviceID} className="space-y-2 rounded-lg border border-line p-3" disabled={settingsLocked}><legend className="px-1 font-semibold">{service.serviceID}</legend>
-                  <label className="flex items-center gap-2"><input type="checkbox" checked={draft.inherit} onChange={e=>{setEnvironmentReview(undefined);setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,inherit:e.target.checked}});}}/>Inherit global and project variables</label>
-                  <label className="grid gap-1">{service.serviceID} overrides (NAME=value)<textarea rows={3} className="panel-input font-mono" value={draft.values} onChange={e=>{setEnvironmentReview(undefined);setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,values:e.target.value}});}}/></label>
+                  <label className="flex items-center gap-2"><input type="checkbox" checked={draft.inherit} onChange={e=>{invalidateEnvironmentReview();setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,inherit:e.target.checked}});}}/>Inherit global and project variables</label>
+                  <label className="grid gap-1">{service.serviceID} overrides (NAME=value)<textarea rows={3} className="panel-input font-mono" value={draft.values} onChange={e=>{invalidateEnvironmentReview();setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,values:e.target.value}});}}/></label>
                   <button type="button" className="panel-button" onClick={()=>void reviewEnvironment(service)}>Review {service.serviceID} variable sources</button>
-                  {environmentReview?.serviceID===service.serviceID && <div className="text-muted"><p>Save changes to restart services; browser endpoint changes require a rebuild. Current service keeps its existing environment until restarted.</p><EnvironmentReview sources={environmentReview.sources} protectedKeys={[...Object.keys(service.secretRefs??{}),...environmentReview.sources.filter(source=>source.source==='Global'||source.source==='Project').flatMap(source=>Object.keys(source.values??{}))]} endpointKeys={(project.config?.backendEndpoint?.bindings??[]).filter(binding=>service.role==='frontend').map(binding=>binding.envKey)} authorized={!settingsLocked&&!settingsSaving} onApply={values=>{setServiceEnvironments(old=>({...old,[service.serviceID]:{...draft,values:formatEnvironment(values)}}));setEnvironmentReview(undefined);}} /></div>}
+                  {environmentImpact?.serviceID===service.serviceID && <p role="status" className="text-muted">{environmentImpact.browserBuild ? text(`Rebuild ${service.serviceID} after saving.`, `Build ulang ${service.serviceID} setelah menyimpan.`) : environmentImpact.changed ? text(`Restart ${service.serviceID} after saving.`, `Mulai ulang ${service.serviceID} setelah menyimpan.`) : text(`No environment changes for ${service.serviceID}.`, `Tidak ada perubahan variabel lingkungan untuk ${service.serviceID}.`)}</p>}
+                {environmentReview?.serviceID===service.serviceID && <div className="text-muted"><EnvironmentReview sources={environmentReview.sources} protectedKeys={[...Object.keys(service.secretRefs??{}),...environmentReview.sources.filter(source=>source.source==='Global'||source.source==='Project').flatMap(source=>Object.keys(source.values??{}))]} endpointKeys={endpointKeysForService(endpointDraft, service.role)} authorized={!settingsLocked&&!settingsSaving} onApply={values=>{const nextValues=formatEnvironment(values);const impact=draftEnvironmentImpact({...environmentReview.context,draftService:parseEnvironment(nextValues)});setServiceEnvironments(old=>({...old,[service.serviceID]:{...draft,values:nextValues}}));setEnvironmentImpact({serviceID:service.serviceID,changed:impact.changed||environmentReview.context.endpointChanged,browserBuild:environmentReview.context.browserBuild});setEnvironmentReview(undefined);}} /></div>}
                 </fieldset>;
               })}
             </section>}
