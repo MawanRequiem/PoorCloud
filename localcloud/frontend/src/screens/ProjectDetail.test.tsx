@@ -4,7 +4,7 @@ import { ProjectDetail } from './ProjectDetail';
 import { LangProvider } from '../i18n';
 import { core } from '../../wailsjs/go/models';
 import type { ProjectState } from '../types';
-import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, RemoveProject, GetServiceHistoryWindows, BuildService, GetOperation, CancelOperation, LoadConfig, PrepareGitDeployment, ApplyGitDeployment } from '../../wailsjs/go/main/App';
+import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, RemoveProject, GetServiceHistoryWindows, BuildService, GetOperation, CancelOperation, LoadConfig, PrepareGitDeployment, ApplyGitDeployment, PickEnvironmentUpdate } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
  RunURLActions:vi.fn(async()=>[{id:'a',status:'unknown',configRevision:1,endpointGeneration:3}]),ReconcileURLAction:vi.fn().mockResolvedValue(undefined),
@@ -16,7 +16,7 @@ vi.mock('../../wailsjs/go/main/App',()=>({
  LoadConfig:vi.fn(async () => ({environment:{app_mode:'global'}})),
  BuildService:vi.fn().mockResolvedValue({id:'build-1',phase:'queued'}),GetOperation:vi.fn().mockResolvedValue({id:'build-1',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'}),CancelOperation:vi.fn().mockResolvedValue(undefined),
  PrepareGitDeployment:vi.fn(),ApplyGitDeployment:vi.fn(),
- UpdateProjectSettings:vi.fn().mockResolvedValue(undefined),RemoveProject:vi.fn(),
+ UpdateProjectSettings:vi.fn().mockResolvedValue(undefined),RemoveProject:vi.fn(),PickEnvironmentUpdate:vi.fn(),
  ScanProject:vi.fn().mockResolvedValue({scripts:{dev:'vite'}}),ListConnections:vi.fn().mockResolvedValue([]),
  ListRuntimeCandidates:vi.fn(async()=>[{product:'node',version:'22.0.0',path:'/usr/bin/node',source:'system'}]),
  ListRuntimeCatalog:vi.fn(async()=>[{catalogEntry:{id:'node-20',product:'node',version:'20.18.0'},available:true,installed:true}]),
@@ -375,6 +375,18 @@ it('keeps long builds cancellable across delayed remounts and clears them at com
   expect(screen.queryByRole('button',{name:'Cancel build'})).toBeNull();
   fresh.unmount();
  } finally { vi.useRealTimers(); }
+});
+
+it('limits saved-file updates to unprotected saved service keys in the actual control', () => {
+ const service = {serviceID:'api',role:'backend',envBindings:{MODE:'saved',PROJECT_KEY:'saved',DATABASE_URL:'saved',API_URL:'saved',PORT:'8080',HOST:'0.0.0.0',VERCEL_TOKEN:'saved',MANAGED:'saved',FRONTEND_KEY:'saved'},secretRefs:{DATABASE_URL:'vault:private'}};
+ const config = {...project.config,environment:{PROJECT_KEY:'project',MANAGED:'project'},frontend:{envKey:'FRONTEND_KEY'},urlActions:[{id:'managed',kind:'set-env',key:'MANAGED'}],backendEndpoint:{mode:'local',apiPrefix:'/api',bindings:[{serviceID:'api',envKey:'API_URL'}]},services:[service]};
+ const view = render(<View p={{...project,config,configRevision:42} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ const keySelect = screen.getByRole('combobox',{name:'Saved service variable'}) as HTMLSelectElement;
+ expect([...keySelect.options].map(option=>option.value)).toEqual(['','MODE']);
+ expect(screen.getByRole('button',{name:'Update selected .env key…'}).hasAttribute('disabled')).toBe(true);
+ expect(PickEnvironmentUpdate).not.toHaveBeenCalled();
+ view.unmount();
 });
 
 it('blocks protected direct environment edits but allows ordinary service variables', async () => {
