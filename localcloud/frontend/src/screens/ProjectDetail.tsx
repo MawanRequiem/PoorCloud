@@ -778,8 +778,8 @@ run: hasServicePair ? project.config!.run : {
               {gitMessage&&<p role="status" className="break-words">{gitMessage}</p>}
             </section>}
             {!!project.config?.urlActions?.length && <section className="rounded-xl border border-line bg-surface p-4 space-y-2">
-              <h3 className="font-semibold">Endpoint actions</h3>
-              <button type="button" className="panel-button" disabled={actionsBusy} onClick={()=>void runURLActions()}>{actionsBusy?'Running…':'Run pending URL actions'}</button>
+              <h3 className="font-semibold">{text('Endpoint actions', 'Tindakan endpoint')}</h3>
+<button type="button" className="panel-button" disabled={actionsBusy} onClick={()=>void runURLActions()}>{actionsBusy ? text('Running…', 'Sedang berjalan…') : text('Run pending URL actions', 'Jalankan tindakan URL tertunda')}</button>
               {actionError && <p role="alert" className="text-bad-fg">{actionError}</p>}
               {actionResults.map(result=>{
                 const config=project.config?.urlActions?.find(action=>action.id===result.id);

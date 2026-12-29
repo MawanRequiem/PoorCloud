@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, expect, it, vi } from 'vitest';
 import { CancelOperation, DiscardDockerReview, DockerComposeStackAction, GetOperation, PickDockerBuild, ReviewDockerTransfer, ReviewDockerCreate, StartDockerOperation, ListDockerInfrastructure, ReadDockerContainerDetails } from '../../wailsjs/go/main/App';
 import { Infrastructure } from './Infrastructure';
+import { LangProvider } from '../i18n';
 import { main, operations, projects } from '../../wailsjs/go/models';
 
 vi.mock('../../wailsjs/go/main/App', () => ({
@@ -23,6 +24,13 @@ vi.mocked(ListDockerInfrastructure).mockReset().mockResolvedValue(new main.Docke
   vi.mocked(GetOperation).mockResolvedValue(new operations.OperationState({id:'docker-operation',kind:'docker-build',status:'running'}));
 });
 
+it('localizes Images and storage and Project links headings to Indonesian', async () => {
+  localStorage.setItem('lc-lang', 'id');
+  render(<LangProvider><Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()} /></LangProvider>);
+  localStorage.removeItem('lc-lang');
+  expect(await screen.findByRole('heading', { name: 'Citra dan penyimpanan' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Tautan proyek' })).toBeTruthy();
+});
 it('disables Compose actions for stacks without ownership', async () => {
   const stack = {id:'project-a',name:'project-a',kind:'compose',daemon:'daemon-a',status:'stopped',linkedProjects:0,owned:false};
   vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[stack],composeAvailable:true}));
