@@ -3,13 +3,10 @@ package projects
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"localcloud/engine/core"
 )
 
 const maxEnvironmentFileSize = 1 << 20
@@ -26,6 +23,21 @@ func parseEnvironmentTarget(data []byte, key, value string) ([]byte, error) {
 	if bytes.IndexByte(data, 0) >= 0 {
 		return nil, errors.New("environment file contains unsupported data")
 	}
+	start, end, match, err := findEnvironmentTarget(data, key)
+	if err != nil {
+		return nil, err
+	}
+	if !match {
+		return nil, errors.New("environment file does not contain saved assignment")
+	}
+	encoded, err := encodeEnvironmentValue(value)
+	if err != nil {
+		return nil, err
+	}
+	return spliceEnvironmentValue(data, start, end, encoded), nil
+}
+
+func findEnvironmentTarget(data []byte, key string) (int, int, bool, error) {
 	var start, end int
 	match, seenFold := false, false
 	for offset := 0; offset <= len(data); {
@@ -34,68 +46,92 @@ func parseEnvironmentTarget(data []byte, key, value string) ([]byte, error) {
 		if rel >= 0 {
 			lineEnd, next = offset+rel, offset+rel+1
 		}
-		logical := data[offset:lineEnd]
-		if len(logical) > 0 && logical[len(logical)-1] == '\r' {
-			logical = logical[:len(logical)-1]
+		lineStart, lineEndValue, found, err := matchEnvironmentLine(data[offset:lineEnd], offset, key, seenFold)
+		if err != nil {
+			return 0, 0, false, err
 		}
-		bom := 0
-		if offset == 0 && bytes.HasPrefix(logical, []byte{0xef, 0xbb, 0xbf}) {
-			logical, bom = logical[3:], 3
-		}
-		if len(logical) > 0 && logical[0] != '#' {
-			if bytes.ContainsAny(logical, "\r") {
-				return nil, errors.New("environment file syntax ambiguous")
-			}
-			name, old, ok := bytes.Cut(logical, []byte("="))
-			if !ok || !environmentFileKey.Match(name) {
-				return nil, errors.New("environment file syntax ambiguous")
-			}
-			if len(logical) > 0 && logical[len(logical)-1] == '\\' {
-				return nil, errors.New("environment file syntax ambiguous")
-			}
-			if string(name) == key || strings.EqualFold(string(name), key) {
-				if seenFold {
-					return nil, errors.New("environment file ambiguous target assignment")
-				}
-				seenFold = true
-				if string(name) != key {
-					return nil, errors.New("environment file saved assignment case mismatch")
-				}
-				quote := len(old) >= 2 && old[0] == '\'' && old[len(old)-1] == '\''
-				if !quote && bytes.Contains(old, []byte(" #")) {
-					return nil, errors.New("environment file target ambiguous inline comment")
-				}
-				if quote {
-					old = old[1 : len(old)-1]
-				}
-				if bytes.ContainsAny(old, "'\"`$\\\r\n") {
-					return nil, errors.New("environment file syntax ambiguous")
-				}
-				start = offset + bom + len(name) + 1
-				end = offset + bom + len(logical)
-				match = true
-			}
+		if found {
+			start, end, match, seenFold = lineStart, lineEndValue, true, true
+		} else if lineHasTarget(data[offset:lineEnd], offset, key) {
+			seenFold = true
 		}
 		if rel < 0 {
 			break
 		}
 		offset = next
 	}
-	if !match {
-		return nil, errors.New("environment file does not contain saved assignment")
+	return start, end, match, nil
+}
+
+func matchEnvironmentLine(line []byte, offset int, key string, seenFold bool) (int, int, bool, error) {
+	logical := line
+	if len(logical) > 0 && logical[len(logical)-1] == '\r' {
+		logical = logical[:len(logical)-1]
 	}
+	bom := 0
+	if offset == 0 && bytes.HasPrefix(logical, []byte{0xef, 0xbb, 0xbf}) {
+		logical, bom = logical[3:], 3
+	}
+	if len(logical) == 0 || logical[0] == '#' {
+		return 0, 0, false, nil
+	}
+	if bytes.ContainsAny(logical, "\r") {
+		return 0, 0, false, errors.New("environment file syntax ambiguous")
+	}
+	name, old, ok := bytes.Cut(logical, []byte("="))
+	if !ok || !environmentFileKey.Match(name) || logical[len(logical)-1] == '\\' {
+		return 0, 0, false, errors.New("environment file syntax ambiguous")
+	}
+	if string(name) != key && !strings.EqualFold(string(name), key) {
+		return 0, 0, false, nil
+	}
+	if seenFold {
+		return 0, 0, false, errors.New("environment file ambiguous target assignment")
+	}
+	if string(name) != key {
+		return 0, 0, false, errors.New("environment file saved assignment case mismatch")
+	}
+	quote := len(old) >= 2 && old[0] == '\'' && old[len(old)-1] == '\''
+	if !quote && bytes.Contains(old, []byte(" #")) {
+		return 0, 0, false, errors.New("environment file target ambiguous inline comment")
+	}
+	if quote {
+		old = old[1 : len(old)-1]
+	}
+	if bytes.ContainsAny(old, "'\"`$\\\r\n") {
+		return 0, 0, false, errors.New("environment file syntax ambiguous")
+	}
+	return offset + bom + len(name) + 1, offset + bom + len(logical), true, nil
+}
+
+func lineHasTarget(line []byte, offset int, key string) bool {
+	logical := line
+	if len(logical) > 0 && logical[len(logical)-1] == '\r' {
+		logical = logical[:len(logical)-1]
+	}
+	if offset == 0 && bytes.HasPrefix(logical, []byte{0xef, 0xbb, 0xbf}) {
+		logical = logical[3:]
+	}
+	name, _, ok := bytes.Cut(logical, []byte("="))
+	return ok && environmentFileKey.Match(name) && (string(name) == key || strings.EqualFold(string(name), key))
+}
+
+func encodeEnvironmentValue(value string) (string, error) {
 	if strings.ContainsAny(value, "\\\"'`$\r\n") || strings.ContainsRune(value, 0) {
-		return nil, errors.New("environment value contains unsupported data")
+		return "", errors.New("environment value contains unsupported data")
 	}
-	encoded := value
 	if strings.ContainsAny(value, " \t#") {
-		encoded = "'" + value + "'"
+		return "'" + value + "'", nil
 	}
+	return value, nil
+}
+
+func spliceEnvironmentValue(data []byte, start, end int, encoded string) []byte {
 	out := make([]byte, 0, len(data)-end+start+len(encoded))
 	out = append(out, data[:start]...)
 	out = append(out, encoded...)
 	out = append(out, data[end:]...)
-	return out, nil
+	return out
 }
 
 func UpdateServiceEnvironmentFile(projectID, serviceID, key string, expectedRevision int64, path string, confirm func(path, key string) bool) (bool, error) {
@@ -112,118 +148,84 @@ func UpdateServiceEnvironmentFile(projectID, serviceID, key string, expectedRevi
 	if err != nil || project == nil {
 		return false, errors.New("project not found")
 	}
+	service, value, err := savedEnvironmentAssignment(project, serviceID, key)
+	if err != nil {
+		return false, err
+	}
 	if project.ConfigRevision != expectedRevision {
 		return false, errors.New("project configuration changed")
 	}
 	if err := projectCanEditServiceLocked(project, serviceID); err != nil {
 		return false, err
 	}
-	config := cloneProjectConfig(project.Config)
-	var service *ServiceConfig
-	for i := range config.Services {
-		if config.Services[i].ServiceID == serviceID {
-			service = &config.Services[i]
-			break
-		}
-	}
-	if service == nil {
-		return false, errors.New("service not found")
-	}
-	value, ok := service.EnvBindings[key]
-	if !ok {
-		return false, errors.New("key is not a saved service binding")
-	}
-	if err := core.ValidateEnvironment(map[string]string{key: value}); err != nil {
-		return false, err
-	}
-	protected := func(candidate string) bool { return strings.EqualFold(candidate, key) }
-	for _, candidate := range config.Services {
-		for candidateKey := range candidate.SecretRefs {
-			if protected(candidateKey) {
-				return false, errors.New("key is protected by secret reference")
-			}
-		}
-	}
-	for candidateKey := range config.Environment {
-		if protected(candidateKey) {
-			return false, errors.New("key is protected by project environment")
-		}
-	}
-	if validateEndpointBindingKey(key) != nil {
-		return false, errors.New("key is reserved")
-	}
-	if endpoint := config.BackendEndpoint; endpoint != nil {
-		if protected(endpoint.EndpointEnvKey) {
-			return false, errors.New("key is endpoint-managed")
-		}
-		for _, binding := range endpoint.Bindings {
-			if protected(binding.EnvKey) {
-				return false, errors.New("key is endpoint-managed")
-			}
-		}
-	}
-	if frontend := config.Frontend; frontend != nil {
-		if protected(frontend.EnvKey) {
-			return false, errors.New("key is endpoint-managed")
-		}
-		for _, binding := range frontend.Bindings {
-			if protected(binding.EnvKey) {
-				return false, errors.New("key is endpoint-managed")
-			}
-		}
-	}
-	if protected("VITE_API_URL") {
-		return false, errors.New("key is endpoint-managed")
-	}
-	for _, action := range config.URLActions {
-		if protected(action.Key) {
-			return false, errors.New("key is URL-action-managed")
-		}
-	}
-	if err := authorizeServiceRoot(config, *service); err != nil {
-		return false, err
-	}
-	canonicalRoot, err := filepath.EvalSymlinks(service.RootDir)
-	if err != nil {
-		return false, errors.New("service root unavailable")
-	}
-	serviceRoot, err := os.OpenRoot(canonicalRoot)
-	if err != nil {
-		return false, errors.New("service root unavailable")
-	}
-	defer serviceRoot.Close()
-	openedRoot, err := serviceRoot.Stat(".")
-	canonicalInfo, statErr := os.Stat(canonicalRoot)
-	if err != nil || statErr != nil || !os.SameFile(openedRoot, canonicalInfo) {
-		return false, errors.New("service root changed while opening")
-	}
-	selected, err := filepath.Abs(path)
-	if err != nil || !pathEqualOrWithin(canonicalRoot, selected) {
-		return false, errors.New("selected file is outside service root")
-	}
-	relative, err := filepath.Rel(canonicalRoot, selected)
-	if err != nil || filepath.IsAbs(relative) || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
-		return false, errors.New("selected file is outside service root")
-	}
-	name := filepath.Base(relative)
-	if name != ".env" && !strings.HasPrefix(name, ".env.") {
-		return false, errors.New("selected file is not an environment file")
-	}
-	before, err := readReviewedEnvironmentFile(serviceRoot, relative)
+	root, canonicalRoot, openedRoot, selected, relative, err := openEnvironmentFileRoot(project.Config, service, path)
 	if err != nil {
 		return false, err
 	}
-	data, err := parseEnvironmentTarget(before.data, key, value)
-	if err != nil {
+	defer root.Close()
+	before, updated, err := reviewEnvironmentFile(root, relative, key, value)
+	if err != nil || updated == nil {
 		return false, err
-	}
-	if bytes.Equal(before.data, data) {
-		return false, nil
 	}
 	if !confirm(selected, key) {
 		return false, nil
 	}
-	current, err := readReviewedEnvironmentFile(serviceRoot, relative)
+	return commitEnvironmentFileReview(projectID, serviceID, key, expectedRevision, value, service.RootDir, canonicalRoot, openedRoot, root, relative, before, updated)
+}
+
+func openEnvironmentFileRoot(config ProjectConfig, service ServiceConfig, path string) (*os.Root, string, os.FileInfo, string, string, error) {
+	if err := authorizeServiceRoot(config, service); err != nil {
+		return nil, "", nil, "", "", err
+	}
+	canonicalRoot, err := filepath.EvalSymlinks(service.RootDir)
+	if err != nil {
+		return nil, "", nil, "", "", errors.New("service root unavailable")
+	}
+	root, err := os.OpenRoot(canonicalRoot)
+	if err != nil {
+		return nil, "", nil, "", "", errors.New("service root unavailable")
+	}
+	openedRoot, err := root.Stat(".")
+	canonicalInfo, statErr := os.Stat(canonicalRoot)
+	if err != nil || statErr != nil || !os.SameFile(openedRoot, canonicalInfo) {
+		root.Close()
+		return nil, "", nil, "", "", errors.New("service root changed while opening")
+	}
+	selected, err := filepath.Abs(path)
+	if err != nil || !pathEqualOrWithin(canonicalRoot, selected) {
+		root.Close()
+		return nil, "", nil, "", "", errors.New("selected file is outside service root")
+	}
+	relative, err := filepath.Rel(canonicalRoot, selected)
+	if err != nil || filepath.IsAbs(relative) || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
+		root.Close()
+		return nil, "", nil, "", "", errors.New("selected file is outside service root")
+	}
+	name := filepath.Base(relative)
+	if name != ".env" && !strings.HasPrefix(name, ".env.") {
+		root.Close()
+		return nil, "", nil, "", "", errors.New("selected file is not an environment file")
+	}
+	return root, canonicalRoot, openedRoot, selected, relative, nil
+}
+
+func reviewEnvironmentFile(root *os.Root, relative, key, value string) (reviewedEnvironmentFile, []byte, error) {
+	before, err := readReviewedEnvironmentFile(root, relative)
+	if err != nil {
+		return reviewedEnvironmentFile{}, nil, err
+	}
+	updated, err := parseEnvironmentTarget(before.data, key, value)
+	if err != nil {
+		return reviewedEnvironmentFile{}, nil, err
+	}
+	if bytes.Equal(before.data, updated) {
+		return before, nil, nil
+	}
+	return before, updated, nil
+}
+
+func commitEnvironmentFileReview(projectID, serviceID, key string, expectedRevision int64, value, serviceRoot, canonicalRoot string, openedRoot os.FileInfo, root *os.Root, relative string, before reviewedEnvironmentFile, updated []byte) (bool, error) {
+	current, err := readReviewedEnvironmentFile(root, relative)
 	if err != nil || !os.SameFile(before.info, current.info) || !bytes.Equal(before.data, current.data) {
 		return false, errors.New("environment file changed after review")
 	}
@@ -231,27 +233,24 @@ func UpdateServiceEnvironmentFile(projectID, serviceID, key string, expectedRevi
 	if err != nil || latest == nil || latest.ConfigRevision != expectedRevision {
 		return false, errors.New("project configuration changed after review")
 	}
-	var currentService *ServiceConfig
-	for i := range latest.Config.Services {
-		if latest.Config.Services[i].ServiceID == serviceID {
-			currentService = &latest.Config.Services[i]
-			break
-		}
+	currentService, currentValue, err := savedEnvironmentAssignment(latest, serviceID, key)
+	if err != nil {
+		return false, errors.New("service root changed after review")
 	}
-	if currentService == nil || projectCanEditServiceLocked(latest, serviceID) != nil || authorizeServiceRoot(latest.Config, *currentService) != nil || filepath.Clean(currentService.RootDir) != filepath.Clean(service.RootDir) {
+	if currentValue != value || projectCanEditServiceLocked(latest, serviceID) != nil || authorizeServiceRoot(latest.Config, currentService) != nil || filepath.Clean(currentService.RootDir) != filepath.Clean(serviceRoot) {
 		return false, errors.New("service root changed after review")
 	}
 	currentRoot, err := filepath.EvalSymlinks(currentService.RootDir)
 	if err != nil || filepath.Clean(currentRoot) != filepath.Clean(canonicalRoot) {
 		return false, errors.New("service root changed after review")
 	}
-	currentOpened, err := serviceRoot.Stat(".")
+	currentOpened, err := root.Stat(".")
 	currentCanonical, statErr := os.Stat(canonicalRoot)
 	if err != nil || statErr != nil || !os.SameFile(openedRoot, currentOpened) || !os.SameFile(currentOpened, currentCanonical) {
 		return false, errors.New("service root changed after review")
 	}
-	if err := replaceReviewedEnvironmentFile(serviceRoot, relative, before, data); err != nil {
-		return false, fmt.Errorf("replace environment file: %w", err)
+	if err := replaceReviewedEnvironmentFile(root, relative, before, updated); err != nil {
+		return false, errors.New("could not replace environment file")
 	}
 	return true, nil
 }

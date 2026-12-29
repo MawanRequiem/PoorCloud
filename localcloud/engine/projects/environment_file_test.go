@@ -8,14 +8,15 @@ import (
 	"testing"
 )
 
-func TestUpdateServiceEnvironmentFilePreservesFileAndMode(t *testing.T) {
+func savedFileFixture(t *testing.T, key, value string) (string, ServiceConfig, int64) {
+	t.Helper()
 	projectID := registerSecretServiceProject(t)
 	project, err := SnapshotProject(projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	service := project.Config.Services[0]
-	service.EnvBindings = map[string]string{"DATABASE_URL": "saved-non-secret"}
+	service.EnvBindings = map[string]string{key: value}
 	if err := changeProject(projectID, func(p *Project) error { p.Config.Services[0] = service; return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -23,6 +24,11 @@ func TestUpdateServiceEnvironmentFilePreservesFileAndMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return projectID, service, project.ConfigRevision
+}
+
+func TestUpdateServiceEnvironmentFilePreservesFileAndMode(t *testing.T) {
+	projectID, service, revision := savedFileFixture(t, "DATABASE_URL", "saved-non-secret")
 	path := filepath.Join(service.RootDir, ".env")
 	original := []byte("\xef\xbb\xbf# leading\r\nVAULT_TOKEN=untouched\nDATABASE_URL=old\r\n# trailing\n")
 	if err := os.WriteFile(path, original, 0600); err != nil {
@@ -36,7 +42,7 @@ func TestUpdateServiceEnvironmentFilePreservesFileAndMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	confirmed := false
-	updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", project.ConfigRevision, path, func(gotPath, key string) bool {
+	updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", revision, path, func(gotPath, key string) bool {
 		confirmed = gotPath == path && key == "DATABASE_URL"
 		return confirmed
 	})
@@ -61,20 +67,7 @@ func TestUpdateServiceEnvironmentFilePreservesFileAndMode(t *testing.T) {
 }
 
 func TestUpdateServiceEnvironmentFileRefusalAndInvalidInputsDoNotWrite(t *testing.T) {
-	projectID := registerSecretServiceProject(t)
-	project, err := SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := project.Config.Services[0]
-	service.EnvBindings = map[string]string{"DATABASE_URL": "saved-value"}
-	if err := changeProject(projectID, func(p *Project) error { p.Config.Services[0] = service; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	project, err = SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	projectID, service, revision := savedFileFixture(t, "DATABASE_URL", "saved-value")
 	path := filepath.Join(service.RootDir, ".env")
 	original := []byte("# preserved\r\nDATABASE_URL=old\r\n")
 	if err := os.WriteFile(path, original, 0600); err != nil {
@@ -83,13 +76,13 @@ func TestUpdateServiceEnvironmentFileRefusalAndInvalidInputsDoNotWrite(t *testin
 	invoke := func(revision int64, candidate string, confirm func(string, string) bool) (bool, error) {
 		return UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", revision, candidate, confirm)
 	}
-	if updated, err := invoke(project.ConfigRevision, path, func(string, string) bool { return false }); err != nil || updated {
+	if updated, err := invoke(revision, path, func(string, string) bool { return false }); err != nil || updated {
 		t.Fatalf("refusal: %t %v", updated, err)
 	}
 	if err := os.WriteFile(path, []byte("OTHER_KEY=present\\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if updated, err := invoke(project.ConfigRevision, path, func(string, string) bool { return true }); err == nil || updated {
+	if updated, err := invoke(revision, path, func(string, string) bool { return true }); err == nil || updated {
 		t.Errorf("missing key: update=%t err=%v", updated, err)
 	}
 	if err := os.WriteFile(path, original, 0600); err != nil {
@@ -99,7 +92,7 @@ func TestUpdateServiceEnvironmentFileRefusalAndInvalidInputsDoNotWrite(t *testin
 		name, path string
 		revision   int64
 	}{
-		{"revision", path, project.ConfigRevision - 1}, {"outside root", filepath.Join(t.TempDir(), ".env"), project.ConfigRevision},
+		{"revision", path, revision - 1}, {"outside root", filepath.Join(t.TempDir(), ".env"), revision},
 	} {
 		if updated, err := invoke(tc.revision, tc.path, func(string, string) bool { return true }); err == nil || updated {
 			t.Errorf("%s: update=%t err=%v", tc.name, updated, err)
@@ -110,11 +103,11 @@ func TestUpdateServiceEnvironmentFileRefusalAndInvalidInputsDoNotWrite(t *testin
 		t.Fatalf("refusal or invalid request wrote file: %q %v", got, err)
 	}
 	for _, key := range []string{"new_key", "database_url", "BAD=KEY", "DATABASE_URL\x00", "HOST", "PORT", "VERCEL_TOKEN"} {
-		if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, key, project.ConfigRevision, path, func(string, string) bool { return true }); err == nil || updated {
+		if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, key, revision, path, func(string, string) bool { return true }); err == nil || updated {
 			t.Errorf("unsafe, absent, or case-mismatched key %q accepted", key)
 		}
 	}
-	if _, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", project.ConfigRevision-1, path, func(string, string) bool { return true }); err != nil && strings.Contains(err.Error(), "saved-value") {
+	if _, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", revision-1, path, func(string, string) bool { return true }); err != nil && strings.Contains(err.Error(), "saved-value") {
 		t.Fatal("error exposed saved service value")
 	}
 	got, err = os.ReadFile(path)
@@ -132,7 +125,7 @@ func TestUpdateServiceEnvironmentFileRefusalAndInvalidInputsDoNotWrite(t *testin
 			if err := os.WriteFile(path, []byte(tc.content), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", project.ConfigRevision, path, func(string, string) bool { return true }); err == nil || updated {
+			if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", revision, path, func(string, string) bool { return true }); err == nil || updated {
 				t.Fatalf("update=%t err=%v", updated, err)
 			}
 		})
@@ -140,7 +133,7 @@ func TestUpdateServiceEnvironmentFileRefusalAndInvalidInputsDoNotWrite(t *testin
 	if err := os.WriteFile(path, original, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", project.ConfigRevision, path, func(string, string) bool {
+	if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", revision, path, func(string, string) bool {
 		replacement := filepath.Join(service.RootDir, "replacement.env")
 		if err := os.WriteFile(replacement, original, 0600); err != nil {
 			return false
@@ -154,7 +147,7 @@ func TestUpdateServiceEnvironmentFileRefusalAndInvalidInputsDoNotWrite(t *testin
 	}
 	link := filepath.Join(service.RootDir, "linked.env")
 	if err := os.Symlink(path, link); err == nil {
-		if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", project.ConfigRevision, link, func(string, string) bool { return true }); err == nil || updated {
+		if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", revision, link, func(string, string) bool { return true }); err == nil || updated {
 			t.Fatalf("symlink accepted: %t %v", updated, err)
 		}
 	}
@@ -271,25 +264,12 @@ func TestUpdateServiceEnvironmentFileWritesSpaceAndHashLiterally(t *testing.T) {
 }
 
 func TestUpdateServiceEnvironmentFileRejectsExchangedRootAfterConfirmation(t *testing.T) {
-	projectID := registerSecretServiceProject(t)
-	project, err := SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := project.Config.Services[0]
-	service.EnvBindings = map[string]string{"DATABASE_URL": "saved-value"}
-	if err := changeProject(projectID, func(p *Project) error { p.Config.Services[0] = service; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	project, err = SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	projectID, service, revision := savedFileFixture(t, "DATABASE_URL", "saved-value")
 	path := filepath.Join(service.RootDir, ".env")
 	if err := os.WriteFile(path, []byte("DATABASE_URL=old\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", project.ConfigRevision, path, func(string, string) bool {
+	updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", revision, path, func(string, string) bool {
 		moved := service.RootDir + ".moved"
 		if renameErr := os.Rename(service.RootDir, moved); renameErr != nil {
 			t.Skipf("selected root cannot be renamed while open: %v", renameErr)
@@ -420,27 +400,14 @@ func TestUpdateServiceEnvironmentFileProtectsConsumersAndRevision(t *testing.T) 
 }
 
 func TestUpdateServiceEnvironmentFileRejectsAdmissionAndMalformedRequests(t *testing.T) {
-	projectID := registerSecretServiceProject(t)
-	project, err := SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := project.Config.Services[0]
-	service.EnvBindings = map[string]string{"DATABASE_URL": "saved-value"}
-	if err := changeProject(projectID, func(p *Project) error { p.Config.Services[0] = service; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	project, err = SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	projectID, service, revision := savedFileFixture(t, "DATABASE_URL", "saved-value")
 	path := filepath.Join(service.RootDir, ".env")
 	original := []byte("DATABASE_URL=old\n")
 	if err := os.WriteFile(path, original, 0600); err != nil {
 		t.Fatal(err)
 	}
 	invoke := func(id, key string, confirm func(string, string) bool) (bool, error) {
-		return UpdateServiceEnvironmentFile(projectID, id, key, project.ConfigRevision, path, confirm)
+		return UpdateServiceEnvironmentFile(projectID, id, key, revision, path, confirm)
 	}
 	for _, tc := range []struct {
 		name, id, key string
@@ -487,26 +454,13 @@ func TestUpdateServiceEnvironmentFileRejectsAdmissionAndMalformedRequests(t *tes
 }
 
 func TestUpdateServiceEnvironmentFilePreservesAmbiguousInlineComment(t *testing.T) {
-	projectID := registerSecretServiceProject(t)
-	project, err := SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := project.Config.Services[0]
-	service.EnvBindings = map[string]string{"DATABASE_URL": "saved-value"}
-	if err := changeProject(projectID, func(p *Project) error { p.Config.Services[0] = service; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	project, err = SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	projectID, service, revision := savedFileFixture(t, "DATABASE_URL", "saved-value")
 	path := filepath.Join(service.RootDir, ".env")
 	original := []byte("DATABASE_URL=old # keep this comment\n")
 	if err := os.WriteFile(path, original, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", project.ConfigRevision, path, func(string, string) bool { return true }); err == nil || updated {
+	if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", revision, path, func(string, string) bool { return true }); err == nil || updated {
 		t.Fatalf("ambiguous inline comment accepted: update=%t err=%v", updated, err)
 	}
 	got, err := os.ReadFile(path)

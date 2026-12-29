@@ -9,20 +9,7 @@ import (
 )
 
 func TestUpdateServiceEnvironmentFileRootedNestedReview(t *testing.T) {
-	projectID := registerSecretServiceProject(t)
-	project, err := SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := project.Config.Services[0]
-	service.EnvBindings = map[string]string{"DATABASE_URL": "saved-value"}
-	if err := changeProject(projectID, func(p *Project) error { p.Config.Services[0] = service; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	project, err = SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	projectID, service, revision := savedFileFixture(t, "DATABASE_URL", "saved-value")
 	dir := filepath.Join(service.RootDir, "nested")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -36,7 +23,7 @@ func TestUpdateServiceEnvironmentFileRootedNestedReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", project.ConfigRevision, path, func(got, key string) bool {
+	updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", revision, path, func(got, key string) bool {
 		return got == path && key == "DATABASE_URL"
 	})
 	if err != nil || !updated {
@@ -173,26 +160,13 @@ func TestReviewedEnvironmentFileRejectsUnsafePathsAndLinks(t *testing.T) {
 }
 
 func TestUpdateServiceEnvironmentFileRejectsOversizedReplacementWithoutWriting(t *testing.T) {
-	projectID := registerSecretServiceProject(t)
-	project, err := SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := project.Config.Services[0]
-	service.EnvBindings = map[string]string{"DATABASE_URL": strings.Repeat("x", 4096)}
-	if err := changeProject(projectID, func(p *Project) error { p.Config.Services[0] = service; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	project, err = SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	projectID, service, revision := savedFileFixture(t, "DATABASE_URL", strings.Repeat("x", 4096))
 	path := filepath.Join(service.RootDir, ".env")
 	original := append([]byte("DATABASE_URL=old\n#"), bytes.Repeat([]byte{'x'}, maxEnvironmentFileSize-len("DATABASE_URL=old\n#"))...)
 	if err := os.WriteFile(path, original, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", project.ConfigRevision, path, func(string, string) bool { return true }); err == nil || updated {
+	if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", revision, path, func(string, string) bool { return true }); err == nil || updated {
 		t.Fatalf("oversized replacement accepted: update=%t err=%v", updated, err)
 	}
 	got, err := os.ReadFile(path)
@@ -202,26 +176,13 @@ func TestUpdateServiceEnvironmentFileRejectsOversizedReplacementWithoutWriting(t
 }
 
 func TestUpdateServiceEnvironmentFileRejectsDirectoryAndBadBasename(t *testing.T) {
-	projectID := registerSecretServiceProject(t)
-	project, err := SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := project.Config.Services[0]
-	service.EnvBindings = map[string]string{"DATABASE_URL": "saved-value"}
-	if err := changeProject(projectID, func(p *Project) error { p.Config.Services[0] = service; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	project, err = SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	projectID, service, revision := savedFileFixture(t, "DATABASE_URL", "saved-value")
 	directory := filepath.Join(service.RootDir, ".env")
 	if err := os.Mkdir(directory, 0700); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{directory, filepath.Join(service.RootDir, "config.txt")} {
-		if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", project.ConfigRevision, path, func(string, string) bool { return true }); err == nil || updated {
+		if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", revision, path, func(string, string) bool { return true }); err == nil || updated {
 			t.Errorf("accepted invalid selected file %q: update=%t err=%v", path, updated, err)
 		}
 	}
@@ -232,20 +193,7 @@ func TestUpdateServiceEnvironmentFileRejectsDirectoryAndBadBasename(t *testing.T
 }
 
 func TestUpdateServiceEnvironmentFileRejectsStaleModeWithoutWrites(t *testing.T) {
-	projectID := registerSecretServiceProject(t)
-	project, err := SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := project.Config.Services[0]
-	service.EnvBindings = map[string]string{"DATABASE_URL": "saved-value"}
-	if err := changeProject(projectID, func(p *Project) error { p.Config.Services[0] = service; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	project, err = SnapshotProject(projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	projectID, service, revision := savedFileFixture(t, "DATABASE_URL", "saved-value")
 	dir := filepath.Join(service.RootDir, "nested")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -255,7 +203,7 @@ func TestUpdateServiceEnvironmentFileRejectsStaleModeWithoutWrites(t *testing.T)
 	if err := os.WriteFile(path, original, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", project.ConfigRevision, path, func(string, string) bool {
+	if updated, err := UpdateServiceEnvironmentFile(projectID, service.ServiceID, "DATABASE_URL", revision, path, func(string, string) bool {
 		if err := os.Chmod(path, 0400); err != nil {
 			return false
 		}

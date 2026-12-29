@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { PickEnvironmentUpdate } from "../../wailsjs/go/main/App";
 import { useLang } from "../i18n";
 
-type Props = { projectID: string; serviceID: string; revision: number; keys: string[]; disabled: boolean };
+ type Props = Readonly<{ projectID: string; serviceID: string; revision: number; keys: readonly string[]; disabled: boolean }>;
 type Result = "success" | "error" | null;
 
 export function EnvironmentFileUpdate({ projectID, serviceID, revision, keys, disabled }: Props) {
@@ -62,7 +62,7 @@ export function EnvironmentFileUpdate({ projectID, serviceID, revision, keys, di
         </select>
       </label>
       <button type="button" className="panel-button" disabled={unavailable || !selectedKey} onClick={update}>{text.button}</button>
-      {result === "success" && <p role="status" className="text-sm text-ok-fg">{text.success}</p>}
+      {result === "success" && <output className="text-sm text-ok-fg">{text.success}</output>}
       {result === "error" && <p role="alert" className="text-sm text-bad-fg">{text.error}</p>}
     </div>
   );

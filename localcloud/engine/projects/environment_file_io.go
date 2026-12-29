@@ -29,7 +29,7 @@ func readReviewedEnvironmentFile(root *os.Root, relative string) (reviewedEnviro
 		dir = next
 	}
 	info, err := root.Lstat(relative)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() > maxEnvironmentFileSize {
+	if err != nil || !isBoundedRegularEnvironmentFile(info) {
 		return reviewedEnvironmentFile{}, errors.New("environment file is not a bounded regular file")
 	}
 	f, err := root.OpenFile(relative, environmentFileReadFlags(), 0)
@@ -38,7 +38,7 @@ func readReviewedEnvironmentFile(root *os.Root, relative string) (reviewedEnviro
 	}
 	defer f.Close()
 	openedInfo, err := f.Stat()
-	if err != nil || !os.SameFile(info, openedInfo) || !openedInfo.Mode().IsRegular() || openedInfo.Size() > maxEnvironmentFileSize {
+	if err != nil || !os.SameFile(info, openedInfo) || !isBoundedRegularEnvironmentFile(openedInfo) {
 		return reviewedEnvironmentFile{}, errors.New("environment file changed during review")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxEnvironmentFileSize+1))
@@ -68,7 +68,7 @@ func replaceReviewedEnvironmentFile(root *os.Root, relative string, before revie
 		return errors.New("environment file directory changed")
 	}
 	current, err := readReviewedEnvironmentFile(root, relative)
-	if err != nil || !os.SameFile(before.info, current.info) || !bytes.Equal(current.data, before.data) || current.mode != before.mode {
+	if err != nil || !matchesReviewedEnvironmentFile(current, before) {
 		return errors.New("environment file changed since review")
 	}
 	var nonce [12]byte
@@ -102,7 +102,7 @@ func replaceReviewedEnvironmentFile(root *os.Root, relative string, before revie
 		return errors.New("cannot close environment file temporary")
 	}
 	latest, err := readReviewedEnvironmentFile(root, relative)
-	if err != nil || !os.SameFile(before.info, latest.info) || !bytes.Equal(latest.data, before.data) || latest.mode != before.mode {
+	if err != nil || !matchesReviewedEnvironmentFile(latest, before) {
 		return errors.New("environment file changed since review")
 	}
 	latestParent, err := root.Lstat(parentPathOrDot(parentPath))
@@ -114,6 +114,14 @@ func replaceReviewedEnvironmentFile(root *os.Root, relative string, before revie
 	}
 	committed = true
 	return nil
+}
+
+func isBoundedRegularEnvironmentFile(info os.FileInfo) bool {
+	return info != nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular() && info.Size() <= maxEnvironmentFileSize
+}
+
+func matchesReviewedEnvironmentFile(current, before reviewedEnvironmentFile) bool {
+	return os.SameFile(before.info, current.info) && bytes.Equal(current.data, before.data) && current.mode == before.mode
 }
 
 func safeEnvironmentRelativePath(path string) bool {
