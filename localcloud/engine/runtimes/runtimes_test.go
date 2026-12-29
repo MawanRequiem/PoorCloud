@@ -25,9 +25,10 @@ func TestCatalogIncludesVerifiedNodeLinuxVersions(t *testing.T) {
 	for _, tc := range []struct {
 		id   string
 		arch string
+		url  string
 	}{
-		{"node-22.17.1-linux-x64", "amd64"},
-		{"node-22.17.1-linux-arm64", "arm64"},
+		{"node-22.17.1-linux-x64", "amd64", "https://nodejs.org/dist/v22.17.1/node-v22.17.1-linux-x64.tar.gz"},
+		{"node-22.17.1-linux-arm64", "arm64", "https://nodejs.org/dist/v22.17.1/node-v22.17.1-linux-arm64.tar.gz"},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			entry, err := LookupCatalog(tc.id)
@@ -36,6 +37,12 @@ func TestCatalogIncludesVerifiedNodeLinuxVersions(t *testing.T) {
 			}
 			if entry.Product != "node" || entry.Version != "22.17.1" || entry.OS != "linux" || entry.Arch != tc.arch {
 				t.Fatalf("unexpected Node entry: %+v", entry)
+			}
+			if entry.URL != tc.url {
+				t.Fatalf("unexpected Node publisher URL: got %q, want %q", entry.URL, tc.url)
+			}
+			if entry.Format != "tar.gz" {
+				t.Fatalf("unexpected Node archive format: got %q, want %q", entry.Format, "tar.gz")
 			}
 			if err := entry.ValidateProbeOutput("v22.17.1"); err != nil {
 				t.Fatalf("publisher runtime probe rejected version: %v", err)
