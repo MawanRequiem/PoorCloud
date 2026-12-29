@@ -39,6 +39,8 @@ wails dev -tags webkit2_41
 
 For a Linux build, run `wails build -tags webkit2_41` from `localcloud`. On Windows, install WebView2, make sure the Go binary directory is on `PATH`, and use `wails dev` or `wails build` without the Linux tag.
 
+On Linux without usable cgroups, install `taskset` and `prlimit` in `/usr/bin` or `/bin` for fallback limits. PoorCloud does not search `PATH` for these tools. CPU affinity and address-space limits are partial substitutes for cgroup quotas.
+
 For a local smoke test, run `node test-note-app/server.js` from the repository root and open [localhost:3000](http://localhost:3000). Stop it with Ctrl+C before using the same port in PoorCloud. This tests the sample server, not the tunnel or Vercel.
 
 ## Connect a local API to Vercel
