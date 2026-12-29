@@ -68,81 +68,8 @@ type SystemCandidate struct {
 	ProbeOutput string `json:"probeOutput"`
 }
 
-// StaticCatalog is the checked-in, immutable catalog of supported runtime distributions.
-// All checksums are verified from publisher release signatures/hashes on 2026-09-13.
-func nodeWindowsEntry(id, version, sha256, verifiedDate string) CatalogEntry {
-	return CatalogEntry{
-		ID:                     id,
-		Product:                "node",
-		Version:                version,
-		OS:                     "windows",
-		Arch:                   "amd64",
-		URL:                    "https://nodejs.org/dist/v" + version + "/node-v" + version + "-win-x64.zip",
-		PermittedRedirectHosts: []string{"nodejs.org"},
-		Format:                 "zip",
-		StripComponents:        1,
-		MaxCompressedBytes:     60 * 1024 * 1024,
-		MaxExtractedBytes:      250 * 1024 * 1024,
-		MaxFileCount:           8000,
-		ExpectedSHA256:         sha256,
-		RelativeExecutable:     "node.exe",
-		RelativePackageExec:    "node_modules/npm/bin/npm-cli.js",
-		ProbeArgv:              []string{"--version"},
-		ExpectedVersionPattern: `^v?` + strings.ReplaceAll(version, ".", `\.`),
-		VerifiedDate:           verifiedDate,
-	}
-}
-
-var StaticCatalog = []CatalogEntry{
-	// --- Node.js v20.18.0 (LTS) ---
-	{
-		ID:                     "node-20.18.0-linux-x64",
-		Product:                "node",
-		Version:                "20.18.0",
-		OS:                     "linux",
-		Arch:                   "amd64",
-		LibcRequirement:        "glibc",
-		URL:                    "https://nodejs.org/dist/v20.18.0/node-v20.18.0-linux-x64.tar.gz",
-		PermittedRedirectHosts: []string{"nodejs.org"},
-		Format:                 "tar.gz",
-		StripComponents:        1,
-		MaxCompressedBytes:     60 * 1024 * 1024,
-		MaxExtractedBytes:      250 * 1024 * 1024,
-		MaxFileCount:           8000,
-		ExpectedSHA256:         "24a5d58a1d4c2903478f4b7c3cfd2eeb5cea2cae3baee11a4dc6a1fed25fec6c",
-		RelativeExecutable:     "bin/node",
-		RelativePackageExec:    "bin/npm",
-		ProbeArgv:              []string{"--version"},
-		ExpectedVersionPattern: `^v?20\.18\.0`,
-		VerifiedDate:           "2026-09-13",
-	},
-	{
-		ID:                     "node-20.18.0-linux-arm64",
-		Product:                "node",
-		Version:                "20.18.0",
-		OS:                     "linux",
-		Arch:                   "arm64",
-		LibcRequirement:        "glibc",
-		URL:                    "https://nodejs.org/dist/v20.18.0/node-v20.18.0-linux-arm64.tar.gz",
-		PermittedRedirectHosts: []string{"nodejs.org"},
-		Format:                 "tar.gz",
-		StripComponents:        1,
-		MaxCompressedBytes:     60 * 1024 * 1024,
-		MaxExtractedBytes:      250 * 1024 * 1024,
-		MaxFileCount:           8000,
-		ExpectedSHA256:         "38bccb35c06ee4edbcd00c77976e3fad1d69d2e57c3c0c363d1700a2a2493278",
-		RelativeExecutable:     "bin/node",
-		RelativePackageExec:    "bin/npm",
-		ProbeArgv:              []string{"--version"},
-		ExpectedVersionPattern: `^v?20\.18\.0`,
-		VerifiedDate:           "2026-09-13",
-	},
-	nodeWindowsEntry("node-20.18.0-windows-x64", "20.18.0", "f5cea43414cc33024bbe5867f208d1c9c915d6a38e92abeee07ed9e563662297", "2026-09-13"),
-
-	// Node.js v22.17.1 (LTS), Windows x64. SHA-256 from the publisher's
-	// https://nodejs.org/dist/v22.17.1/SHASUMS256.txt; installation probes --version.
-	nodeWindowsEntry("node-22.17.1-windows-x64", "22.17.1", "b1fdb5635ba860f6bf71474f2ca882459a582de49b1d869451e3ad188e3943eb", "2026-12-28"),
-
+// StaticCatalog is the checked-in catalog of publisher-verified runtime distributions.
+var StaticCatalog = append(nodeCatalog(), []CatalogEntry{
 	// --- Bun v1.1.29 ---
 	{
 		ID:                     "bun-1.1.29-linux-x64",
@@ -354,7 +281,7 @@ var StaticCatalog = []CatalogEntry{
 		ExpectedVersionPattern: `Python 3\.12\.7`,
 		VerifiedDate:           "2026-09-13",
 	},
-}
+}...)
 
 // LookupCatalog returns the verified catalog entry for a given catalog ID.
 func LookupCatalog(id string) (*CatalogEntry, error) {
