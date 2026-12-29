@@ -139,6 +139,29 @@ var StaticCatalog = []CatalogEntry{
 	},
 	nodeWindowsEntry("node-20.18.0-windows-x64", "20.18.0", "f5cea43414cc33024bbe5867f208d1c9c915d6a38e92abeee07ed9e563662297", "2026-09-13"),
 
+	// Node.js v22.17.1 (LTS), Linux glibc x64 and arm64. SHA-256 from the publisher's
+	// https://nodejs.org/dist/v22.17.1/SHASUMS256.txt; installation probes --version.
+	{
+		ID: "node-22.17.1-linux-x64", Product: "node", Version: "22.17.1", OS: "linux", Arch: "amd64",
+		LibcRequirement:        "glibc",
+		URL:                    "https://nodejs.org/dist/v22.17.1/node-v22.17.1-linux-x64.tar.gz",
+		PermittedRedirectHosts: []string{"nodejs.org"}, Format: "tar.gz", StripComponents: 1,
+		MaxCompressedBytes: 60 * 1024 * 1024, MaxExtractedBytes: 250 * 1024 * 1024, MaxFileCount: 8000,
+		ExpectedSHA256:     "cfb6ac0cf339825fe36efd1f18a79016b02aca19fbfa6c9547c57e27dc09f6ea",
+		RelativeExecutable: "bin/node", RelativePackageExec: "bin/npm", ProbeArgv: []string{"--version"},
+		ExpectedVersionPattern: `^v?22\.17\.1`, VerifiedDate: "2026-12-29",
+	},
+	{
+		ID: "node-22.17.1-linux-arm64", Product: "node", Version: "22.17.1", OS: "linux", Arch: "arm64",
+		LibcRequirement:        "glibc",
+		URL:                    "https://nodejs.org/dist/v22.17.1/node-v22.17.1-linux-arm64.tar.gz",
+		PermittedRedirectHosts: []string{"nodejs.org"}, Format: "tar.gz", StripComponents: 1,
+		MaxCompressedBytes: 60 * 1024 * 1024, MaxExtractedBytes: 250 * 1024 * 1024, MaxFileCount: 8000,
+		ExpectedSHA256:     "f53510706998cf044f634190416f0588e7e1937aecea938768952e0f0ac1f41b",
+		RelativeExecutable: "bin/node", RelativePackageExec: "bin/npm", ProbeArgv: []string{"--version"},
+		ExpectedVersionPattern: `^v?22\.17\.1`, VerifiedDate: "2026-12-29",
+	},
+
 	// Node.js v22.17.1 (LTS), Windows x64. SHA-256 from the publisher's
 	// https://nodejs.org/dist/v22.17.1/SHASUMS256.txt; installation probes --version.
 	nodeWindowsEntry("node-22.17.1-windows-x64", "22.17.1", "b1fdb5635ba860f6bf71474f2ca882459a582de49b1d869451e3ad188e3943eb", "2026-12-28"),

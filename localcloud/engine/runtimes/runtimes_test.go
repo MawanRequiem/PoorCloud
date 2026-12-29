@@ -21,6 +21,28 @@ import (
 	"time"
 )
 
+func TestCatalogIncludesVerifiedNodeLinuxVersions(t *testing.T) {
+	for _, tc := range []struct {
+		id   string
+		arch string
+	}{
+		{"node-22.17.1-linux-x64", "amd64"},
+		{"node-22.17.1-linux-arm64", "arm64"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			entry, err := LookupCatalog(tc.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if entry.Product != "node" || entry.Version != "22.17.1" || entry.OS != "linux" || entry.Arch != tc.arch {
+				t.Fatalf("unexpected Node entry: %+v", entry)
+			}
+			if err := entry.ValidateProbeOutput("v22.17.1"); err != nil {
+				t.Fatalf("publisher runtime probe rejected version: %v", err)
+			}
+		})
+	}
+}
 func TestCatalogIncludesVerifiedNodeWindowsVersion(t *testing.T) {
 	entry, err := LookupCatalog("node-22.17.1-windows-x64")
 	if err != nil {
