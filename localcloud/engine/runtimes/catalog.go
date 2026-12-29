@@ -68,66 +68,8 @@ type SystemCandidate struct {
 	ProbeOutput string `json:"probeOutput"`
 }
 
-// StaticCatalog is the checked-in, immutable catalog of supported runtime distributions.
-// All checksums are verified from publisher release signatures/hashes on 2026-09-13.
-func nodeEntry(id, version, os, arch, url, format, libc, executable, packageExecutable, sha256, verifiedDate string) CatalogEntry {
-	return CatalogEntry{
-		ID:                     id,
-		Product:                "node",
-		Version:                version,
-		OS:                     os,
-		Arch:                   arch,
-		LibcRequirement:        libc,
-		URL:                    url,
-		PermittedRedirectHosts: []string{nodeDistributionHost},
-		Format:                 format,
-		StripComponents:        1,
-		MaxCompressedBytes:     60 * 1024 * 1024,
-		MaxExtractedBytes:      250 * 1024 * 1024,
-		MaxFileCount:           8000,
-		ExpectedSHA256:         sha256,
-		RelativeExecutable:     executable,
-		RelativePackageExec:    packageExecutable,
-		ProbeArgv:              []string{versionProbe},
-		ExpectedVersionPattern: `^v?` + regexp.QuoteMeta(version),
-		VerifiedDate:           verifiedDate,
-	}
-}
-
-func nodeWindowsEntry(id, version, sha256, verifiedDate string) CatalogEntry {
-	return nodeEntry(id, version, "windows", "amd64", "https://"+nodeDistributionHost+"/dist/v"+version+"/node-v"+version+"-win-x64.zip", "zip", "", "node.exe", "node_modules/npm/bin/npm-cli.js", sha256, verifiedDate)
-}
-
-const (
-	nodeDistributionHost = "nodejs.org"
-	archiveTarGz         = "tar.gz"
-	versionProbe         = "--version"
-	nodeLinux22Version   = "22.17.1"
-)
-
-func nodeLinuxEntry(version, arch, sha256, verifiedDate string) CatalogEntry {
-	archSuffix := "arm64"
-	if arch == "amd64" {
-		archSuffix = "x64"
-	}
-	return nodeEntry("node-"+version+"-linux-"+archSuffix, version, "linux", arch, "https://"+nodeDistributionHost+"/dist/v"+version+"/node-v"+version+"-linux-"+archSuffix+"."+archiveTarGz, archiveTarGz, "glibc", "bin/node", "bin/npm", sha256, verifiedDate)
-}
-
-var StaticCatalog = []CatalogEntry{
-	// --- Node.js v20.18.0 (LTS) ---
-	nodeLinuxEntry("20.18.0", "amd64", "24a5d58a1d4c2903478f4b7c3cfd2eeb5cea2cae3baee11a4dc6a1fed25fec6c", "2026-09-13"),
-	nodeLinuxEntry("20.18.0", "arm64", "38bccb35c06ee4edbcd00c77976e3fad1d69d2e57c3c0c363d1700a2a2493278", "2026-09-13"),
-	nodeWindowsEntry("node-20.18.0-windows-x64", "20.18.0", "f5cea43414cc33024bbe5867f208d1c9c915d6a38e92abeee07ed9e563662297", "2026-09-13"),
-
-	// Node.js v22.17.1 (LTS), Linux glibc x64 and arm64. SHA-256 from the publisher's
-	// https://nodejs.org/dist/v22.17.1/SHASUMS256.txt; installation probes --version.
-	nodeLinuxEntry(nodeLinux22Version, "amd64", "cfb6ac0cf339825fe36efd1f18a79016b02aca19fbfa6c9547c57e27dc09f6ea", "2026-12-29"),
-	nodeLinuxEntry(nodeLinux22Version, "arm64", "f53510706998cf044f634190416f0588e7e1937aecea938768952e0f0ac1f41b", "2026-12-29"),
-
-	// Node.js v22.17.1 (LTS), Windows x64. SHA-256 from the publisher's
-	// https://nodejs.org/dist/v22.17.1/SHASUMS256.txt; installation probes --version.
-	nodeWindowsEntry("node-22.17.1-windows-x64", "22.17.1", "b1fdb5635ba860f6bf71474f2ca882459a582de49b1d869451e3ad188e3943eb", "2026-12-28"),
-
+// StaticCatalog is the checked-in catalog of publisher-verified runtime distributions.
+var StaticCatalog = append(nodeCatalog(), []CatalogEntry{
 	// --- Bun v1.1.29 ---
 	{
 		ID:                     "bun-1.1.29-linux-x64",
@@ -339,7 +281,7 @@ var StaticCatalog = []CatalogEntry{
 		ExpectedVersionPattern: `Python 3\.12\.7`,
 		VerifiedDate:           "2026-09-13",
 	},
-}
+}...)
 
 // LookupCatalog returns the verified catalog entry for a given catalog ID.
 func LookupCatalog(id string) (*CatalogEntry, error) {
