@@ -4,7 +4,7 @@ import { ProjectDetail } from './ProjectDetail';
 import { LangProvider } from '../i18n';
 import { core } from '../../wailsjs/go/models';
 import type { ProjectState } from '../types';
-import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, RemoveProject, GetServiceHistoryWindows, BuildService, GetOperation, CancelOperation } from '../../wailsjs/go/main/App';
+import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, RemoveProject, GetServiceHistoryWindows, BuildService, GetOperation, CancelOperation, PrepareGitDeployment, ApplyGitDeployment } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
  RunURLActions:vi.fn(async()=>[{id:'a',status:'unknown',configRevision:1,endpointGeneration:3}]),ReconcileURLAction:vi.fn().mockResolvedValue(undefined),
@@ -14,7 +14,8 @@ vi.mock('../../wailsjs/go/main/App',()=>({
  GetServiceHistoryWindows:vi.fn(async () => core.ServiceHistory.createFrom({fiveMinutes:[{startMS:Date.UTC(2026,0,2),cpu:{coverageMS:1000,mean:125,peak:200},memory:{coverageMS:0,mean:0,peak:0}}],oneHour:[],twentyFourHours:[],sevenDays:[]})),
  GetSystemInfo:vi.fn(async () => ({os:'windows'})),
  LoadConfig:vi.fn(async () => ({environment:{app_mode:'global'}})),
-BuildService:vi.fn().mockResolvedValue({id:'build-1',phase:'queued'}),GetOperation:vi.fn().mockResolvedValue({id:'build-1',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'}),CancelOperation:vi.fn().mockResolvedValue(undefined),
+ BuildService:vi.fn().mockResolvedValue({id:'build-1',phase:'queued'}),GetOperation:vi.fn().mockResolvedValue({id:'build-1',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'}),CancelOperation:vi.fn().mockResolvedValue(undefined),
+ PrepareGitDeployment:vi.fn(),ApplyGitDeployment:vi.fn(),
  UpdateProjectSettings:vi.fn().mockResolvedValue(undefined),RemoveProject:vi.fn(),
  ScanProject:vi.fn().mockResolvedValue({scripts:{dev:'vite'}}),ListConnections:vi.fn().mockResolvedValue([]),
  ListRuntimeCandidates:vi.fn(async()=>[{product:'node',version:'22.0.0',path:'/usr/bin/node',source:'system'}]),
@@ -413,6 +414,18 @@ it('locks settings while a paired application is partially running',()=>{
  fireEvent.click(screen.getByRole('button',{name:'Settings'}));
  expect((screen.getByLabelText('Port') as HTMLInputElement).disabled).toBe(true);
  expect(screen.getByRole('button',{name:'Stop to edit'})).toBeTruthy();
+});
+
+it('shows Indonesian Git deployment controls without calling providers', () => {
+ localStorage.setItem('lc-lang','id');
+ const service = {serviceID:'web',role:'frontend'};
+ render(<View p={{...project,config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+ expect(screen.getByRole('button',{name:'Ambil dan tinjau'})).toBeTruthy();
+ expect(screen.getByLabelText('Remote Git')).toBeTruthy();
+ expect(screen.getByLabelText('Cabang')).toBeTruthy();
+ expect(screen.getByText('Layanan yang akan di-deploy')).toBeTruthy();
+ expect(PrepareGitDeployment).not.toHaveBeenCalled();
+ expect(ApplyGitDeployment).not.toHaveBeenCalled();
 });
 
 

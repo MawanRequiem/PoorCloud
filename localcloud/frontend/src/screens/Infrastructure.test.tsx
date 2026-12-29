@@ -31,6 +31,17 @@ it('localizes Images and storage and Project links headings to Indonesian', asyn
   expect(await screen.findByRole('heading', { name: 'Citra dan penyimpanan' })).toBeTruthy();
   expect(screen.getByRole('heading', { name: 'Tautan proyek' })).toBeTruthy();
 });
+
+it('localizes infrastructure actions to Indonesian', async () => {
+  localStorage.setItem('lc-lang', 'id');
+  render(<LangProvider><Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()} /></LangProvider>);
+  localStorage.removeItem('lc-lang');
+  expect(await screen.findByRole('heading', { name: 'Infrastruktur' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Muat ulang' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Tinjau penarikan' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Tinjau pengiriman' })).toBeTruthy();
+  expect(screen.getByRole('option', { name: 'Pilih proyek' })).toBeTruthy();
+});
 it('disables Compose actions for stacks without ownership', async () => {
   const stack = {id:'project-a',name:'project-a',kind:'compose',daemon:'daemon-a',status:'stopped',linkedProjects:0,owned:false};
   vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[stack],composeAvailable:true}));
