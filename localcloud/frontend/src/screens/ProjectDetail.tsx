@@ -805,18 +805,18 @@ run: hasServicePair ? project.config!.run : {
             {!!project.config?.services?.length && <section className="rounded-xl border border-line bg-surface p-4 space-y-3">
               <h3 className="font-semibold">{text("Deploy from Git", "Deploy dari Git")}</h3>
               <form className="grid gap-2 sm:grid-cols-3" onSubmit={e=>{e.preventDefault();void reviewGit();}}>
-                <fieldset disabled={gitBusy} className="grid gap-1"><legend>Services to deploy</legend>{project.config.services.map(service=><label key={service.serviceID} className="flex items-center gap-2"><input type="checkbox" checked={gitServices.includes(service.serviceID)} onChange={e=>{setGitReview(undefined);setGitServices(old=>e.target.checked?[...old,service.serviceID]:old.filter(id=>id!==service.serviceID));}}/>{service.serviceID}</label>)}</fieldset>
-                <label className="grid gap-1">Remote<input className="panel-input" required disabled={gitBusy} value={gitRemote} onChange={e=>{setGitReview(undefined);setGitRemote(e.target.value);}}/></label>
-                <label className="grid gap-1">Branch<input className="panel-input" required disabled={gitBusy} value={gitBranch} onChange={e=>{setGitReview(undefined);setGitBranch(e.target.value);}}/></label>
-                <button type="submit" className="panel-button" disabled={gitBusy||!gitServices.length}>{gitBusy?'Working…':'Fetch and review'}</button>
+                <fieldset disabled={gitBusy} className="grid gap-1"><legend>{text("Services to deploy", "Layanan yang akan di-deploy")}</legend>{project.config.services.map(service=><label key={service.serviceID} className="flex items-center gap-2"><input type="checkbox" checked={gitServices.includes(service.serviceID)} onChange={e=>{setGitReview(undefined);setGitServices(old=>e.target.checked?[...old,service.serviceID]:old.filter(id=>id!==service.serviceID));}}/>{service.serviceID}</label>)}</fieldset>
+<label className="grid gap-1">{text("Remote", "Remote Git")}<input className="panel-input" required disabled={gitBusy} value={gitRemote} onChange={e=>{setGitReview(undefined);setGitRemote(e.target.value);}}/></label>
+<label className="grid gap-1">{text("Branch", "Cabang")}<input className="panel-input" required disabled={gitBusy} value={gitBranch} onChange={e=>{setGitReview(undefined);setGitBranch(e.target.value);}}/></label>
+<button type="submit" className="panel-button" disabled={gitBusy||!gitServices.length}>{gitBusy?text('Working…','Memproses…'):text('Fetch and review','Ambil dan tinjau')}</button>
               </form>
               {gitReview && <div className="space-y-2 border-t border-line pt-3">
                 <p className="text-muted break-all">{gitReview.root} · {gitReview.branch}</p>
                 <p className="font-mono break-all">{gitReview.current} → {gitReview.incoming}</p>
-                {gitReview.changeSummary && <pre tabIndex={0} aria-label="Incoming file changes" className="max-h-48 overflow-auto rounded border border-line p-2 text-xs">{gitReview.changeSummary}</pre>}
-                {!!gitReview.dependencyInstalls?.length && <p className="text-muted break-words">Dependency installs with lifecycle scripts disabled: {gitReview.dependencyInstalls.join('; ')}.</p>}
+                {gitReview.changeSummary && <textarea readOnly rows={6} wrap="soft" aria-label={text("Incoming file changes", "Perubahan berkas yang masuk")} className="max-h-48 overflow-auto rounded border border-line p-2 font-mono text-xs" value={gitReview.changeSummary} />}
+                {!!gitReview.dependencyInstalls?.length && <p className="text-muted break-words">{text("Dependency installs with lifecycle scripts disabled", "Instalasi dependensi dengan skrip siklus hidup dinonaktifkan")}: {gitReview.dependencyInstalls.join('; ')}.</p>}
                 <p className="text-warn-fg">{text("Update only if Git can fast-forward without changing local work. Shared files can affect other services. Build and restart order:", "Perbarui hanya jika Git bisa melakukan fast-forward tanpa mengubah pekerjaan lokal. Berkas bersama dapat memengaruhi layanan lain. Urutan build dan mulai ulang:")} {gitReview.serviceIDs.join(', ')}.</p>
-                <button type="button" className="panel-button panel-primary" disabled={gitBusy} onClick={()=>void deployGit()}>{gitReview.current===gitReview.incoming?'Deploy checked-out revision':'Approve pull and deploy'}</button>
+                <button type="button" className="panel-button panel-primary" disabled={gitBusy} onClick={()=>void deployGit()}>{gitReview.current===gitReview.incoming?text('Deploy checked-out revision','Deploy revisi yang sedang diperiksa'):text('Approve pull and deploy','Setujui pull dan deploy')}</button>
               </div>}
               {gitMessage&&<p role="status" className="break-words">{gitMessage}</p>}
             </section>}

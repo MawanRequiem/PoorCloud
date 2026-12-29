@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { CancelOperation, DiscardDockerReview, DockerComposeStackAction, GetOperation, PickDockerBuild, ReviewDockerTransfer, ReviewDockerCreate, StartDockerOperation, ListDockerInfrastructure, ReadDockerContainerDetails } from '../../wailsjs/go/main/App';
+import { CancelOperation, DiscardDockerReview, DockerComposeStackAction, DockerContainerAction, DockerResourceAction, GetOperation, PickDockerBuild, ReviewDockerTransfer, ReviewDockerCreate, StartDockerOperation, ListDockerInfrastructure, ReadDockerContainerDetails } from '../../wailsjs/go/main/App';
 import { Infrastructure } from './Infrastructure';
 import { LangProvider } from '../i18n';
 import { main, operations, projects } from '../../wailsjs/go/models';
@@ -31,6 +31,17 @@ it('localizes Images and storage and Project links headings to Indonesian', asyn
   expect(await screen.findByRole('heading', { name: 'Citra dan penyimpanan' })).toBeTruthy();
   expect(screen.getByRole('heading', { name: 'Tautan proyek' })).toBeTruthy();
 });
+
+it('localizes infrastructure actions to Indonesian', async () => {
+  localStorage.setItem('lc-lang', 'id');
+  render(<LangProvider><Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()} /></LangProvider>);
+  localStorage.removeItem('lc-lang');
+  expect(await screen.findByRole('heading', { name: 'Infrastruktur' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Muat ulang' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Tinjau penarikan' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Tinjau pengiriman' })).toBeTruthy();
+  expect(screen.getByRole('option', { name: 'Pilih proyek' })).toBeTruthy();
+});
 it('disables Compose actions for stacks without ownership', async () => {
   const stack = {id:'project-a',name:'project-a',kind:'compose',daemon:'daemon-a',status:'stopped',linkedProjects:0,owned:false};
   vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[stack],composeAvailable:true}));
@@ -44,6 +55,55 @@ it('explains linked stack unavailability with the linked project count', async (
   render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()}/>);
   expect((await screen.findByRole('button',{name:'Start stack'}) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText('Unavailable while linked to 3 projects.')).toBeTruthy();
+});
+it('shows same-name linked consumers by project ID once each', async () => {
+  const container = {id:'shared-container-id',name:'shared-container',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,owned:false};
+  const links = [{daemon:'daemon-a',containerID:container.id,name:container.name}];
+  const managed = [
+    {projectID:'alpha',name:'API',config:{dockerLinks:links}},
+    {projectID:'alpha',name:'API',config:{dockerLinks:links}},
+    {projectID:'beta',name:'API',config:{dockerLinks:links}},
+  ] as unknown as projects.ProjectState[];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/>);
+  const row = await screen.findByRole('row', {name:/shared-container/});
+  expect(within(row).getByText('Shared by: API (alpha), API (beta)')).toBeTruthy();
+  expect(within(row).getAllByText('Shared by: API (alpha), API (beta)')).toHaveLength(1);
+});
+it('shows projects sharing a container only on the matching daemon and disables lifecycle actions', async () => {
+  const container = {id:'shared-container-id',name:'shared-container',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,owned:false};
+  const links = [{daemon:'daemon-a',containerID:container.id,name:container.name}];
+  const managed = [
+    {projectID:'api-project',name:'API',config:{dockerLinks:links}},
+    {projectID:'web-project',name:'Web',config:{dockerLinks:links}},
+    {projectID:'worker-project',name:'Worker',config:{dockerLinks:[{daemon:'daemon-b',containerID:container.id,name:container.name}]}}
+  ] as unknown as projects.ProjectState[];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/>);
+  const row = await screen.findByRole('row', {name:/shared-container/});
+  expect(within(row).getByText('Shared by: API, Web')).toBeTruthy();
+  expect(within(row).queryByText(/Worker/)).toBeNull();
+  expect((within(row).getByRole('button',{name:'Start'}) as HTMLButtonElement).disabled).toBe(true);
+  expect((within(row).getByRole('button',{name:'Stop'}) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('localizes shared consumer attribution to Indonesian for the exact daemon and container ID', async () => {
+  localStorage.setItem('lc-lang', 'id');
+  const container = {id:'shared-container-id',name:'shared-container',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,owned:false};
+  const links = [{daemon:'daemon-a',containerID:container.id,name:container.name}];
+  const managed = [
+    {projectID:'api-project',name:'API',config:{dockerLinks:links}},
+    {projectID:'web-project',name:'Web',config:{dockerLinks:links}},
+    {projectID:'worker-project',name:'Worker',config:{dockerLinks:[{daemon:'daemon-b',containerID:container.id,name:container.name}]}}
+  ] as unknown as projects.ProjectState[];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
+  render(<LangProvider><Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()} /></LangProvider>);
+  localStorage.removeItem('lc-lang');
+  const row = await screen.findByRole('row', {name:/shared-container/});
+  expect(within(row).getByText('Dibagikan oleh: API, Web')).toBeTruthy();
+  expect(within(row).queryByText(/Worker/)).toBeNull();
+  expect((within(row).getByRole('button',{name:'Mulai'}) as HTMLButtonElement).disabled).toBe(true);
+  expect((within(row).getByRole('button',{name:'Hentikan'}) as HTMLButtonElement).disabled).toBe(true);
 });
 
 it('starts and stops the exact reviewed stack on its target daemon', async () => {
@@ -95,6 +155,61 @@ it('reports Compose action failure and refreshes inventory after success', async
 
 const snapshot = {logs:'fixture output',logsTruncated:false,logsUnavailable:false,statsAvailable:true,cpuPercent:12.5,memoryUsageBytes:1048576,memoryLimitBytes:134217728,configuredMemoryBytes:134217728,configuredNanoCPUs:500000000,configuredCPUQuota:0,configuredCPUPeriod:0,ports:[{containerPort:'80/tcp',hostIP:'127.0.0.1',hostPort:'8080'},{containerPort:'90/tcp',hostIP:'',hostPort:''}],mounts:[{type:'volume',source:'fixture-data',destination:'/data',readOnly:true}]};
 
+it('confirms localized image and network removals with exact identity; cancel preserves selection', async () => {
+  localStorage.setItem('lc-lang', 'id');
+  const objects = [
+    {id:'sha256:image-fixture',name:'fixture:local',kind:'image',daemon:'daemon-image',status:'unused',linkedProjects:0,owned:false},
+    {id:'network-fixture-id',name:'fixture-network',kind:'network',daemon:'daemon-network',status:'unused',linkedProjects:0,owned:false},
+  ];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects,composeAvailable:true}));
+  render(<LangProvider><Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()} /></LangProvider>);
+  localStorage.removeItem('lc-lang');
+  fireEvent.click(within(await screen.findByRole('row',{name:/fixture:local/})).getByRole('button',{name:'Hapus'}));
+const imageReview = await screen.findByRole('alertdialog');
+  expect(within(imageReview).getByText(/sha256:image-fixture.*daemon-image/)).toBeTruthy();
+  fireEvent.click(within(imageReview).getByRole('button',{name:'Batal'}));
+  expect(DockerResourceAction).not.toHaveBeenCalled();
+  fireEvent.click(within(await screen.findByRole('row',{name:/fixture-network/})).getByRole('button',{name:'Hapus'}));
+const networkReview = await screen.findByRole('alertdialog');
+  expect(within(networkReview).getByText(/network-fixture-id.*daemon-network/)).toBeTruthy();
+  fireEvent.click(within(networkReview).getByRole('button',{name:'Hapus network'}));
+  await waitFor(()=>expect(DockerResourceAction).toHaveBeenCalledWith(objects[1],'remove'));
+});
+
+it('confirms owned abandoned container cleanup only after exact warning and confirmation', async () => {
+  const container = {id:'abandoned-container-id',name:'abandoned-run',kind:'container',daemon:'daemon-cleanup',status:'running',linkedProjects:0,owned:true};
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()}/>);
+  fireEvent.click(within(await screen.findByRole('row',{name:/abandoned-run/})).getByRole('button',{name:'Clean up abandoned run'}));
+  const review = await screen.findByRole('alertdialog');
+  expect(within(review).getByText('If this container has a matching PoorCloud receipt and no active owner, it will be stopped and removed. Changes inside the container will be lost. Images and volumes are kept.')).toBeTruthy();
+  fireEvent.click(within(review).getByRole('button',{name:/Cancel/i}));
+  expect(DockerContainerAction).not.toHaveBeenCalled();
+  fireEvent.click(within(await screen.findByRole('row',{name:/abandoned-run/})).getByRole('button',{name:'Clean up abandoned run'}));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button',{name:/Clean up abandoned run/i}));
+  await waitFor(()=>expect(DockerContainerAction).toHaveBeenCalledWith(container,'cleanup'));
+});
+
+it('shows localized unavailable logs and read-only logs with quota CPU fallback', async () => {
+  localStorage.setItem('lc-lang', 'id');
+  const object = {id:'container-fixture-id',name:'fixture',kind:'container',daemon:'local-daemon',status:'running',linkedProjects:0,owned:false};
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[object],composeAvailable:true}));
+  render(<LangProvider><Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()} /></LangProvider>);
+  localStorage.removeItem('lc-lang');
+  vi.mocked(ReadDockerContainerDetails).mockResolvedValueOnce(projects.DockerContainerDetails.createFrom({...snapshot,logsUnavailable:true,statsAvailable:false,configuredNanoCPUs:0,configuredCPUQuota:50000,configuredCPUPeriod:100000}));
+  fireEvent.click(await screen.findByRole('button',{name:'Detail: fixture'}));
+  expect(await screen.findByText('Log tidak tersedia')).toBeTruthy();
+  expect(screen.getByText('0.50 inti')).toBeTruthy();
+  expect(screen.queryByRole('textbox',{name:'Log kontainer terbaru'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Tutup detail kontainer'}));
+  vi.mocked(ReadDockerContainerDetails).mockResolvedValueOnce(projects.DockerContainerDetails.createFrom({...snapshot,configuredNanoCPUs:0,configuredCPUQuota:25000,configuredCPUPeriod:100000}));
+  fireEvent.click(screen.getByRole('button',{name:'Detail: fixture'}));
+  const logs = await screen.findByRole('textbox',{name:'Log kontainer terbaru'});
+  expect(logs).toHaveProperty('readOnly',true);
+  expect(logs).toHaveProperty('value','fixture output');
+  expect(screen.getByText('0.25 inti')).toBeTruthy();
+});
+
 it('loads read-only details on demand for the selected external container', async () => {
   const object = {id:'a'.repeat(64),name:'fixture',kind:'container',daemon:'local',status:'running',linkedProjects:1,owned:false};
   vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[object],composeAvailable:true}));
@@ -102,7 +217,9 @@ it('loads read-only details on demand for the selected external container', asyn
   vi.mocked(ReadDockerContainerDetails).mockResolvedValueOnce(projects.DockerContainerDetails.createFrom(snapshot));
   expect(ReadDockerContainerDetails).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole('button',{name:'Details: fixture'}));
-  expect(await screen.findByText('fixture output')).toBeTruthy();
+  const logs = await screen.findByRole('textbox', {name:'Recent container logs'});
+  expect(logs).toHaveProperty('readOnly', true);
+  expect(logs).toHaveProperty('value', 'fixture output');
   expect(screen.getByText('12.5%')).toBeTruthy();
   expect(screen.getByText(/127.0.0.1:8080/)).toBeTruthy();
   expect(screen.getByText('90/tcp (not published)')).toBeTruthy();
