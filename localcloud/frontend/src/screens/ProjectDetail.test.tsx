@@ -428,6 +428,21 @@ it('shows Indonesian Git deployment controls without calling providers', () => {
  expect(ApplyGitDeployment).not.toHaveBeenCalled();
 });
 
+it('reviews incoming Git changes in Indonesian before applying', async () => {
+ localStorage.setItem('lc-lang','id');
+ const service = {serviceID:'web',role:'frontend'};
+ const changeSummary = 'M  src/App.tsx\nA  public/logo.svg';
+ vi.mocked(PrepareGitDeployment).mockResolvedValueOnce({reviewID:'review-1',root:'/fixture',branch:'main',current:'abc123',incoming:'def456',changeSummary,serviceIDs:['web']} as never);
+ render(<View p={{...project,config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Ambil dan tinjau'}));
+ await waitFor(()=>expect(PrepareGitDeployment).toHaveBeenCalledWith('p1',['web'],'main','origin',project.configRevision));
+ const summary = await screen.findByRole('textbox',{name:'Perubahan berkas yang masuk'});
+ expect((summary as HTMLTextAreaElement).value).toBe(changeSummary);
+ expect((summary as HTMLTextAreaElement).readOnly).toBe(true);
+ expect(screen.getByRole('button',{name:'Setujui pull dan deploy'})).toBeTruthy();
+ expect(ApplyGitDeployment).not.toHaveBeenCalled();
+});
+
 
 it('retries only the failed frontend in a partial application',async()=>{
  const services=[{serviceID:'backend',role:'backend',status:'running',health:'healthy',port:8080,runID:'be-run'},{serviceID:'frontend',role:'frontend',status:'failed',health:'unhealthy',port:5173,runID:'fe-run'}];
