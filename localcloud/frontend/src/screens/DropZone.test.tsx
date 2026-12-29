@@ -16,13 +16,25 @@ vi.mock('../../wailsjs/runtime/runtime', () => ({
   OnFileDropOff: vi.fn(),
 }));
 
-const renderDropZone = (onScanned = vi.fn()) => {
-  localStorage.setItem('lc-lang', 'en');
+const renderDropZone = (onScanned = vi.fn(), locale = 'en') => {
+  localStorage.setItem('lc-lang', locale);
   return { onScanned, ...render(<LangProvider><DropZone onScanned={onScanned} /></LangProvider>) };
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+it('submits project path using the Indonesian accessible label', async () => {
+  const previousLocale = localStorage.getItem('lc-lang');
+  renderDropZone(vi.fn(), 'id');
+  const pathInput = screen.getByLabelText('Lokasi folder proyek');
+  fireEvent.change(pathInput, { target: { value: '/work/app' } });
+  fireEvent.submit(pathInput.closest('form')!);
+  await waitFor(() => expect(ScanProject).toHaveBeenCalledTimes(1));
+  expect(ScanProject).toHaveBeenCalledWith('/work/app');
+  if (previousLocale === null) localStorage.removeItem('lc-lang');
+  else localStorage.setItem('lc-lang', previousLocale);
 });
 
 it('submits trimmed path exactly once', async () => {
