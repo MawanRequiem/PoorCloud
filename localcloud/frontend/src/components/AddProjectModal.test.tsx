@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CloneApplication, LoadConfig, ListRuntimeCandidates, ListRuntimeCatalog, PickImportService, SaveApplication, SaveComposeImport, ScanApplication, StartApplication } from '../../wailsjs/go/main/App';
+import { CloneApplication, LoadConfig, ListConnections, ListRuntimeCandidates, ListRuntimeCatalog, PickImportService, SaveApplication, SaveComposeImport, ScanApplication, StartApplication } from '../../wailsjs/go/main/App';
 import { LangProvider } from '../i18n';
 import { core, runtimes, scanner } from '../../wailsjs/go/models';
 import { AddProjectModal } from './AddProjectModal';
@@ -31,6 +31,7 @@ vi.mock('../../wailsjs/go/main/App', () => ({
     {catalogEntry:{id:'node-not-installed',product:'node',version:'22.0.0'},available:true,installed:false},
   ]),
   SaveApplication: vi.fn(async () => 'p'),
+  ListConnections: vi.fn(async () => [core.ProviderConnection.createFrom({provider:'vercel',connectionID:'vercel-1',displayName:'Production Vercel'})]),
   StartApplication: vi.fn(),
 }));
 
@@ -164,4 +165,97 @@ it('reviews custom build and production argv before launching', async () => {
     fireEvent.click(screen.getByRole('button',{name:'Build and start locally'}));
     await waitFor(()=>expect(StartApplication).toHaveBeenCalledWith('p'));
     expect(SaveApplication).toHaveBeenCalledWith('/workspace',expect.objectContaining({services:[expect.objectContaining({previewKind:'command',buildCommand:expect.objectContaining({executable:'compiler',args:['--out','path with spaces']}),previewCommand:expect.objectContaining({executable:'server'}),devCommand:undefined})]}));
+});
+
+it('saves edited service resources and port after reviewing native configuration', async () => {
+  render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
+  fireEvent.click(screen.getByRole('button',{name:'Browse folders'}));
+  await screen.findByText('API');
+  fireEvent.change(screen.getByLabelText('CPU cores'),{target:{value:'6'}});
+  fireEvent.change(screen.getByLabelText('RAM (MB)'),{target:{value:'4096'}});
+  fireEvent.change(screen.getByLabelText('Port'),{target:{value:'9090'}});
+  fireEvent.click(screen.getByRole('button',{name:'Review settings'}));
+  expect(screen.getByText('1 services · 6 CPU · 4096 MB RAM')).toBeTruthy();
+  expect(screen.getByText(/api: node-package dev/)).toBeTruthy();
+  expect(SaveApplication).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Save only'}));
+  await waitFor(()=>expect(SaveApplication).toHaveBeenCalledWith('/workspace',expect.objectContaining({services:[expect.objectContaining({serviceID:'api',port:9090,cpuCores:6,memoryMB:4096})]})));
+  expect(StartApplication).not.toHaveBeenCalled();
+});
+
+it('reviews Compose resource edits and preserves explicit mount permissions on save', async () => {
+  render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
+  fireEvent.click(screen.getByRole('button',{name:'Import Docker Compose'}));
+  fireEvent.change(await screen.findByLabelText('Compose service'),{target:{value:'web'}});
+  fireEvent.change(screen.getByLabelText('CPU cores'),{target:{value:'2.5'}});
+  fireEvent.change(screen.getByLabelText('RAM (MB)'),{target:{value:'1536'}});
+  fireEvent.change(screen.getByLabelText('Folders or files the container can change (one per line)'),{target:{value:'uploads'}});
+  fireEvent.click(screen.getByRole('button',{name:'Review settings'}));
+  expect(await screen.findByText(/127\.0\.0\.1:8080 · 2.5 CPU · 1536 MB RAM/)).toBeTruthy();
+  expect(screen.getByText('Host path /workspace/config to /config (read-only)')).toBeTruthy();
+  expect(screen.getByText('Host path /workspace/uploads to /uploads (read/write)')).toBeTruthy();
+  expect(SaveComposeImport).not.toHaveBeenCalled();
+  expect(StartApplication).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Save only'}));
+  await waitFor(()=>expect(SaveComposeImport).toHaveBeenCalledWith('/workspace/compose.yaml',[expect.objectContaining({cpuCores:2.5,memoryMB:1536,docker:expect.objectContaining({writableMountSubpaths:['uploads']})})]));
+  expect(StartApplication).not.toHaveBeenCalled();
+});
+
+it('includes loaded Vercel link details in review and writes only after Save', async () => {
+  vi.mocked(ScanApplication).mockResolvedValueOnce(scanner.ApplicationScanResult.createFrom({name:'Backend',rootDir:'/workspace',services:[scanner.ServiceCandidate.createFrom({serviceID:'api',rootDir:'/workspace',role:'backend',runtime:'node',port:8080,recipe:{id:'node-package',devScript:'dev'},devCommand:{executable:'npm',args:['run','dev']}})]}));
+  render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
+  fireEvent.click(screen.getByRole('button',{name:'Browse folders'}));
+  await screen.findByText('Backend');
+  fireEvent.click(screen.getByText('Link existing Vercel frontend'));
+  const connection = await screen.findByLabelText('Vercel connection');
+  expect(await screen.findByRole('option',{name:'Production Vercel'})).toBeTruthy();
+  expect((screen.getByRole('option',{name:'Production Vercel'}) as HTMLOptionElement).value).toBe('vercel-1');
+  fireEvent.change(connection,{target:{value:'vercel-1'}});
+  fireEvent.change(screen.getByLabelText('Vercel project ID'),{target:{value:'prj_fixture'}});
+  fireEvent.change(screen.getByLabelText('Team ID (optional)'),{target:{value:'team_fixture'}});
+  fireEvent.change(screen.getByLabelText('Preview environment key'),{target:{value:'API_ORIGIN'}});
+  fireEvent.click(screen.getByRole('button',{name:'Review settings'}));
+  expect(screen.getByText(/Vercel preview project prj_fixture separately/)).toBeTruthy();
+  expect(SaveApplication).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Save only'}));
+  await waitFor(()=>expect(SaveApplication).toHaveBeenCalledWith('/workspace',expect.objectContaining({frontend:expect.objectContaining({connectionID:'vercel-1',projectID:'prj_fixture',teamID:'team_fixture',envKey:'API_ORIGIN'})})));
+  expect(StartApplication).not.toHaveBeenCalled();
+});
+
+it('refuses importing the same service folder twice', async () => {
+  vi.mocked(PickImportService).mockResolvedValueOnce(scanner.ApplicationScanResult.createFrom({name:'API again',rootDir:'/workspace',services:[scanner.ServiceCandidate.createFrom({serviceID:'api',rootDir:'/workspace',role:'backend',runtime:'node',port:8080})]}));
+  render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
+  fireEvent.click(screen.getByRole('button',{name:'Browse folders'}));
+  await screen.findByText('API');
+  fireEvent.click(screen.getByRole('button',{name:'Add another service folder'}));
+  expect((await screen.findByRole('alert')).textContent).toContain('Choose a different service folder.');
+  expect(SaveApplication).not.toHaveBeenCalled();
+});
+
+it('summarizes a frontend/backend pair with separated service roles and ports', async () => {
+  vi.mocked(PickImportService).mockResolvedValueOnce(scanner.ApplicationScanResult.createFrom({name:'Frontend',rootDir:'/frontend',services:[scanner.ServiceCandidate.createFrom({serviceID:'frontend',rootDir:'/frontend',role:'frontend',runtime:'node',port:8080,recipe:{id:'node-package',devScript:'dev'},devCommand:{executable:'npm',args:['run','dev']}})]}));
+  render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
+  fireEvent.click(screen.getByRole('button',{name:'Browse folders'}));
+  await screen.findByText('API');
+  fireEvent.click(screen.getByRole('button',{name:'Add another service folder'}));
+  await screen.findByRole('group',{name:'frontend'});
+  fireEvent.click(screen.getByRole('button',{name:'Review settings'}));
+  expect(screen.getByText('2 services · 6 CPU · 4096 MB RAM')).toBeTruthy();
+  expect(screen.getByText('frontend: node-package dev')).toBeTruthy();
+  expect(screen.getByText('backend: node-package dev')).toBeTruthy();
+  expect(SaveApplication).not.toHaveBeenCalled();
+});
+
+it('scans backend in Indonesian and exposes existing Vercel linking without submitting', async () => {
+  localStorage.setItem('lc-lang', 'id');
+  render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
+  fireEvent.change(screen.getByLabelText('Folder proyek'), {target:{value:'/workspace'}});
+  fireEvent.click(screen.getByRole('button', {name:'Pindai folder'}));
+  expect(await screen.findByText('API')).toBeTruthy();
+  expect(screen.getByText('Hubungkan frontend Vercel yang sudah ada')).toBeTruthy();
+  fireEvent.click(screen.getByText('Hubungkan frontend Vercel yang sudah ada'));
+  expect(screen.getByText('Koneksi Vercel')).toBeTruthy();
+  expect(await screen.findByRole('option', {name:'Production Vercel'})).toBeTruthy();
+  expect(SaveApplication).not.toHaveBeenCalled();
+  expect(StartApplication).not.toHaveBeenCalled();
 });

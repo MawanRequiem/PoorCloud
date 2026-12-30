@@ -4,7 +4,7 @@ import { motion } from "framer-motion";
 import { Globe, ArrowRight, Check, AlertTriangle, ExternalLink, X, RefreshCw, Unlink } from "lucide-react";
 import type { ProjectState } from "../types";
 import type { core, projects, vercel } from "../../wailsjs/go/models";
-import { useT } from "../i18n";
+import { useLang } from "../i18n";
 import {
   ConnectFrontend,
   DisconnectFrontend,
@@ -25,19 +25,38 @@ interface FrontendConnectionProps {
   onUpdated: () => void;
 }
 
+const isBackendAvailable = (
+  endpointMode: string | undefined,
+  backendURL: string,
+  healthStatus: string,
+  tunnelStatus: string,
+  publishingStatus: string,
+) => endpointMode !== "local" && (endpointMode === "external" || (
+  healthStatus === "healthy" && tunnelStatus === "CONNECTED" && publishingStatus === "connected"
+)) && !!backendURL;
+
+const matchesFrontendConfig = (
+  saved: projects.FrontendConfig | undefined,
+  config: projects.FrontendConfig,
+) => !!saved && Object.entries(config).every(([key, value]) => {
+  const current = saved[key as keyof projects.FrontendConfig];
+  return value === current || (current === undefined && (value === "" || value === false || value === "browser"));
+});
+
 export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
   project,
   onClose,
   onUpdated,
 }) => {
-  const t = useT();
+  const { lang, t } = useLang();
+  const text = (en: string, id: string) => lang === "id" ? id : en;
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(dialogRef,onClose);
   const existing = project.config?.frontend;
   const canResume = !!project.deployment?.deploymentID && ["syncing", "unknown"].includes(project.deployment?.status || "");
   const endpointMode = project.config?.backendEndpoint?.mode;
   const backendURL = endpointMode === "external" ? project.config?.backendEndpoint?.endpointURL || "" : project.backendEndpointURL || project.tunnelURL;
-  const endpointReady = endpointMode !== "local" && (endpointMode === "external" ? !!backendURL : project.healthStatus === "healthy" && project.tunnelStatus === "CONNECTED" && project.publishingStatus === "connected" && !!backendURL);
+  const endpointReady = isBackendAvailable(endpointMode, backendURL, project.healthStatus, project.tunnelStatus, project.publishingStatus);
 
 
   const [vercelConnections, setVercelConnections] = useState<core.ProviderConnection[]>([]);
@@ -104,7 +123,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
       if (data.status === "unknown") {
         setOutcomeUnknown(true);
         setPreparation(null);
-        setError(data.error || "Deployment outcome is unknown. Reconcile before any retry.");
+        setError(data.error || text("Deployment outcome is unknown. Reconcile before any retry.", "Hasil penerapan tidak diketahui. Rekonsiliasi sebelum mencoba lagi."));
         setLoading(false);
         onUpdated();
       } else if (data.status === "deployed" || data.readyState === "READY") {
@@ -116,7 +135,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
         setLoading(false);
         onUpdated();
       } else if (data.status === "failed" || data.readyState === "ERROR" || data.readyState === "CANCELED") {
-        setError(data.error || `Deployment failed with status: ${data.readyState || data.status}`);
+        setError(data.error || `${text("Deployment failed with status", "Penerapan gagal dengan status")}: ${data.readyState || data.status}`);
         setLoading(false);
         onUpdated();
       } else if (data.status === "syncing" || data.readyState === "BUILDING" || data.readyState === "QUEUED") {
@@ -151,22 +170,22 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
     invalidateReview();
     const generation = reviewGeneration.current;
     if (!projectID.trim() || !envKey.trim() || !selectedConnectionID) {
-      setError("Vercel connection, project ID, and environment variable are required.");
+      setError(text("Vercel connection, project ID, and environment variable are required.", "Koneksi Vercel, ID proyek, dan variabel lingkungan wajib diisi."));
       return;
     }
     if (!endpointReady) {
-      setError("Select a healthy public tunnel or external HTTPS backend before review.");
+      setError(text("Select a healthy public tunnel or external HTTPS backend before review.", "Pilih tunnel publik yang sehat atau backend HTTPS eksternal sebelum meninjau."));
       return;
     }
     if (target === "preview" && !branch.trim()) {
-      setError("Choose the Git branch to deploy this preview.");
+      setError(text("Choose the Git branch to deploy this preview.", "Pilih branch Git untuk menerapkan preview ini."));
       return;
     }
     setLoading(true);
     try {
       let connectionID = selectedConnectionID;
       if (connectionID === "__new__") {
-        if (!token.trim()) throw new Error("Vercel API Token is required to configure a new connection.");
+        if (!token.trim()) throw new Error(text("Vercel API Token is required to configure a new connection.", "Token API Vercel wajib diisi untuk mengonfigurasi koneksi baru."));
         const connection = await ConnectProvider("vercel", token.trim(), "secure");
         connectionID = connection.connectionID;
         setSelectedConnectionID(connectionID);
@@ -177,18 +196,14 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
         target, branch: target === "preview" ? branch.trim() : "", envKey: envKey.trim(),
         requestMode, origin: "", autoSync,
       };
-      const matchesFrontendConfig = (saved: typeof existing) => !!saved && Object.entries(frontendCfg).every(([key, value]) => {
-        const current = saved[key as keyof typeof saved];
-        return value === current || (current === undefined && (value === "" || value === false || value === "browser"));
-      });
-      const sameLink = matchesFrontendConfig(existing);
+      const sameLink = matchesFrontendConfig(existing, frontendCfg as projects.FrontendConfig);
       let reviewProject = project;
       if (!sameLink) {
         await ConnectFrontend(project.projectID, frontendCfg as projects.FrontendConfig);
         reviewProject = await GetProject(project.projectID) as ProjectState;
-        const saved = reviewProject.config?.frontend;
-        if (!matchesFrontendConfig(saved)) {
-          throw new Error("Frontend configuration changed during review. Review the current configuration again.");
+      const saved = reviewProject.config?.frontend;
+      if (!matchesFrontendConfig(saved, frontendCfg as projects.FrontendConfig)) {
+          throw new Error(text("Frontend configuration changed during review. Review the current configuration again.", "Konfigurasi frontend berubah selama peninjauan. Tinjau kembali konfigurasi saat ini."));
         }
       }
       const staticDelivery = reviewProject.config?.vercelDelivery?.deliveryMode === "static";
@@ -250,20 +265,20 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
   const handleSaveAndDeploy = async () => {
     setError(null);
     if (!projectID.trim()) {
-      setError("Vercel Project ID is required");
+      setError(text("Vercel Project ID is required", "ID proyek Vercel wajib diisi"));
       return;
     }
     if (!envKey.trim()) {
-      setError("Environment variable key is required");
+      setError(text("Environment variable key is required", "Kunci variabel lingkungan wajib diisi"));
       return;
     }
     if (!endpointReady && !canResume) {
-      setError("Select a public tunnel or external HTTPS backend. A local-only backend cannot be used by Vercel.");
+      setError(text("Select a public tunnel or external HTTPS backend. A local-only backend cannot be used by Vercel.", "Pilih tunnel publik atau backend HTTPS eksternal. Backend lokal saja tidak dapat digunakan oleh Vercel."));
       return;
     }
 
     if (!canResume && target === "preview" && !branch.trim()) {
-      setError("Choose the Git branch to deploy this preview.");
+      setError(text("Choose the Git branch to deploy this preview.", "Pilih branch Git untuk menerapkan preview ini."));
       return;
     }
 
@@ -272,7 +287,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
       let connectionID = selectedConnectionID;
       if (selectedConnectionID === "__new__") {
         if (!token.trim()) {
-          setError("Vercel API Token is required to configure a new connection.");
+          setError(text("Vercel API Token is required to configure a new connection.", "Token API Vercel wajib diisi untuk mengonfigurasi koneksi baru."));
           setLoading(false);
           return;
         }
@@ -283,7 +298,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
       }
 
       if (!connectionID) {
-        setError("Please select or create a valid Vercel connection.");
+        setError(text("Please select or create a valid Vercel connection.", "Pilih atau buat koneksi Vercel yang valid."));
         setLoading(false);
         return;
       }
@@ -300,10 +315,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
         autoSync,
       };
 
-      const sameLink = !!existing && Object.entries(frontendCfg).every(([key, value]) => {
-        const saved = existing[key as keyof typeof existing];
-        return value === saved || (saved === undefined && (value === "" || value === false || value === "browser"));
-      });
+      const sameLink = matchesFrontendConfig(existing, frontendCfg as projects.FrontendConfig);
       if (!sameLink) {
         await ConnectFrontend(project.projectID, frontendCfg as projects.FrontendConfig);
         onUpdated();
@@ -341,7 +353,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
   };
 
   const handleDisconnect = async () => {
-    if (!confirm("Are you sure you want to disconnect this Vercel frontend?")) return;
+    if (!confirm(text("Are you sure you want to disconnect this Vercel frontend?", "Yakin ingin memutuskan koneksi frontend Vercel ini?"))) return;
     setLoading(true);
     try {
       await DisconnectFrontend(project.projectID);
@@ -357,7 +369,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <motion.div
-        ref={dialogRef} role="dialog" aria-modal="true" aria-label="Connect Vercel frontend"
+        ref={dialogRef} role="dialog" aria-modal="true" aria-label={text("Connect Vercel frontend", "Hubungkan frontend Vercel")}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.14 }}
@@ -370,9 +382,9 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
               <Globe className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-xl font-semibold tracking-tight text-fg">Vercel frontend</h2>
+              <h2 className="text-xl font-semibold tracking-tight text-fg">{text("Vercel frontend", "Frontend Vercel")}</h2>
               <p className="text-[13px] text-muted">
-                Link {project.name} to a deployed Vercel application
+                {text(`Link ${project.name} to a deployed Vercel application`, `Hubungkan ${project.name} ke aplikasi Vercel yang sudah diterapkan`)}
               </p>
             </div>
           </div>
@@ -388,15 +400,15 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
         {/* Notice on Endpoint */}
         <div className="mt-4 rounded-xl border border-line bg-bg/50 p-3 text-xs">
           <div className="space-y-1">
-            <span className="text-muted">Backend URL</span>
+            <span className="text-muted">{text("Backend URL", "URL backend")}</span>
             <span className="block font-mono text-[13px] text-fg">
-              {backendURL || "No public backend endpoint selected"}
+              {backendURL || text("No public backend endpoint selected", "Belum ada endpoint backend publik yang dipilih")}
             </span>
           </div>
           {project.config?.publishing.mode === "temporary" && (
             <p className="mt-2 flex items-center gap-1 text-xs text-warn-fg">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              Quick Tunnel URLs change on restart. Test with Preview first.
+              {text("Quick Tunnel URLs change on restart. Test with Preview first.", "URL Quick Tunnel berubah saat dimulai ulang. Uji dengan Preview terlebih dahulu.")}
             </p>
           )}
         </div>
@@ -411,7 +423,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
         <div className="mt-4 space-y-4 text-[13px]">
           <div>
             <label htmlFor="vercel-selectedConnectionID" className="block text-xs font-medium text-muted">
-              Vercel Connection <span className="text-bad-fg">*</span>
+              {text("Vercel Connection", "Koneksi Vercel")} <span className="text-bad-fg">*</span>
             </label>
             <select id="vercel-selectedConnectionID"
               value={selectedConnectionID}
@@ -423,24 +435,24 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                   {c.displayName ? `${c.displayName} (${c.connectionID})` : c.connectionID}
                 </option>
               ))}
-              <option value="__new__">+ Add new Vercel token...</option>
+              <option value="__new__">{text("+ Add new Vercel token...", "+ Tambahkan token Vercel baru...")}</option>
             </select>
           </div>
 
           {selectedConnectionID === "__new__" && (
             <div>
               <label htmlFor="vercel-token" className="block text-xs font-medium text-muted">
-                Vercel API Token <span className="text-bad-fg">*</span>
+                {text("Vercel API Token", "Token API Vercel")} <span className="text-bad-fg">*</span>
               </label>
               <input id="vercel-token"
                 type="password"
-                placeholder="Enter Vercel Access Token"
+                placeholder={text("Enter Vercel Access Token", "Masukkan token akses Vercel")}
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               />
               <p className="mt-1 text-xs text-muted">
-                Token will be securely stored in your OS keyring.
+                {text("Token will be securely stored in your OS keyring.", "Token akan disimpan dengan aman di keyring sistem operasi.")}
               </p>
             </div>
           )}
@@ -448,7 +460,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="vercel-projectID" className="block text-xs font-medium text-muted">
-                Vercel Project ID <span className="text-bad-fg">*</span>
+                {text("Vercel Project ID", "Proyek Vercel")} <span className="text-bad-fg">*</span>
               </label>
               <input id="vercel-projectID"
                 type="text"
@@ -460,7 +472,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
             </div>
             <div>
               <label htmlFor="vercel-teamID" className="block text-xs font-medium text-muted">
-                Team ID (Optional)
+                {text("Team ID (Optional)", "ID tim (opsional)")}
               </label>
               <input id="vercel-teamID"
                 type="text"
@@ -474,7 +486,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
 
           {/* Request Mode */}
           <div>
-            <p id="request-mode" className="text-xs font-medium text-muted">Request origin</p>
+            <p id="request-mode" className="text-xs font-medium text-muted">{text("Request origin", "Asal permintaan")}</p>
             <div role="group" aria-labelledby="request-mode" className="mt-1.5 grid gap-2 sm:grid-cols-2">
               <button
                 type="button"
@@ -486,8 +498,8 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                     : "border-line bg-bg text-muted hover:border-line-strong"
                 }`}
               >
-                <div>Browser (Client)</div>
-                <div className="text-xs text-muted">e.g. Next.js Client, Vite, SPA</div>
+                <div>{text("Browser (Client)", "Browser (klien)")}</div>
+                <div className="text-xs text-muted">{text("e.g. Next.js Client, Vite, SPA", "misalnya Next.js Client, Vite, SPA")}</div>
               </button>
               <button
                 type="button"
@@ -499,8 +511,8 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                     : "border-line bg-bg text-muted hover:border-line-strong"
                 }`}
               >
-                <div>Server Route / Function</div>
-                <div className="text-xs text-muted">e.g. SSR, API route</div>
+                <div>{text("Server Route / Function", "Rute / fungsi server")}</div>
+                <div className="text-xs text-muted">{text("e.g. SSR, API route", "misalnya SSR, rute API")}</div>
               </button>
             </div>
           </div>
@@ -508,11 +520,11 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="vercel-target" className="block text-xs font-medium text-muted">
-                Target Environment
+                {text("Target Environment", "Lingkungan target")}
               </label>
               <select id="vercel-target"
                 value={target}
-                aria-label="Target Environment"
+                aria-label={text("Target Environment", "Lingkungan target")}
                 onChange={(e) => {
                   const next = e.target.value;
                   if (next !== "preview" && next !== "production") return;
@@ -522,13 +534,13 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                 }}
                 className="mt-1.5 h-10 min-w-0 w-full rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none"
               >
-                <option value="preview">Preview (Recommended)</option>
-                <option value="production">Production</option>
+                <option value="preview">{text("Preview (Recommended)", "Preview (disarankan)")}</option>
+                <option value="production">{text("Production", "Produksi")}</option>
               </select>
             </div>
             <div>
               <label htmlFor="vercel-envKey" className="block text-xs font-medium text-muted">
-                Environment Variable Name
+                {text("Environment Variable Name", "Nama variabel lingkungan")}
               </label>
               <input id="vercel-envKey"
                 type="text"
@@ -542,12 +554,12 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
           {target === "preview" && (
             <div>
               <label htmlFor="vercel-branch" className="block text-xs font-medium text-muted">
-                Preview Git Branch (Required)
+                {text("Preview Git Branch (Required)", "Branch Git Preview (wajib)")}
               </label>
               <input id="vercel-branch"
                 type="text"
                 placeholder="feature/my-preview"
-                aria-label="Preview Git branch"
+                aria-label={text("Preview Git branch", "Branch Git Preview")}
                 required
                 value={branch}
                 onChange={(e) => { setBranch(e.target.value); invalidateReview(); }}
@@ -576,25 +588,25 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
 
         {/* Progress & Result */}
         {preparation && (
-          <section aria-label="Deployment review" className="mt-4 space-y-3 rounded-xl border border-line bg-bg/50 p-3 text-[13px]">
-            <h3 className="font-semibold text-fg">Review Vercel deployment</h3>
+          <section aria-label={text("Deployment review", "Tinjauan penerapan")} className="mt-4 space-y-3 rounded-xl border border-line bg-bg/50 p-3 text-[13px]">
+            <h3 className="font-semibold text-fg">{text("Review Vercel deployment", "Tinjau penerapan Vercel")}</h3>
             <dl className="grid gap-2 sm:grid-cols-2">
-              <div><dt className="text-muted">Vercel project</dt><dd>{preparation.providerProjectName} ({preparation.providerProjectId})</dd></div>
-              <div><dt className="text-muted">Target</dt><dd>{preparation.target}{preparation.target === "preview" ? ` · ${preparation.branch}` : " · linked production branch"}</dd></div>
-              <div><dt className="text-muted">Git source</dt><dd>{preparation.gitSourceSummary || "Static artifact"}</dd></div>
-              <div><dt className="text-muted">Backend endpoint</dt><dd className="break-all font-mono">{preparation.publicEndpoint}</dd></div>
-              {preparation.deliveryMode === "static" && <div><dt className="text-muted">Static artifact</dt><dd>{preparation.fileCount} files · {preparation.totalBytes} bytes</dd>{preparation.artifactID && <dd className="font-mono">ID: {preparation.artifactID}</dd>}</div>}
-              {preparation.envChanges?.map((change, index) => <div key={`${change.key}-${index}`}><dt className="text-muted">Environment change</dt><dd>{change.key}: {change.action} · {change.target}{change.gitBranch ? ` · ${change.gitBranch}` : ""}</dd></div>)}
+              <div><dt className="text-muted">{text("Vercel project", "Proyek Vercel")}</dt><dd>{preparation.providerProjectName} ({preparation.providerProjectId})</dd></div>
+              <div><dt className="text-muted">{"Target"}</dt><dd>{preparation.target}{preparation.target === "preview" ? ` · ${preparation.branch}` : ` · ${text("linked production branch", "branch produksi tertaut")}`}</dd></div>
+              <div><dt className="text-muted">{text("Git source", "Sumber Git")}</dt><dd>{preparation.gitSourceSummary || text("Static artifact", "Artefak statis")}</dd></div>
+              <div><dt className="text-muted">{text("Backend endpoint", "Endpoint backend")}</dt><dd className="break-all font-mono">{preparation.publicEndpoint}</dd></div>
+              {preparation.deliveryMode === "static" && <div><dt className="text-muted">{text("Static artifact", "Artefak statis")}</dt><dd>{preparation.fileCount} {text("files", "file")} · {preparation.totalBytes} {text("bytes", "byte")}</dd>{preparation.artifactID && <dd className="font-mono">ID: {preparation.artifactID}</dd>}</div>}
+              {preparation.envChanges?.map((change, index) => <div key={`${change.key}-${index}`}><dt className="text-muted">{text("Environment change", "Perubahan lingkungan")}</dt><dd>{change.key}: {change.action} · {change.target}{change.gitBranch ? ` · ${change.gitBranch}` : ""}</dd></div>)}
               {preparation.incompatibilities?.map((item) => <div key={item} className="text-bad-fg">{item}</div>)}
             </dl>
             <div className="flex gap-2">
-              <button disabled={loading || !!preparation.incompatibilities?.length} onClick={handleApproveDeployment} className="h-10 rounded-lg bg-accent px-4 font-bold text-on-accent disabled:opacity-50">Approve and deploy</button>
-              <button disabled={loading} onClick={() => setPreparation(null)} className="h-10 rounded-lg border border-line px-4 text-muted">Cancel review</button>
+              <button disabled={loading || !!preparation.incompatibilities?.length} onClick={handleApproveDeployment} className="h-10 rounded-lg bg-accent px-4 font-bold text-on-accent disabled:opacity-50">{text("Approve and deploy", "Setujui dan terapkan")}</button>
+              <button disabled={loading} onClick={() => setPreparation(null)} className="h-10 rounded-lg border border-line px-4 text-muted">{text("Cancel review", "Batalkan tinjauan")}</button>
             </div>
           </section>
         )}
 
-        {outcomeUnknown && <button disabled={loading} onClick={handleReconcile} className="mt-3 h-10 rounded-lg border border-line px-4 text-fg">Reconcile deployment status</button>}
+        {outcomeUnknown && <button disabled={loading} onClick={handleReconcile} className="mt-3 h-10 rounded-lg border border-line px-4 text-fg">{text("Reconcile deployment status", "Rekonsiliasi status penerapan")}</button>}
 
         {deployResult && (
           <div
@@ -614,8 +626,8 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
                 <div>
                   <span className="font-bold">
                     {deployResult.status === "READY"
-                      ? "Deployment Ready"
-                      : `Deployment In Progress (${deployResult.status || "BUILDING"})`}
+                      ? text("Deployment Ready", "Penerapan siap")
+                      : `${text("Deployment In Progress", "Penerapan berlangsung")} (${deployResult.status || "BUILDING"})`}
                   </span>
                   {deployResult.deploymentID && (
                     <div className="text-xs font-mono text-muted">
@@ -638,7 +650,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
             </div>
             {deployResult.status !== "READY" && (
               <p className="mt-2 text-xs text-muted">
-                Environment variable updated to backend URL. Waiting for Vercel build to complete...
+                {text("Environment variable updated to backend URL. Waiting for Vercel build to complete...", "Variabel lingkungan diperbarui ke URL backend. Menunggu build Vercel selesai...")}
               </p>
             )}
           </div>
@@ -653,7 +665,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
               className="flex items-center gap-1.5 rounded-lg border border-bad/30 bg-bad/10 px-3 h-10 text-[13px] text-bad-fg hover:bg-bad/20"
             >
               <Unlink className="h-3.5 w-3.5" />
-              Disconnect
+              {text("Disconnect", "Putuskan koneksi")}
             </button>
           ) : (
             <div />
@@ -664,7 +676,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
               onClick={onClose}
               className="rounded-lg border border-line px-4 py-2 text-[13px] text-muted hover:border-line-strong hover:text-fg"
             >
-              Cancel
+              {text("Cancel", "Batal")}
             </button>
             <button
               onClick={canResume ? handleSaveAndDeploy : handleReviewDeployment}
@@ -674,11 +686,11 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
               {loading ? (
                 <>
                   <RefreshCw className="h-3.5 w-3.5 motion-safe:animate-spin" />
-                  {preparation ? "Preparing review…" : "Updating & Deploying…"}
+                  {preparation ? text("Preparing review…", "Menyiapkan tinjauan…") : text("Updating & Deploying…", "Memperbarui & menerapkan…")}
                 </>
               ) : (
                 <>
-                  {canResume ? "Check deployment" : "Review deployment"}
+                  {canResume ? text("Check deployment", "Periksa penerapan") : text("Review deployment", "Tinjau penerapan")}
                   <ArrowRight className="h-3.5 w-3.5" />
                 </>
               )}
