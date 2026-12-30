@@ -71,7 +71,7 @@ func TestDockerOwnedServiceLifecycleNative(t *testing.T) {
 		t.Skip("set POORCLOUD_TEST_DOCKER to a local Node image without declared volumes")
 	}
 	storage := r04Reset(t)
-	unrelated, checkUnrelatedRunning := newDockerLinkFixture(t, image)
+	unrelated, checkUnrelatedRunning := newDockerLinkFixture(t, image, "")
 	if err := DockerContainerAction(t.Context(), unrelated, "start"); err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +458,7 @@ func TestDockerOwnedPairGatewayNative(t *testing.T) {
 		t.Skip("set POORCLOUD_TEST_DOCKER to a local Node image without declared volumes")
 	}
 	storage := r04Reset(t)
-	unrelated, checkUnrelatedRunning := newDockerLinkFixture(t, image)
+	unrelated, checkUnrelatedRunning := newDockerLinkFixture(t, image, "")
 	if err := DockerContainerAction(t.Context(), unrelated, "start"); err != nil {
 		t.Fatal(err)
 	}
