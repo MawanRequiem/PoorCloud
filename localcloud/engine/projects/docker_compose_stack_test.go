@@ -3,10 +3,90 @@ package projects
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"localcloud/engine/core"
 )
+
+func TestDockerInventoryRequiresExactDaemonAndFullReceiptID(t *testing.T) {
+	const (
+		daemon   = "daemon-1"
+		endpoint = "unix:///var/run/docker.sock"
+		runID    = "svc_01234567-89ab-cdef-0123-456789abcdef"
+		stackID  = "owned-stack"
+	)
+	id := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name          string
+		receiptDaemon string
+		receiptID     string
+		receipt       bool
+		owned         bool
+	}{
+		{"exact daemon and full ID", daemon, id, true, true},
+		{"different daemon", "daemon-2", id, true, false},
+		{"missing receipt ID", daemon, "", true, false},
+		{"missing receipt", daemon, id, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ResetForTesting(t.TempDir())
+			storage := t.TempDir()
+			core.SetStorageDir(storage)
+			t.Cleanup(core.ResetStorageDir)
+			if tc.receipt {
+				dir := filepath.Join(storage, "docker-runs")
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				receipt := dockerRun{Endpoint: endpoint, Daemon: tc.receiptDaemon, ID: tc.receiptID, ProjectID: "receipt-project", ServiceID: "web", RunID: runID, Fingerprint: strings.Repeat("b", 64), path: filepath.Join(dir, runID+".json")}
+				if err := receipt.save(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cli := dockerRunner(func(_ context.Context, args ...string) ([]byte, error) {
+				switch {
+				case args[0] == "context":
+					return []byte(endpoint), nil
+				case len(args) > 2 && args[2] == "info":
+					return []byte(daemon), nil
+				case len(args) > 3 && args[2] == "container" && args[3] == "ls":
+					if args[len(args)-1] == "{{.ID}}" {
+						return []byte(id + "\n"), nil
+					}
+					return nil, nil
+				case len(args) > 3 && args[2] == "compose" && args[3] == "version":
+					return []byte("2.0"), nil
+				case len(args) > 3 && args[2] == "compose" && args[3] == "ls":
+					return []byte(`[{"Name":"owned-stack","Status":"running(1)"}]`), nil
+				case len(args) > 3 && args[2] == "container" && args[3] == "inspect":
+					return []byte(id + "|" + runID + "|" + stackID), nil
+				case len(args) > 3 && (args[2] == "image" || args[2] == "volume" || args[2] == "network") && args[3] == "ls":
+					return nil, nil
+				default:
+					t.Fatalf("unexpected command %v", args)
+					return nil, nil
+				}
+			})
+			inventory, _, err := cli.inventory(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, object := range inventory {
+				if object.Kind == "compose" && object.ID == stackID {
+					if object.Owned != tc.owned {
+						t.Fatalf("stack owned=%t, want %t", object.Owned, tc.owned)
+					}
+					return
+				}
+			}
+			t.Fatal("Compose stack missing from inventory")
+		})
+	}
+}
 
 func TestDockerInventoryMarksOnlyReceiptVerifiedComposeMembersOwned(t *testing.T) {
 	const daemon = "daemon-1"
@@ -18,11 +98,16 @@ func TestDockerInventoryMarksOnlyReceiptVerifiedComposeMembersOwned(t *testing.T
 	stackJSON := `[{"Name":"owned-stack","Status":"running(2)"},{"Name":"external-stack","Status":"running(1)"}]`
 	for _, tc := range []struct {
 		name   string
-		verify func(context.Context, string, string, string) error
+		verify func(string, string, string, string) error
 		owned  bool
 	}{
-		{"verified receipt", func(context.Context, string, string, string) error { return nil }, true},
-		{"rejected receipt", func(context.Context, string, string, string) error { return errors.New("unverified") }, false},
+		{"verified receipt", func(daemonArg, endpointArg, _, _ string) error {
+			if daemonArg != daemon || endpointArg != "unix:///var/run/docker.sock" {
+				t.Errorf("receipt callback got daemon=%q endpoint=%q", daemonArg, endpointArg)
+			}
+			return nil
+		}, true},
+		{"rejected receipt", func(string, string, string, string) error { return errors.New("unverified") }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cli := dockerRunner(func(_ context.Context, args ...string) ([]byte, error) {
@@ -61,15 +146,15 @@ func TestDockerInventoryMarksOnlyReceiptVerifiedComposeMembersOwned(t *testing.T
 			}
 			owned, external := map[string]bool{}, map[string]bool{}
 			for _, stack := range stacks {
-					if stack.Name == "owned-stack" {
-						owned[stack.Name] = stack.Owned
-						wantLinkedProjects := 0
-						if tc.owned {
-							wantLinkedProjects = 2
-						}
-						if stack.LinkedProjects != wantLinkedProjects {
-							t.Fatalf("owned stack linked project count=%d, want %d", stack.LinkedProjects, wantLinkedProjects)
-						}
+				if stack.Name == "owned-stack" {
+					owned[stack.Name] = stack.Owned
+					wantLinkedProjects := 0
+					if tc.owned {
+						wantLinkedProjects = 2
+					}
+					if stack.LinkedProjects != wantLinkedProjects {
+						t.Fatalf("owned stack linked project count=%d, want %d", stack.LinkedProjects, wantLinkedProjects)
+					}
 				} else if stack.Name == "external-stack" {
 					external[stack.Name] = stack.Owned
 				}
@@ -130,7 +215,7 @@ func TestDockerComposeStackActionRequiresReceiptOwnership(t *testing.T) {
 				}
 			})
 			var receiptCalls int
-			err = dockerComposeStackAction(t.Context(), stacks[0], "stop", cli, func(context.Context, string, string, string) error {
+			err = dockerComposeStackAction(t.Context(), stacks[0], "stop", cli, func(string, string, string, string) error {
 				receiptCalls++
 				if tc.name == "running member without active receipt" {
 					return errors.New("active receipt")
@@ -177,7 +262,7 @@ func TestDockerComposeStackActionUsesOnlyFreshOwnedContainerIDs(t *testing.T) {
 			return nil, nil
 		}
 	})
-	err := dockerComposeStackAction(t.Context(), DockerObject{ID: "stack-a", Kind: "compose", Daemon: daemon}, "stop", cli, func(context.Context, string, string, string) error { return nil })
+	err := dockerComposeStackAction(t.Context(), DockerObject{ID: "stack-a", Kind: "compose", Daemon: daemon}, "stop", cli, func(string, string, string, string) error { return nil })
 	if err != nil || !reflect.DeepEqual(acted, []string{id}) {
 		t.Fatalf("acted=%v err=%v", acted, err)
 	}
@@ -216,7 +301,7 @@ func TestDockerComposeStackActionRejectsUnownedOrStaleStack(t *testing.T) {
 					return nil, nil
 				}
 			})
-			if err := dockerComposeStackAction(t.Context(), DockerObject{ID: "stack-a", Kind: "compose", Daemon: daemon}, tc.action, cli, func(context.Context, string, string, string) error { return nil }); err == nil {
+			if err := dockerComposeStackAction(t.Context(), DockerObject{ID: "stack-a", Kind: "compose", Daemon: daemon}, tc.action, cli, func(string, string, string, string) error { return nil }); err == nil {
 				t.Fatal("unsafe stack action accepted")
 			}
 		})
@@ -253,7 +338,7 @@ func TestDockerComposeStackActionRejectsFreshlyLinkedMemberBeforeMutation(t *tes
 				}
 			})
 			object := DockerObject{ID: "stack-a", Kind: "compose", Daemon: daemon}
-			if err := dockerComposeStackAction(t.Context(), object, action, cli, func(context.Context, string, string, string) error { return nil }); err == nil {
+			if err := dockerComposeStackAction(t.Context(), object, action, cli, func(string, string, string, string) error { return nil }); err == nil {
 				t.Fatal("stack action accepted a linked member")
 			}
 			if len(acted) != 0 {
@@ -262,7 +347,7 @@ func TestDockerComposeStackActionRejectsFreshlyLinkedMemberBeforeMutation(t *tes
 			registry.mu.Lock()
 			registry.projects = map[string]*Project{}
 			registry.mu.Unlock()
-			if err := dockerComposeStackAction(t.Context(), object, action, cli, func(context.Context, string, string, string) error { return nil }); err != nil {
+			if err := dockerComposeStackAction(t.Context(), object, action, cli, func(string, string, string, string) error { return nil }); err != nil {
 				t.Fatal(err)
 			}
 			if !reflect.DeepEqual(acted, ids) {
@@ -289,7 +374,7 @@ func TestDockerComposeStackActionRejectsContainerMovedToAnotherComposeProject(t 
 			return nil, nil
 		}
 	})
-	if err := dockerComposeStackAction(t.Context(), DockerObject{ID: "stack-a", Kind: "compose", Daemon: daemon}, "stop", cli, func(context.Context, string, string, string) error { return nil }); err == nil {
+	if err := dockerComposeStackAction(t.Context(), DockerObject{ID: "stack-a", Kind: "compose", Daemon: daemon}, "stop", cli, func(string, string, string, string) error { return nil }); err == nil {
 		t.Fatal("container reassigned to another stack accepted")
 	}
 }
