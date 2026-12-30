@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { LangProvider } from '../i18n';
 import { VaultAlerts } from './VaultAlerts';
@@ -14,6 +14,8 @@ vi.mock('../../wailsjs/go/main/App', () => ({
   RevokeVaultSecret: vi.fn().mockResolvedValue(undefined),
   RotateVaultSecret: vi.fn().mockResolvedValue(undefined),
 }));
+
+afterEach(() => { vi.restoreAllMocks(); });
 
 beforeEach(() => {
   localStorage.setItem('lc-lang', 'id');
@@ -63,9 +65,11 @@ it('requires Indonesian confirmation before revoking an authorized credential', 
   await screen.findByText('Deploy token', { selector: 'span' });
   fireEvent.click(screen.getByText('Layanan yang diizinkan'));
   fireEvent.click(within(screen.getByText(/Deploy token.*project-1.*api.*DEPLOY_TOKEN/).parentElement!).getByRole('button', { name: 'Cabut' }));
-  expect(confirm).toHaveBeenCalledWith('Cabut DEPLOY_TOKEN dari api?');
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Deploy token'));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('project-1'));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('api'));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('DEPLOY_TOKEN'));
   expect(RevokeVaultSecret).not.toHaveBeenCalled();
-  confirm.mockRestore();
 });
 
 it('binds a selected credential to its selected project and service', async () => {
@@ -81,6 +85,89 @@ it('binds a selected credential to its selected project and service', async () =
   fireEvent.change(screen.getByLabelText('Kunci lingkungan'), { target: { value: 'DEPLOY_TOKEN' } });
   fireEvent.click(screen.getByRole('button', { name: 'Izinkan dan hubungkan' }));
   await waitFor(() => expect(BindVaultSecret).toHaveBeenCalledWith('secret-1', { projectID: 'project-1', serviceID: 'api', envKey: 'DEPLOY_TOKEN' }));
+});
+
+it.each([
+  ['id', 'Kredensial', 'Proyek', 'Layanan yang berhenti', 'Kunci lingkungan', 'Izinkan dan hubungkan', 'Tinjau rotasi'],
+  ['en', 'Credential', 'Project', 'Stopped service', 'Environment key', 'Authorize and bind', 'Review rotation'],
+] as const)('binds second same-name project and credential in %s', async (language, credentialLabel, projectLabel, serviceLabel, keyLabel, authorizeLabel, reviewLabel) => {
+  localStorage.setItem('lc-lang', language);
+  vi.mocked(ListVaultSecrets).mockResolvedValue([
+    projects.VaultItem.createFrom({ id: 'secret-1', name: 'Deploy token', storageMode: 'secure', version: 1, consumers: [] }),
+    projects.VaultItem.createFrom({ id: 'secret-2', name: 'Deploy token', storageMode: 'secure', version: 1, consumers: [] }),
+  ]);
+  const service = { serviceID: 'api' };
+  render(<LangProvider><VaultAlerts sidebarOpen={false} projects={[
+    { projectID: 'proj-a', name: 'API', config: { services: [service] } },
+    { projectID: 'proj-b', name: 'API', config: { services: [service] } },
+  ] as never} onSelect={() => {}} /></LangProvider>);
+
+  await screen.findByText('Deploy token (secret-2)', { selector: 'option' });
+  const credentialSelect = screen.getByLabelText(credentialLabel);
+  expect(within(credentialSelect).getByRole('option', { name: 'Deploy token (secret-1)' })).toBeTruthy();
+  expect(within(credentialSelect).getByRole('option', { name: 'Deploy token (secret-2)' })).toBeTruthy();
+  const projectSelect = screen.getByLabelText(projectLabel);
+  expect(within(projectSelect).getByRole('option', { name: 'API (proj-a)' })).toBeTruthy();
+  expect(within(projectSelect).getByRole('option', { name: 'API (proj-b)' })).toBeTruthy();
+  fireEvent.change(credentialSelect, { target: { value: 'secret-2' } });
+  fireEvent.change(projectSelect, { target: { value: 'proj-b' } });
+  fireEvent.change(screen.getByLabelText(serviceLabel), { target: { value: 'api' } });
+  fireEvent.change(screen.getByLabelText(keyLabel), { target: { value: 'DEPLOY_TOKEN' } });
+  fireEvent.click(screen.getByRole('button', { name: authorizeLabel }));
+  await waitFor(() => expect(BindVaultSecret).toHaveBeenCalledWith('secret-2', { projectID: 'proj-b', serviceID: 'api', envKey: 'DEPLOY_TOKEN' }));
+  fireEvent.click(within(screen.getByText('Deploy token (secret-2)', { selector: 'span' }).parentElement!).getByRole('button', { name: reviewLabel }));
+  expect(screen.getByRole('heading', { name: language === 'id' ? 'Rotasi Deploy token (secret-2)' : 'Rotate Deploy token (secret-2)' })).toBeTruthy();
+});
+
+const duplicateConsumer = { projectID: 'proj-b', serviceID: 'api', envKey: 'DEPLOY_TOKEN' };
+
+it.each([
+  ['id', 'Layanan yang diizinkan', 'Cabut', 'Deploy token · API (proj-b) / api / DEPLOY_TOKEN', 'Cabut Deploy token dari API (proj-b) / api / DEPLOY_TOKEN?'],
+  ['en', 'Authorized consumers', 'Revoke', 'Deploy token · API (proj-b) / api / DEPLOY_TOKEN', 'Revoke Deploy token from API (proj-b) / api / DEPLOY_TOKEN?'],
+] as const)('confirms revocation of the exact same-name consumer in %s', async (language, authorizedLabel, revokeLabel, consumerLabel, prompt) => {
+  localStorage.setItem('lc-lang', language);
+  const first = { projectID: 'proj-a', serviceID: 'api', envKey: 'DEPLOY_TOKEN' };
+  vi.mocked(ListVaultSecrets).mockResolvedValue([projects.VaultItem.createFrom({ id: 'secret-1', name: 'Deploy token', storageMode: 'secure', version: 1, consumers: [first, duplicateConsumer] })]);
+  const confirm = vi.spyOn(window, 'confirm');
+  render(<LangProvider><VaultAlerts sidebarOpen={false} projects={[
+    { projectID: 'proj-a', name: 'API' }, { projectID: 'proj-b', name: 'API' },
+  ] as never} onSelect={() => {}} /></LangProvider>);
+
+  await screen.findByText('Deploy token', { selector: 'span' });
+  fireEvent.click(screen.getByText(authorizedLabel));
+  const revoke = within(screen.getByText(consumerLabel).parentElement!).getByRole('button', { name: revokeLabel });
+  confirm.mockReturnValue(false);
+  fireEvent.click(revoke);
+  expect(confirm).toHaveBeenCalledWith(prompt);
+  expect(RevokeVaultSecret).not.toHaveBeenCalled();
+  confirm.mockClear();
+  confirm.mockReturnValue(true);
+  fireEvent.click(revoke);
+  expect(confirm).toHaveBeenCalledWith(prompt);
+  await waitFor(() => expect(RevokeVaultSecret).toHaveBeenCalledWith('secret-1', duplicateConsumer));
+});
+
+it.each([
+  ['id', 'Tinjau rotasi', 'Rotasi Deploy token'],
+  ['en', 'Review rotation', 'Rotate Deploy token'],
+] as const)('lists same-name consumers distinctly during rotation in %s', async (language, reviewLabel, heading) => {
+  localStorage.setItem('lc-lang', language);
+  vi.mocked(ListVaultSecrets).mockResolvedValue([projects.VaultItem.createFrom({
+    id: 'secret-1', name: 'Deploy token', storageMode: 'secure', version: 1,
+    consumers: [
+      { projectID: 'proj-a', serviceID: 'api', envKey: 'DEPLOY_TOKEN' },
+      duplicateConsumer,
+    ],
+  })]);
+  render(<LangProvider><VaultAlerts sidebarOpen={false} projects={[
+    { projectID: 'proj-a', name: 'API' }, { projectID: 'proj-b', name: 'API' },
+  ] as never} onSelect={() => {}} /></LangProvider>);
+
+  await screen.findByText('Deploy token', { selector: 'span' });
+  fireEvent.click(within(screen.getByText('Deploy token', { selector: 'span' }).parentElement!).getByRole('button', { name: reviewLabel }));
+  expect(screen.getByRole('heading', { name: heading })).toBeTruthy();
+  expect(screen.getByText('API (proj-a) / api / DEPLOY_TOKEN')).toBeTruthy();
+  expect(screen.getByText('API (proj-b) / api / DEPLOY_TOKEN')).toBeTruthy();
 });
 
 it.each([
