@@ -246,11 +246,8 @@ func TestDockerNativeReadOnlyInventory(t *testing.T) {
 
 // Run explicitly with POORCLOUD_TEST_DOCKER set to an already-local test image
 // that provides /bin/sleep. The test never pulls or mounts anything.
-func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
-	image := os.Getenv("POORCLOUD_TEST_DOCKER")
-	if image == "" {
-		t.Skip("set POORCLOUD_TEST_DOCKER to a local disposable test image")
-	}
+func newDockerLinkFixture(t *testing.T, image string) (DockerObject, func(string)) {
+	t.Helper()
 	ctx := t.Context()
 	run := dockerRunner(dockerCommand)
 	endpoint, err := run.endpoint(ctx)
@@ -270,57 +267,146 @@ func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
 		t.Fatalf("fixture did not return a full ID: %q", id)
 	}
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if current, err := run.daemonIdentity(ctx, endpoint); err != nil || current != daemon {
+		if current, err := run.daemonIdentity(cleanupCtx, endpoint); err != nil || current != daemon {
 			t.Errorf("Docker fixture %s left in place: daemon changed or unavailable: %v", id, err)
 			return
 		}
-		if _, err := dockerCommand(ctx, "--host", endpoint, "container", "rm", "--force", id); err != nil {
+		if _, err := dockerCommand(cleanupCtx, "--host", endpoint, "container", "rm", "--force", id); err != nil {
 			t.Errorf("remove Docker fixture %s: %v", id, err)
 		}
 	})
-	var object DockerObject
 	inventory, _, err := ReadDockerInfrastructure(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, candidate := range inventory {
-		if candidate.Kind == "container" && candidate.ID == id {
-			object = candidate
-			break
+	for _, object := range inventory {
+		if object.Kind == "container" && object.ID == id && object.Daemon == daemon {
+			checkRunning := func(want string) {
+				t.Helper()
+				got, err := dockerCommand(ctx, "--host", endpoint, "container", "inspect", "--format", "{{.State.Running}}", id)
+				if err != nil || strings.TrimSpace(string(got)) != want {
+					t.Fatalf("running = %q, want %s: %v", got, want, err)
+				}
+			}
+			checkRunning("false")
+			return object, checkRunning
 		}
 	}
-	if object.Daemon != daemon {
-		t.Fatal("fixture missing from reviewed inventory")
+	t.Fatal("fixture missing from reviewed inventory")
+	return DockerObject{}, nil
+}
+
+func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
+	image := os.Getenv("POORCLOUD_TEST_DOCKER")
+	if image == "" {
+		t.Skip("set POORCLOUD_TEST_DOCKER to a local disposable test image")
 	}
-	ResetForTesting(t.TempDir())
-	project, err := RegisterProject(testScan("docker-fixture"), testConfig(3220, 512))
-	if err != nil {
-		t.Fatal(err)
+	r04Reset(t)
+	ctx := t.Context()
+	object, checkRunning := newDockerLinkFixture(t, image)
+	newProject := func() string {
+		cfg := r04StaticConfig(t, t.TempDir(), true)
+		cfg.Services = cfg.Services[:1]
+		cfg.BackendEndpoint = nil
+		cfg.Services[0].MemoryMB = 2048
+		cfg.Run.MemoryMB = 2048
+		return r04Register(t, cfg)
 	}
-	checkRunning := func(want string) {
+	first, second := newProject(), newProject()
+	inventoryCount := func(wantConsumers int) {
 		t.Helper()
-		got, err := dockerCommand(ctx, "--host", endpoint, "container", "inspect", "--format", "{{.State.Running}}", id)
-		if err != nil || strings.TrimSpace(string(got)) != want {
-			t.Fatalf("running = %q, want %s: %v", got, want, err)
+		inventory, _, err := ReadDockerInfrastructure(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, item := range inventory {
+			if item.Kind == "container" && item.ID == object.ID && item.Daemon == object.Daemon {
+				count++
+				if item.LinkedProjects != wantConsumers {
+					t.Fatalf("fixture linked project count = %d, want %d", item.LinkedProjects, wantConsumers)
+				}
+			}
+		}
+		if count != 1 {
+			t.Fatalf("fixture inventory count = %d, want exactly one", count)
 		}
 	}
-	if err := DockerContainerAction(ctx, object, "start"); err != nil {
+	checkRunning("false")
+	if err := SetDockerLink(ctx, first, object, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetDockerLink(ctx, project, object, true); err != nil {
+	if err := SetDockerLinkStartup(ctx, first, object, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := DockerContainerAction(ctx, object, "stop"); err == nil || !strings.Contains(err.Error(), "linked to projects") {
-		t.Fatalf("linked stop returned %v", err)
+	checkRunning("false")
+	if err := SetDockerLink(ctx, second, object, true); err == nil {
+		t.Fatal("second project joined dedicated opted-in container")
 	}
-	if err := RemoveProject(project); err != nil {
+	if err := StartApplication(first, ApplicationCallbacks{}); err != nil {
+		t.Fatalf("start opted-in project: %v", err)
+	}
+	checkRunning("true")
+	if err := StopApplication(first); err != nil {
 		t.Fatal(err)
 	}
 	checkRunning("true")
-	if err := DockerContainerAction(ctx, object, "stop"); err != nil {
+	if err := DockerContainerAction(ctx, object, "stop"); err == nil || !strings.Contains(err.Error(), "linked to projects") {
+		t.Fatalf("linked stop returned %v", err)
+	}
+	checkRunning("true")
+	if err := SetDockerLinkStartup(ctx, first, object, false); err != nil {
 		t.Fatal(err)
+	}
+	if err := SetDockerLink(ctx, second, object, true); err != nil {
+		t.Fatal(err)
+	}
+	inventoryCount(2)
+	if err := SetDockerLinkStartup(ctx, first, object, true); err == nil {
+		t.Fatal("enabled startup on shared container")
+	}
+	if err := SetDockerLinkStartup(ctx, second, object, true); err == nil {
+		t.Fatal("enabled startup on shared container from second project")
+	}
+	for _, project := range []string{first, second} {
+		if err := StartApplication(project, ApplicationCallbacks{}); err != nil {
+			t.Fatalf("start project %s: %v", project, err)
+		}
+		checkRunning("true")
+		if err := StopApplication(project); err != nil {
+			t.Fatalf("stop project %s: %v", project, err)
+		}
+		checkRunning("true")
+	}
+	if err := RemoveProject(first); err != nil {
+		t.Fatal(err)
+	}
+	checkRunning("true")
+	inventoryCount(1)
+	if err := StartApplication(second, ApplicationCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	checkRunning("true")
+	if err := StopApplication(second); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveProject(second); err != nil {
+		t.Fatal(err)
+	}
+	checkRunning("true")
+	inventoryCount(0)
+	if err := DockerContainerAction(ctx, object, "stop"); err != nil {
+		t.Fatalf("explicit stop after unlink: %v", err)
+	}
+	checkRunning("false")
+	if err := DockerContainerAction(ctx, object, "start"); err != nil {
+		t.Fatalf("explicit start after unlink: %v", err)
+	}
+	checkRunning("true")
+	if err := DockerContainerAction(ctx, object, "stop"); err != nil {
+		t.Fatalf("explicit stop after unlink: %v", err)
 	}
 	checkRunning("false")
 }

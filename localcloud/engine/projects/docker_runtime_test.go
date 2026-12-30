@@ -71,6 +71,10 @@ func TestDockerOwnedServiceLifecycleNative(t *testing.T) {
 		t.Skip("set POORCLOUD_TEST_DOCKER to a local Node image without declared volumes")
 	}
 	storage := r04Reset(t)
+	unrelated, checkUnrelatedRunning := newDockerLinkFixture(t, image)
+	if err := DockerContainerAction(t.Context(), unrelated, "start"); err != nil {
+		t.Fatal(err)
+	}
 	root := t.TempDir()
 	path := filepath.Join(root, "compose.yaml")
 	port := applicationFreePort(t)
@@ -131,6 +135,7 @@ func TestDockerOwnedServiceLifecycleNative(t *testing.T) {
 	if err := StopApplication(id); err != nil {
 		t.Fatal(err)
 	}
+	checkUnrelatedRunning("true")
 	if state = r04ServiceState(t, id, cfg.ServiceID); state.Status != "stopped" {
 		t.Fatalf("Docker stop state: %+v", state)
 	}
@@ -157,6 +162,7 @@ func TestDockerOwnedServiceLifecycleNative(t *testing.T) {
 	if err := DockerContainerAction(t.Context(), object, "cleanup"); err != nil {
 		t.Fatalf("reconcile abandoned container: %v", err)
 	}
+	checkUnrelatedRunning("true")
 	if _, err := os.Stat(run.docker.path); !os.IsNotExist(err) {
 		t.Fatalf("reconciled container left a receipt: %v", err)
 	}
@@ -326,6 +332,10 @@ func TestDockerOwnedPairGatewayNative(t *testing.T) {
 		t.Skip("set POORCLOUD_TEST_DOCKER to a local Node image without declared volumes")
 	}
 	storage := r04Reset(t)
+	unrelated, checkUnrelatedRunning := newDockerLinkFixture(t, image)
+	if err := DockerContainerAction(t.Context(), unrelated, "start"); err != nil {
+		t.Fatal(err)
+	}
 	root := t.TempDir()
 	path := filepath.Join(root, "compose.yaml")
 	var source strings.Builder
@@ -384,6 +394,7 @@ func TestDockerOwnedPairGatewayNative(t *testing.T) {
 	if got := r04Get(t, gateway, http.StatusOK); got != "frontend" {
 		t.Fatalf("gateway did not restore the frontend: %q", got)
 	}
+	checkUnrelatedRunning("true")
 	if err := StopService(id, "frontend"); err != nil {
 		t.Fatal(err)
 	}
@@ -393,6 +404,7 @@ func TestDockerOwnedPairGatewayNative(t *testing.T) {
 	if err := StopApplication(id); err != nil {
 		t.Fatal(err)
 	}
+	checkUnrelatedRunning("true")
 	entries, err := os.ReadDir(filepath.Join(storage, "docker-runs"))
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("Docker cleanup left receipts: %v, %v", entries, err)
