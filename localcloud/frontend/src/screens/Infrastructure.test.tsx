@@ -42,6 +42,23 @@ it('localizes infrastructure actions to Indonesian', async () => {
   expect(screen.getByRole('button', { name: 'Tinjau pengiriman' })).toBeTruthy();
   expect(screen.getByRole('option', { name: 'Pilih proyek' })).toBeTruthy();
 });
+it('shows Indonesian infrastructure headings and Compose availability', async () => {
+  localStorage.setItem('lc-lang', 'id');
+  vi.mocked(ListDockerInfrastructure)
+    .mockResolvedValueOnce(new main.DockerInfrastructure({objects:[],composeAvailable:false}))
+    .mockResolvedValueOnce(new main.DockerInfrastructure({objects:[{id:'project-a',name:'project-a',kind:'compose',daemon:'daemon-a',status:'running',linkedProjects:0,owned:true}],composeAvailable:true}));
+  render(<LangProvider><Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()} /></LangProvider>);
+  localStorage.removeItem('lc-lang');
+  expect(await screen.findByRole('heading', {name:'Kontainer'})).toBeTruthy();
+  expect(screen.getByRole('heading', {name:'Citra'})).toBeTruthy();
+  expect(screen.getByRole('heading', {name:'Volume'})).toBeTruthy();
+  expect(screen.getByRole('heading', {name:'Jaringan'})).toBeTruthy();
+  expect(screen.getByText(/^Docker Compose tidak tersedia\./)).toBeTruthy();
+  expect(screen.queryByRole('heading', {name:'Stack Compose'})).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name:'Muat ulang'}));
+  expect(await screen.findByRole('heading', {name:'Stack Compose'})).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText(/^Docker Compose tidak tersedia\./)).toBeNull());
+});
 it('disables Compose actions for stacks without ownership', async () => {
   const stack = {id:'project-a',name:'project-a',kind:'compose',daemon:'daemon-a',status:'stopped',linkedProjects:0,owned:false};
   vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[stack],composeAvailable:true}));
@@ -246,15 +263,30 @@ it('confirms localized image and network removals with exact identity; cancel pr
   fireEvent.click(within(await screen.findByRole('row',{name:/fixture:local/})).getByRole('button',{name:'Hapus'}));
 const imageReview = await screen.findByRole('alertdialog');
   expect(within(imageReview).getByText(/sha256:image-fixture.*daemon-image/)).toBeTruthy();
+  expect(within(imageReview).getByRole('button',{name:'Hapus citra'})).toBeTruthy();
   fireEvent.click(within(imageReview).getByRole('button',{name:'Batal'}));
   expect(DockerResourceAction).not.toHaveBeenCalled();
   fireEvent.click(within(await screen.findByRole('row',{name:/fixture-network/})).getByRole('button',{name:'Hapus'}));
 const networkReview = await screen.findByRole('alertdialog');
   expect(within(networkReview).getByText(/network-fixture-id.*daemon-network/)).toBeTruthy();
-  fireEvent.click(within(networkReview).getByRole('button',{name:'Hapus network'}));
+  fireEvent.click(within(networkReview).getByRole('button',{name:'Hapus jaringan'}));
   await waitFor(()=>expect(DockerResourceAction).toHaveBeenCalledWith(objects[1],'remove'));
 });
 
+it('confirms English image removal with exact identity; cancel preserves inventory', async () => {
+  const image = {id:'sha256:english-image-full-id',name:'fixture:english',kind:'image',daemon:'daemon-english',status:'unused',linkedProjects:0,owned:false};
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[image],composeAvailable:true}));
+
+  render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()} />);
+
+  fireEvent.click(within(await screen.findByRole('row',{name:/fixture:english/})).getByRole('button',{name:'Remove'}));
+  const review = await screen.findByRole('alertdialog');
+  expect(within(review).getByRole('heading',{name:'Remove image: fixture:english?'})).toBeTruthy();
+  expect(within(review).getByText(/image.*sha256:english-image-full-id.*daemon-english/i)).toBeTruthy();
+  fireEvent.click(within(review).getByRole('button',{name:'Cancel'}));
+  expect(DockerResourceAction).not.toHaveBeenCalled();
+  expect(screen.getByRole('row',{name:/fixture:english/})).toBeTruthy();
+});
 it('confirms owned abandoned container cleanup only after exact warning and confirmation', async () => {
   const container = {id:'abandoned-container-id',name:'abandoned-run',kind:'container',daemon:'daemon-cleanup',status:'running',linkedProjects:0,owned:true};
   vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
@@ -286,6 +318,8 @@ it('shows localized unavailable logs and read-only logs with quota CPU fallback'
   const logs = await screen.findByRole('textbox',{name:'Log kontainer terbaru'});
   expect(logs).toHaveProperty('readOnly',true);
   expect(logs).toHaveProperty('value','fixture output');
+  expect(screen.getByText('127.0.0.1:8080 ke 80/tcp')).toBeTruthy();
+  expect(screen.getByText(/fixture-data ke \/data/)).toBeTruthy();
   expect(screen.getByText('0.25 inti')).toBeTruthy();
 });
 
