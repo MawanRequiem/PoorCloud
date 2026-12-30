@@ -525,7 +525,7 @@ func (run dockerRunner) inventory(ctx context.Context) ([]DockerObject, bool, er
 	return run.inventoryWithComposeReceipt(ctx, verifyDockerComposeReceipt)
 }
 
-func (run dockerRunner) inventoryWithComposeReceipt(ctx context.Context, receipt func(context.Context, string, string, string) error) ([]DockerObject, bool, error) {
+func (run dockerRunner) inventoryWithComposeReceipt(ctx context.Context, receipt func(daemon, endpoint, id, runID string) error) ([]DockerObject, bool, error) {
 	endpoint, err := run.endpoint(ctx)
 	if err != nil {
 		return nil, false, err

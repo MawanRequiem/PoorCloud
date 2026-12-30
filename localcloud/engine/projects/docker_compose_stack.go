@@ -21,11 +21,15 @@ func DockerComposeStackAction(ctx context.Context, object DockerObject, action s
 	return dockerComposeStackActionWithAdmission(ctx, object, action, dockerRunner(dockerCommand), verifyDockerComposeReceipt, true)
 }
 
-func verifyDockerComposeReceipt(_ context.Context, endpoint, id, runID string) error {
-	return verifyDockerComposeReceiptReadOnly(endpoint, id, runID)
+func verifyDockerComposeReceipt(daemon, endpoint, id, runID string) error {
+	d, err := loadDockerComposeReceipt(daemon, endpoint, id, runID)
+	if err != nil {
+		return err
+	}
+	return verifyComposeReceiptState(d)
 }
 
-func loadDockerComposeReceipt(endpoint, id, runID string) (dockerRun, error) {
+func loadDockerComposeReceipt(daemon, endpoint, id, runID string) (dockerRun, error) {
 	suffix, prefixed := strings.CutPrefix(runID, "svc_")
 	parsed, err := uuid.Parse(suffix)
 	if !prefixed || err != nil || parsed.String() != suffix {
@@ -52,18 +56,10 @@ func loadDockerComposeReceipt(endpoint, id, runID string) (dockerRun, error) {
 	data, err := io.ReadAll(io.LimitReader(file, 4097))
 	file.Close()
 	var d dockerRun
-	if err != nil || len(data) > 4096 || json.Unmarshal(data, &d) != nil || d.RunID != runID || d.Endpoint != endpoint || d.ProjectID == "" || d.ServiceID == "" || !dockerFullID.MatchString(d.Fingerprint) || (d.ID != "" && d.ID != id) {
+	if err != nil || len(data) > 4096 || json.Unmarshal(data, &d) != nil || d.RunID != runID || d.Endpoint != endpoint || d.Daemon != daemon || daemon == "" || d.ID != id || !dockerFullID.MatchString(id) || d.ProjectID == "" || d.ServiceID == "" || !dockerFullID.MatchString(d.Fingerprint) {
 		return dockerRun{}, fmt.Errorf("Docker receipt does not match the selected container")
 	}
 	return d, nil
-}
-
-func verifyDockerComposeReceiptReadOnly(endpoint, id, runID string) error {
-	d, err := loadDockerComposeReceipt(endpoint, id, runID)
-	if err != nil {
-		return err
-	}
-	return verifyComposeReceiptState(d)
 }
 
 func verifyComposeReceiptState(d dockerRun) error {
@@ -82,7 +78,7 @@ func verifyComposeReceiptState(d dockerRun) error {
 	return nil
 }
 
-func discoverDockerComposeMembers(ctx context.Context, object DockerObject, daemon string, run dockerRunner, receipt func(context.Context, string, string, string) error) ([]string, error) {
+func discoverDockerComposeMembers(ctx context.Context, object DockerObject, daemon string, run dockerRunner, receipt func(daemon, endpoint, id, runID string) error) ([]string, error) {
 	endpoint, err := run.endpoint(ctx)
 	if err != nil {
 		return nil, err
@@ -131,18 +127,18 @@ func discoverDockerComposeMembers(ctx context.Context, object DockerObject, daem
 		if inspectedID != id || composeProject != object.ID || !strings.HasPrefix(runID, "svc_") {
 			return nil, fmt.Errorf("Compose stack contains a container without verified PoorCloud ownership")
 		}
-		if err := receipt(ctx, endpoint, id, runID); err != nil {
+		if err := receipt(daemon, endpoint, id, runID); err != nil {
 			return nil, err
 		}
 	}
 	return ids, nil
 }
 
-func dockerComposeStackAction(ctx context.Context, object DockerObject, action string, run dockerRunner, receipt func(context.Context, string, string, string) error) error {
+func dockerComposeStackAction(ctx context.Context, object DockerObject, action string, run dockerRunner, receipt func(daemon, endpoint, id, runID string) error) error {
 	return dockerComposeStackActionWithAdmission(ctx, object, action, run, receipt, false)
 }
 
-func dockerComposeStackActionWithAdmission(ctx context.Context, object DockerObject, action string, run dockerRunner, receipt func(context.Context, string, string, string) error, useAdmission bool) error {
+func dockerComposeStackActionWithAdmission(ctx context.Context, object DockerObject, action string, run dockerRunner, receipt func(daemon, endpoint, id, runID string) error, useAdmission bool) error {
 	dockerLinkMu.Lock()
 	defer dockerLinkMu.Unlock()
 	leases := make(map[string]*ProjectAdmissionToken)
@@ -151,11 +147,11 @@ func dockerComposeStackActionWithAdmission(ctx context.Context, object DockerObj
 			token.Release()
 		}
 	}()
-	verifyReceipt := func(ctx context.Context, endpoint, id, runID string) error {
+	verifyReceipt := func(daemon, endpoint, id, runID string) error {
 		if !useAdmission {
-			return receipt(ctx, endpoint, id, runID)
+			return receipt(daemon, endpoint, id, runID)
 		}
-		loaded, err := loadDockerComposeReceipt(endpoint, id, runID)
+		loaded, err := loadDockerComposeReceipt(daemon, endpoint, id, runID)
 		if err != nil {
 			return err
 		}
@@ -167,7 +163,7 @@ func dockerComposeStackActionWithAdmission(ctx context.Context, object DockerObj
 			}
 			leases[projectID] = token
 		}
-		loaded, err = loadDockerComposeReceipt(endpoint, id, runID)
+		loaded, err = loadDockerComposeReceipt(daemon, endpoint, id, runID)
 		if err != nil {
 			return err
 		}
@@ -223,7 +219,7 @@ func dockerComposeStackActionWithAdmission(ctx context.Context, object DockerObj
 		if inspectedID != id || composeProject != object.ID || !strings.HasPrefix(runID, "svc_") {
 			return fmt.Errorf("Compose stack ownership changed; refresh inventory")
 		}
-		if err := verifyReceipt(ctx, endpoint, id, runID); err != nil {
+		if err := verifyReceipt(object.Daemon, endpoint, id, runID); err != nil {
 			return err
 		}
 		if err := verifyDaemon(); err != nil {
