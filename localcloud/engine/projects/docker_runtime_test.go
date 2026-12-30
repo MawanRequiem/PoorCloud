@@ -326,6 +326,132 @@ func TestDockerOwnedVolumeSurvivesRemovalNative(t *testing.T) {
 	}
 }
 
+func testDockerOwnedBridgeNetworkNative(t *testing.T) {
+	type inspectedNetwork struct {
+		ID         string                     `json:"Id"`
+		Name       string                     `json:"Name"`
+		Driver     string                     `json:"Driver"`
+		Containers map[string]json.RawMessage `json:"Containers"`
+	}
+
+	name := "poorcloud-review-" + uuid.NewString()
+	review, err := ReviewDockerAction(t.Context(), "network", "", "", "", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(ctx context.Context) (string, error) {
+		data, err := dockerCommand(ctx, "--host", review.endpoint, "network", "ls", "--no-trunc", "--filter", "name="+name, "--format", "{{.ID}}\t{{.Name}}")
+		if err != nil {
+			return "", err
+		}
+		trimmed := strings.TrimSpace(string(data))
+		if trimmed == "" {
+			return "", nil
+		}
+		lines := strings.Split(trimmed, "\n")
+		if len(lines) != 1 {
+			return "", fmt.Errorf("expected one network named %q, got %d", name, len(lines))
+		}
+		fields := strings.Split(lines[0], "\t")
+		if len(fields) != 2 || fields[1] != name || !dockerFullID.MatchString(fields[0]) {
+			return "", fmt.Errorf("ambiguous or invalid network lookup for %q: %q", name, lines[0])
+		}
+		return fields[0], nil
+	}
+	object := DockerObject{Kind: "network", Name: name, Daemon: review.Daemon}
+	removed, mayOwn := false, false
+	t.Cleanup(func() {
+		if removed || !mayOwn {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if object.ID == "" {
+			id, err := lookup(ctx)
+			if err != nil {
+				t.Errorf("resolve exact network cleanup ID %q on daemon %q: %v", name, review.Daemon, err)
+				return
+			}
+			if id == "" {
+				return
+			}
+			object.ID = id
+		}
+		if err := dockerRunner(dockerCommand).checkActionDaemon(ctx, review.endpoint, object.Daemon); err != nil {
+			t.Errorf("verify network cleanup daemon: %v", err)
+			return
+		}
+		data, err := dockerCommand(ctx, "--host", review.endpoint, "network", "inspect", "--", object.ID)
+		if err != nil {
+			t.Errorf("verify network cleanup identity: %v", err)
+			return
+		}
+		var networks []inspectedNetwork
+		if err := json.Unmarshal(data, &networks); err != nil || len(networks) != 1 || networks[0].ID != object.ID || networks[0].Name != name || networks[0].Driver != "bridge" || len(networks[0].Containers) != 0 {
+			t.Errorf("refusing unsafe network cleanup: identity/bridge/member verification failed: %v", err)
+			return
+		}
+		if err := DockerResourceAction(ctx, object, "remove"); err != nil {
+			t.Errorf("remove network during cleanup: %v", err)
+		}
+	})
+	if err := executeDockerAction(t.Context(), *review); err != nil {
+		mayOwn = strings.Contains(err.Error(), "Docker request interrupted")
+		t.Fatal(err)
+	}
+	mayOwn = true
+	cleanupCtx, cleanupCancel := context.WithTimeout(t.Context(), 10*time.Second)
+	object.ID, err = lookup(cleanupCtx)
+	cleanupCancel()
+	if err != nil || object.ID == "" {
+		t.Fatalf("resolve created network ID: %q, %v", object.ID, err)
+	}
+	inspect := func() (inspectedNetwork, error) {
+		var network inspectedNetwork
+		data, err := dockerCommand(t.Context(), "--host", review.endpoint, "network", "inspect", "--", object.ID)
+		if err != nil {
+			return network, err
+		}
+		var networks []inspectedNetwork
+		if err := json.Unmarshal(data, &networks); err != nil {
+			return network, err
+		}
+		if len(networks) != 1 {
+			return network, fmt.Errorf("expected one inspected Docker network, got %d", len(networks))
+		}
+		return networks[0], nil
+	}
+	network, err := inspect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if network.ID != object.ID || network.Name != name || network.Driver != "bridge" || len(network.Containers) != 0 {
+		t.Fatalf("unexpected created network: ID=%q driver=%q containers=%d", network.ID, network.Driver, len(network.Containers))
+	}
+	if _, err := ReviewDockerAction(t.Context(), "network", "", "", "", name); err == nil {
+		t.Fatal("review accepted duplicate network name")
+	}
+	wrongDaemon := object
+	wrongDaemon.Daemon = uuid.NewString()
+	if err := DockerResourceAction(t.Context(), wrongDaemon, "remove"); err == nil || !strings.Contains(err.Error(), "daemon changed") {
+		t.Fatalf("expected daemon-changed removal refusal, got %v", err)
+	}
+	if err := executeDockerAction(t.Context(), *review); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("expected original creation review to reject existing network, got %v", err)
+	}
+	if got, err := inspect(); err != nil || got.ID != object.ID {
+		t.Fatalf("wrong-daemon removal changed network: ID=%q err=%v", got.ID, err)
+	}
+	if err := DockerResourceAction(t.Context(), object, "remove"); err != nil {
+		t.Fatal(err)
+	}
+	removed = true
+	data, err := dockerCommand(t.Context(), "--host", review.endpoint, "network", "ls", "--no-trunc", "--filter", "id="+object.ID, "--format", "{{.ID}}")
+	if err != nil || len(data) != 0 {
+		t.Fatalf("network remains after full-ID removal: %q, %v", data, err)
+	}
+}
+
 func TestDockerOwnedPairGatewayNative(t *testing.T) {
 	image := os.Getenv("POORCLOUD_TEST_DOCKER")
 	if image == "" {
@@ -336,6 +462,7 @@ func TestDockerOwnedPairGatewayNative(t *testing.T) {
 	if err := DockerContainerAction(t.Context(), unrelated, "start"); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("owned bridge network lifecycle", testDockerOwnedBridgeNetworkNative)
 	root := t.TempDir()
 	path := filepath.Join(root, "compose.yaml")
 	var source strings.Builder

@@ -183,6 +183,13 @@ func TestDockerNativeContainerDetails(t *testing.T) {
 	}
 	// Docker 28 rejects read-only anonymous volumes.
 	volume := "poorcloud-details-" + uuid.NewString()
+	volumeReview, err := ReviewDockerAction(ctx, "volume", "", "", "", volume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if volumeReview.Daemon != daemon {
+		t.Fatalf("volume review daemon = %q, want %q", volumeReview.Daemon, daemon)
+	}
 	if _, err := run(ctx, "--host", endpoint, "volume", "create", "--", volume); err != nil {
 		t.Fatal(err)
 	}
@@ -197,6 +204,12 @@ func TestDockerNativeContainerDetails(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	if err := executeDockerAction(ctx, *volumeReview); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("stale volume review refusal = %v", err)
+	}
+	if err := DockerResourceAction(ctx, DockerObject{ID: volume, Kind: "volume", Daemon: daemon}, "remove"); err == nil || !strings.Contains(err.Error(), "full immutable image or network ID") {
+		t.Fatalf("volume removal refusal = %v", err)
+	}
 	created, err := run(ctx, "--host", endpoint, "container", "run", "--detach", "--pull=never", "--network=bridge", "--memory=64m", "--cpus=0.5", "--read-only", "--mount=type=volume,source="+volume+",destination=/scratch,readonly", "--publish=127.0.0.1::8080", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint=/bin/sh", "--", image, "-c", "echo detail-stdout; echo detail-stderr >&2; sleep 30")
 	if err != nil {
 		t.Fatal(err)
@@ -216,6 +229,9 @@ func TestDockerNativeContainerDetails(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	if err := DockerContainerAction(ctx, DockerObject{ID: id, Kind: "container", Daemon: daemon + "-wrong"}, "stop"); err == nil || !strings.Contains(err.Error(), "daemon changed") {
+		t.Fatalf("wrong-daemon stop refusal = %v", err)
+	}
 	detail, err := ReadDockerContainerDetails(ctx, DockerObject{ID: id, Kind: "container", Daemon: daemon})
 	if err != nil {
 		t.Fatal(err)
