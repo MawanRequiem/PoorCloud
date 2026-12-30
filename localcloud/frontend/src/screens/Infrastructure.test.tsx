@@ -74,7 +74,7 @@ it('explains linked stack unavailability with the linked project count', async (
   expect(screen.getByText('Unavailable while linked to 3 projects.')).toBeTruthy();
 });
 it('promotes a renamed external container by daemon and full ID only after confirmation', async () => {
-  const container = {id:'sha256:startup-container-full-id',name:'inventory-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,owned:false};
+  const container = {id:'sha256:startup-container-full-id',name:'inventory-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-alpha'],owned:false};
   const link = {daemon:'daemon-a',containerID:container.id,name:'renamed-service'};
   const managed = [{projectID:'project-alpha',name:'Alpha',config:{dockerLinks:[link]}}] as unknown as projects.ProjectState[];
   vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
@@ -91,7 +91,7 @@ it('promotes a renamed external container by daemon and full ID only after confi
 });
 
 it('does not offer promotion for a same-ID link on another daemon', async () => {
-  const container = {id:'same-container-id',name:'inventory-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,owned:false};
+  const container = {id:'same-container-id',name:'inventory-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-beta'],owned:false};
   const managed = [{projectID:'project-alpha',name:'Alpha',config:{dockerLinks:[{daemon:'daemon-b',containerID:container.id,name:'renamed-service'}]}}] as unknown as projects.ProjectState[];
   vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
   render(<Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/>);
@@ -101,7 +101,7 @@ it('does not offer promotion for a same-ID link on another daemon', async () => 
 });
 
 it('cancels startup promotion without changing the preference', async () => {
-  const container = {id:'cancel-container-id',name:'cancel-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,owned:false};
+  const container = {id:'cancel-container-id',name:'cancel-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-alpha'],owned:false};
   const managed = [{projectID:'project-alpha',name:'Alpha',config:{dockerLinks:[{daemon:container.daemon,containerID:container.id,name:container.name}]}}] as unknown as projects.ProjectState[];
   vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
   render(<Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/>);
@@ -113,7 +113,7 @@ it('cancels startup promotion without changing the preference', async () => {
 
 it('keeps Indonesian startup preference off when promotion write fails', async () => {
   localStorage.setItem('lc-lang','id');
-  const container = {id:'failure-container-id',name:'failure-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,owned:false};
+  const container = {id:'failure-container-id',name:'failure-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-alpha'],owned:false};
   const managed = [{projectID:'project-alpha',name:'Alpha',config:{dockerLinks:[{daemon:container.daemon,containerID:container.id,name:container.name}]}}] as unknown as projects.ProjectState[];
   vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
   vi.mocked(SetDockerLinkStartup).mockRejectedValueOnce(new Error('write failed'));
@@ -129,8 +129,8 @@ it('keeps Indonesian startup preference off when promotion write fails', async (
 });
 
 it('does not offer startup promotion to shared containers or owned receipts', async () => {
-  const shared = {id:'shared-startup-id',name:'shared-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,owned:false};
-  const owned = {id:'owned-startup-id',name:'owned-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,owned:true};
+  const shared = {id:'shared-startup-id',name:'shared-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,linkedProjectIDs:['project-alpha','project-beta'],owned:false};
+const owned = {id:'owned-startup-id',name:'owned-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-alpha'],owned:true};
   const managed = [{projectID:'project-alpha',name:'Alpha',config:{dockerLinks:[
     {daemon:'daemon-a',containerID:shared.id,name:shared.name},
     {daemon:'daemon-a',containerID:owned.id,name:owned.name},
@@ -153,7 +153,7 @@ it('disables project startup from its existing link while offline', async () => 
 });
 
 it('shows same-name linked consumers by project ID once each', async () => {
-  const container = {id:'shared-container-id',name:'shared-container',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,owned:false};
+  const container = {id:'shared-container-id',name:'shared-container',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,linkedProjectIDs:['beta','alpha'],owned:false};
   const links = [{daemon:'daemon-a',containerID:container.id,name:container.name}];
   const managed = [
     {projectID:'alpha',name:'API',config:{dockerLinks:links}},
@@ -165,9 +165,68 @@ it('shows same-name linked consumers by project ID once each', async () => {
   const row = await screen.findByRole('row', {name:/shared-container/});
   expect(within(row).getByText('Shared by: API (alpha), API (beta)')).toBeTruthy();
   expect(within(row).getAllByText('Shared by: API (alpha), API (beta)')).toHaveLength(1);
+  const projectOptions = within(screen.getByLabelText('Project')).getAllByRole('option').map(option => option.textContent);
+  expect(projectOptions.filter(option => option === 'API (alpha)')).toHaveLength(1);
+  expect(projectOptions.filter(option => option === 'API (beta)')).toHaveLength(1);
+  expect(projectOptions.filter(option => option?.includes('API'))).toHaveLength(2);
+});
+it('shows dedicated attribution for one verified project link in English and Indonesian', async () => {
+  const container = {id:'dedicated-container-id',name:'dedicated-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['api-project'],owned:false};
+  const managed = [{projectID:'api-project',name:'API',config:{dockerLinks:[{daemon:container.daemon,containerID:container.id,name:container.name}]}}] as unknown as projects.ProjectState[];
+  vi.mocked(ListDockerInfrastructure)
+    .mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}))
+    .mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
+  const english = render(<Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/>);
+  const englishRow = await screen.findByRole('row', {name:/dedicated-service/});
+  expect(within(englishRow).getByText('Dedicated to: API')).toBeTruthy();
+  expect(within(englishRow).queryByText(/Shared by:/)).toBeNull();
+  english.unmount();
+  localStorage.setItem('lc-lang','id');
+  const indonesian = render(<LangProvider><Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/></LangProvider>);
+  localStorage.removeItem('lc-lang');
+  const indonesianRow = await screen.findByRole('row', {name:/dedicated-service/});
+  expect(within(indonesianRow).getByText('Khusus untuk: API')).toBeTruthy();
+  expect(within(indonesianRow).queryByText(/Dibagikan oleh:/)).toBeNull();
+  indonesian.unmount();
+});
+it('does not show dedicated attribution or startup action when linked project snapshot is stale', async () => {
+  const container = {id:'stale-container-id',name:'stale-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,owned:false};
+  const managed = [{projectID:'api-project',name:'API',config:{dockerLinks:[{daemon:container.daemon,containerID:container.id,name:container.name}]}}] as unknown as projects.ProjectState[];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/>);
+  fireEvent.change(await screen.findByLabelText('Project'),{target:{value:'api-project'}});
+  const row = await screen.findByRole('row', {name:/stale-service/});
+  expect(within(row).queryByText(/Dedicated to:/)).toBeNull();
+  expect(within(row).queryByText(/Shared by:/)).toBeNull();
+  expect(screen.queryByRole('button',{name:'Start with project'})).toBeNull();
+  expect(SetDockerLinkStartup).not.toHaveBeenCalled();
+});
+it('does not attribute or promote a same-count replacement consumer', async () => {
+  const container = {id:'replaced-consumer-id',name:'replaced-service',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['beta'],owned:false};
+  const managed = [{projectID:'alpha',name:'Alpha',config:{dockerLinks:[{daemon:container.daemon,containerID:container.id,name:container.name}]}}] as unknown as projects.ProjectState[];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/>);
+  fireEvent.change(await screen.findByLabelText('Project'),{target:{value:'alpha'}});
+  const row = await screen.findByRole('row', {name:/replaced-service/});
+  expect(within(row).queryByText(/Dedicated to:/)).toBeNull();
+  expect(within(row).queryByText(/Shared by:/)).toBeNull();
+  expect(screen.queryByRole('button',{name:'Start with project'})).toBeNull();
+  expect(SetDockerLinkStartup).not.toHaveBeenCalled();
+});
+it('does not promote a container when its consumer IDs are empty', async () => {
+  const container = {id:'empty-consumer-id',name:'empty-consumer',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:[],owned:false};
+  const managed = [{projectID:'alpha',name:'Alpha',config:{dockerLinks:[{daemon:container.daemon,containerID:container.id,name:container.name}]}}] as unknown as projects.ProjectState[];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[container],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/>);
+  fireEvent.change(await screen.findByLabelText('Project'),{target:{value:'alpha'}});
+  const row = await screen.findByRole('row', {name:/empty-consumer/});
+  expect(within(row).queryByText(/Dedicated to:/)).toBeNull();
+  expect(within(row).queryByText(/Shared by:/)).toBeNull();
+  expect(screen.queryByRole('button',{name:'Start with project'})).toBeNull();
+  expect(SetDockerLinkStartup).not.toHaveBeenCalled();
 });
 it('shows projects sharing a container only on the matching daemon and disables lifecycle actions', async () => {
-  const container = {id:'shared-container-id',name:'shared-container',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,owned:false};
+  const container = {id:'shared-container-id',name:'shared-container',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,linkedProjectIDs:['web-project','api-project'],owned:false};
   const links = [{daemon:'daemon-a',containerID:container.id,name:container.name}];
   const managed = [
     {projectID:'api-project',name:'API',config:{dockerLinks:links}},
@@ -185,7 +244,7 @@ it('shows projects sharing a container only on the matching daemon and disables 
 
 it('localizes shared consumer attribution to Indonesian for the exact daemon and container ID', async () => {
   localStorage.setItem('lc-lang', 'id');
-  const container = {id:'shared-container-id',name:'shared-container',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,owned:false};
+  const container = {id:'shared-container-id',name:'shared-container',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,linkedProjectIDs:['web-project','api-project'],owned:false};
   const links = [{daemon:'daemon-a',containerID:container.id,name:container.name}];
   const managed = [
     {projectID:'api-project',name:'API',config:{dockerLinks:links}},

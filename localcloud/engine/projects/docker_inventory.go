@@ -19,14 +19,15 @@ import (
 )
 
 type DockerObject struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Kind           string `json:"kind"`
-	Status         string `json:"status"`
-	Image          string `json:"image,omitempty"`
-	Daemon         string `json:"daemon"`
-	LinkedProjects int    `json:"linkedProjects"`
-	Owned          bool   `json:"owned"`
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	Kind             string   `json:"kind"`
+	Status           string   `json:"status"`
+	Image            string   `json:"image,omitempty"`
+	Daemon           string   `json:"daemon"`
+	LinkedProjects   int      `json:"linkedProjects"`
+	LinkedProjectIDs []string `json:"linkedProjectIDs,omitempty"`
+	Owned            bool     `json:"owned"`
 }
 
 type DockerLink struct {
@@ -234,16 +235,26 @@ func readExternalDockerLogs(ctx context.Context, endpoint, id string) (string, b
 var dockerLinkMu sync.Mutex
 
 func dockerLinkUsage(object DockerObject) (count int, reserved bool) {
+	return dockerLinkUsageWithIDs(object, nil)
+}
+
+func dockerLinkUsageWithIDs(object DockerObject, projectIDs *[]string) (count int, reserved bool) {
 	registry.mu.RLock()
 	defer registry.mu.RUnlock()
-	for _, p := range registry.projects {
+	for projectID, p := range registry.projects {
 		for _, link := range p.Config.DockerLinks {
 			if link.Daemon == object.Daemon && link.ContainerID == object.ID {
 				count++
 				reserved = reserved || link.StartWithProject
+				if projectIDs != nil {
+					*projectIDs = append(*projectIDs, projectID)
+				}
 				break
 			}
 		}
+	}
+	if projectIDs != nil {
+		slices.Sort(*projectIDs)
 	}
 	return count, reserved
 }
@@ -554,7 +565,7 @@ func (run dockerRunner) inventoryWithComposeReceipt(ctx context.Context, receipt
 			objects[i].Kind = kind
 			objects[i].Daemon = daemon
 			if kind == "container" {
-				objects[i].LinkedProjects = dockerLinkCount(objects[i])
+				objects[i].LinkedProjects, _ = dockerLinkUsageWithIDs(objects[i], &objects[i].LinkedProjectIDs)
 			}
 		}
 		inventory = append(inventory, objects...)

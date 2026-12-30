@@ -2,6 +2,7 @@ package projects
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -106,6 +107,96 @@ func TestDockerCapabilityDiagnostics(t *testing.T) {
 				t.Fatalf("diagnostic = %v, want safe %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestDockerInventoryLinkedProjectIDs(t *testing.T) {
+	ResetForTesting(t.TempDir())
+	t.Cleanup(func() { ResetForTesting(t.TempDir()) })
+
+	first, err := RegisterProject(testScan("first consumer"), testConfig(3311, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := RegisterProject(testScan("second consumer"), testConfig(3313, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherDaemon, err := RegisterProject(testScan("other daemon consumer"), testConfig(3315, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	containerID := strings.Repeat("a", 64)
+	unrelatedID := strings.Repeat("b", 64)
+	const daemon = "inventory-daemon"
+	for id, links := range map[string][]DockerLink{
+		first: {
+			{Daemon: daemon, ContainerID: containerID},
+			{Daemon: daemon, ContainerID: containerID},
+		},
+		second:      {{Daemon: daemon, ContainerID: containerID}},
+		otherDaemon: {{Daemon: "different-daemon", ContainerID: containerID}},
+	} {
+		if err := changeProject(id, func(p *Project) error {
+			p.Config.DockerLinks = links
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run := dockerRunner(func(_ context.Context, args ...string) ([]byte, error) {
+		if args[0] == "context" {
+			return []byte("unix:///var/run/docker.sock"), nil
+		}
+		switch args[2] {
+		case "info":
+			return []byte(daemon), nil
+		case "container":
+			return []byte(`{"ID":"` + containerID + `","Names":"shared"}` + "\n" + `{"ID":"` + unrelatedID + `","Names":"unrelated"}`), nil
+		case "image", "volume", "network":
+			return nil, nil
+		case "compose":
+			return nil, errComposeUnavailable
+		default:
+			return nil, errors.New("unexpected Docker command")
+		}
+	})
+	objects, _, err := run.inventory(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	type consumerDockerObject struct {
+		ID               string   `json:"id"`
+		Kind             string   `json:"kind"`
+		Daemon           string   `json:"daemon"`
+		LinkedProjectIDs []string `json:"linkedProjectIDs"`
+	}
+	wantIDs := []string{first, second}
+	if wantIDs[0] > wantIDs[1] {
+		wantIDs[0], wantIDs[1] = wantIDs[1], wantIDs[0]
+	}
+	seen := map[string]consumerDockerObject{}
+	for _, object := range objects {
+		encoded, err := json.Marshal(object)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded consumerDockerObject
+		if err := json.Unmarshal(encoded, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if decoded.Kind == "container" {
+			seen[decoded.ID] = decoded
+		}
+	}
+	shared, ok := seen[containerID]
+	if !ok || shared.ID != containerID || shared.Daemon != daemon || len(shared.LinkedProjectIDs) != len(wantIDs) || shared.LinkedProjectIDs[0] != wantIDs[0] || shared.LinkedProjectIDs[1] != wantIDs[1] {
+		t.Fatalf("shared container consumer = %+v, want daemon %q and linked IDs %v", shared, daemon, wantIDs)
+	}
+	unrelated, ok := seen[unrelatedID]
+	if !ok || unrelated.ID != unrelatedID || unrelated.Daemon != daemon || len(unrelated.LinkedProjectIDs) != 0 {
+		t.Fatalf("unrelated container consumer = %+v, want no linked IDs", unrelated)
 	}
 }
 
