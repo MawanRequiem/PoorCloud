@@ -135,7 +135,8 @@ func TestDockerNativeExplicitBuild(t *testing.T) {
 	}
 	root := t.TempDir()
 	file := filepath.Join(root, "Dockerfile")
-	if err := os.WriteFile(file, []byte("FROM scratch\nCOPY fixture.txt /fixture.txt\n"), 0600); err != nil {
+	fixtureLabel := "io.poorcloud.test.fixture=" + uuid.NewString()
+	if err := os.WriteFile(file, []byte("FROM scratch\nLABEL "+fixtureLabel+"\nCOPY fixture.txt /fixture.txt\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	repo, tag := "poorcloud-build-fixture", uuid.NewString()
@@ -160,7 +161,16 @@ func TestDockerNativeExplicitBuild(t *testing.T) {
 	if review.PreviousImage != "" {
 		t.Fatal("disposable tag is already present")
 	}
+	obsoleteReview, err := ReviewDockerAction(t.Context(), "build", image, root, file, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if obsoleteReview.PreviousImage != "" {
+		t.Fatal("disposable tag is already present")
+	}
 	run := dockerRunner(dockerCommand)
+	var id string
+	var idErr error
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -168,28 +178,71 @@ func TestDockerNativeExplicitBuild(t *testing.T) {
 			t.Errorf("fixture daemon changed: %v", err)
 			return
 		}
-		id, err := run.currentImageTag(ctx, review.endpoint, image)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		if id != "" {
+		if idErr == nil && composeImageID.MatchString(id) {
+			currentID, err := run.currentImageTag(ctx, review.endpoint, image)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if currentID == "" {
+				return
+			}
+			if currentID != id {
+				t.Errorf("refusing to remove replacement fixture image %s; built image was %s", currentID, id)
+				return
+			}
 			if err := DockerResourceAction(ctx, DockerObject{Kind: "image", ID: id, Daemon: review.Daemon}, "remove"); err != nil {
 				t.Errorf("remove disposable fixture: %v", err)
 			}
+			return
+		}
+		data, err := run(ctx, "--host", review.endpoint, "image", "ls", "--no-trunc", "--filter", "label="+fixtureLabel, "--format", "{{.ID}}")
+		if err != nil {
+			t.Errorf("find labeled fixture image: %v", err)
+			return
+		}
+		candidates := strings.Fields(string(data))
+		if len(candidates) == 0 {
+			return
+		}
+		if len(candidates) != 1 || !composeImageID.MatchString(candidates[0]) {
+			t.Errorf("refusing cleanup: fixture label resolved to ambiguous or mutable image IDs: %v", candidates)
+			return
+		}
+		inspect, err := run(ctx, "--host", review.endpoint, "image", "inspect", "--format", `{{.Id}}|{{index .Config.Labels "io.poorcloud.test.fixture"}}`, "--", candidates[0])
+		if err != nil {
+			t.Errorf("verify labeled fixture image: %v", err)
+			return
+		}
+		inspectedID, label, _ := strings.Cut(strings.TrimSpace(string(inspect)), "|")
+		if inspectedID != candidates[0] || !composeImageID.MatchString(inspectedID) || label != strings.TrimPrefix(fixtureLabel, "io.poorcloud.test.fixture=") {
+			t.Errorf("refusing cleanup: fixture image identity or label did not match")
+			return
+		}
+		if err := DockerResourceAction(ctx, DockerObject{Kind: "image", ID: inspectedID, Daemon: review.Daemon}, "remove"); err != nil {
+			t.Errorf("remove labeled disposable fixture: %v", err)
 		}
 	})
 	if err := executeDockerAction(t.Context(), *review); err != nil {
 		t.Fatal(err)
 	}
-	id, err := run.currentImageTag(t.Context(), review.endpoint, image)
-	if err != nil || !composeImageID.MatchString(id) {
-		t.Fatalf("explicit build did not return the reviewed tag: %v", err)
+	id, idErr = run.currentImageTag(t.Context(), review.endpoint, image)
+	if idErr != nil || !composeImageID.MatchString(id) {
+		t.Fatalf("explicit build did not return the reviewed tag: %v", idErr)
+	}
+	if err := executeDockerAction(t.Context(), *obsoleteReview); err == nil || !strings.Contains(err.Error(), "local image tag changed") {
+		t.Fatalf("obsolete build review did not reject changed local tag: %v", err)
+	}
+	if currentID, err := run.currentImageTag(t.Context(), review.endpoint, image); err != nil || currentID != id {
+		t.Fatalf("obsolete build review changed the built tag: %v", err)
 	}
 	if registry != "" {
 		publication, err := ReviewDockerAction(t.Context(), "push", image, "", "", "")
 		if err != nil || publication.PreviousImage != id {
 			t.Fatalf("review did not resolve the built image: %v", err)
+		}
+		if publication.Registry != registry {
+			t.Fatalf("publication registry %q does not match fixture registry %q", publication.Registry, registry)
 		}
 		if err := executeDockerAction(t.Context(), *publication); err != nil {
 			t.Fatal(err)
