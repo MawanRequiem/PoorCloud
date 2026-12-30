@@ -43,6 +43,10 @@ On Linux without usable cgroups, install `taskset` and `prlimit` in `/usr/bin` o
 
 For a local smoke test, run `node test-note-app/server.js` from the repository root and open [localhost:3000](http://localhost:3000). Stop it with Ctrl+C before using the same port in PoorCloud. This tests the sample server, not the tunnel or Vercel.
 
+Managed runtimes: Node.js 20.18.0 and 22.17.1, Bun 1.1.29, Python 3.12.7, and Go 1.23.1 for Linux x64/arm64 and Windows x64. On Linux, managed Node.js, Bun, and Python require glibc. Bun on x64 requires AVX2.
+
+FrankenPHP 1.12.7 (PHP 8.5.11) is managed on Linux x64 only, for classic projects and prepared Laravel projects using their public root. macOS managed runtimes and managed PHP on Windows are not supported; no universal framework support is implied. Choose a system or managed runtime per service; PoorCloud does not change global `PATH`.
+
 ## Connect a local API to Vercel
 
 1. Make the frontend read its API base URL from a variable such as `VITE_API_URL` or `NEXT_PUBLIC_API_URL`. Use the exact key your app reads. Only put public information in browser-visible variables.
