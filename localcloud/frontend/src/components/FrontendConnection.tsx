@@ -25,6 +25,24 @@ interface FrontendConnectionProps {
   onUpdated: () => void;
 }
 
+const isBackendAvailable = (
+  endpointMode: string | undefined,
+  backendURL: string,
+  healthStatus: string,
+  tunnelStatus: string,
+  publishingStatus: string,
+) => endpointMode !== "local" && (endpointMode === "external" || (
+  healthStatus === "healthy" && tunnelStatus === "CONNECTED" && publishingStatus === "connected"
+)) && !!backendURL;
+
+const matchesFrontendConfig = (
+  saved: projects.FrontendConfig | undefined,
+  config: projects.FrontendConfig,
+) => !!saved && Object.entries(config).every(([key, value]) => {
+  const current = saved[key as keyof projects.FrontendConfig];
+  return value === current || (current === undefined && (value === "" || value === false || value === "browser"));
+});
+
 export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
   project,
   onClose,
@@ -38,7 +56,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
   const canResume = !!project.deployment?.deploymentID && ["syncing", "unknown"].includes(project.deployment?.status || "");
   const endpointMode = project.config?.backendEndpoint?.mode;
   const backendURL = endpointMode === "external" ? project.config?.backendEndpoint?.endpointURL || "" : project.backendEndpointURL || project.tunnelURL;
-  const endpointReady = endpointMode !== "local" && (endpointMode === "external" ? !!backendURL : project.healthStatus === "healthy" && project.tunnelStatus === "CONNECTED" && project.publishingStatus === "connected" && !!backendURL);
+  const endpointReady = isBackendAvailable(endpointMode, backendURL, project.healthStatus, project.tunnelStatus, project.publishingStatus);
 
 
   const [vercelConnections, setVercelConnections] = useState<core.ProviderConnection[]>([]);
@@ -178,18 +196,14 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
         target, branch: target === "preview" ? branch.trim() : "", envKey: envKey.trim(),
         requestMode, origin: "", autoSync,
       };
-      const matchesFrontendConfig = (saved: typeof existing) => !!saved && Object.entries(frontendCfg).every(([key, value]) => {
-        const current = saved[key as keyof typeof saved];
-        return value === current || (current === undefined && (value === "" || value === false || value === "browser"));
-      });
-      const sameLink = matchesFrontendConfig(existing);
+      const sameLink = matchesFrontendConfig(existing, frontendCfg as projects.FrontendConfig);
       let reviewProject = project;
       if (!sameLink) {
         await ConnectFrontend(project.projectID, frontendCfg as projects.FrontendConfig);
         reviewProject = await GetProject(project.projectID) as ProjectState;
-        const saved = reviewProject.config?.frontend;
-        if (!matchesFrontendConfig(saved)) {
-          throw new Error("Frontend configuration changed during review. Review the current configuration again.");
+      const saved = reviewProject.config?.frontend;
+      if (!matchesFrontendConfig(saved, frontendCfg as projects.FrontendConfig)) {
+          throw new Error(text("Frontend configuration changed during review. Review the current configuration again.", "Konfigurasi frontend berubah selama peninjauan. Tinjau kembali konfigurasi saat ini."));
         }
       }
       const staticDelivery = reviewProject.config?.vercelDelivery?.deliveryMode === "static";
@@ -301,10 +315,7 @@ export const FrontendConnection: React.FC<FrontendConnectionProps> = ({
         autoSync,
       };
 
-      const sameLink = !!existing && Object.entries(frontendCfg).every(([key, value]) => {
-        const saved = existing[key as keyof typeof existing];
-        return value === saved || (saved === undefined && (value === "" || value === false || value === "browser"));
-      });
+      const sameLink = matchesFrontendConfig(existing, frontendCfg as projects.FrontendConfig);
       if (!sameLink) {
         await ConnectFrontend(project.projectID, frontendCfg as projects.FrontendConfig);
         onUpdated();

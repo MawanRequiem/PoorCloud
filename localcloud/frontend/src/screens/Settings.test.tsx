@@ -16,6 +16,12 @@ vi.mock('../../wailsjs/go/main/App',()=>({
 }));
 vi.mock('../../wailsjs/runtime/runtime',()=>({BrowserOpenURL:vi.fn()}));
 beforeEach(()=>{sessionStorage.clear();localStorage.clear();localStorage.setItem('lc-lang','en');localStorage.setItem('lc-theme','dark')});
+const openDiagnostics = async (language: string) => {
+  localStorage.setItem('lc-lang', language);
+  vi.mocked(LoadConfig).mockResolvedValue(core.AppConfig.createFrom({ revision: 1 }));
+  render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={() => {}} /></LangProvider></ThemeProvider>);
+  fireEvent.click(screen.getByRole('button', { name: /diagnostics|diagnostik/i }));
+};
 
 it.each([null, 'unsupported', 'en', 'id'])('uses English unless Indonesian was explicitly saved (%s)', async saved => {
   if (saved === null) localStorage.removeItem('lc-lang');
@@ -96,11 +102,7 @@ it.each([
   ['en', 'Saved. Restart or rebuild opted-in services to use the changes.'],
   ['id', 'Tersimpan. Mulai ulang atau bangun ulang layanan yang memilih untuk menggunakan perubahan ini.'],
 ])('shows %s global environment save feedback', async (language, message) => {
-  localStorage.setItem('lc-lang', language);
-  const config = core.AppConfig.createFrom({ revision: 1 });
-  vi.mocked(LoadConfig).mockResolvedValue(config);
-  render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={() => {}} /></LangProvider></ThemeProvider>);
-  fireEvent.click(screen.getByRole('button', { name: /diagnostics|diagnostik/i }));
+  await openDiagnostics(language);
   fireEvent.change(await screen.findByLabelText(language === 'id' ? 'Variabel global (NAME=value)' : 'Global variables (NAME=value)'), { target: { value: 'APP_MODE=test' } });
   fireEvent.click(screen.getByRole('button', { name: language === 'id' ? 'Simpan variabel global' : 'Save global variables' }));
   expect(await screen.findByText(message)).toBeTruthy();
@@ -111,11 +113,7 @@ it.each([
   ['en', 'Log retention saved.'],
   ['id', 'Retensi log tersimpan.'],
 ])('shows %s retention save feedback', async (language, message) => {
-  localStorage.setItem('lc-lang', language);
-  const config = core.AppConfig.createFrom({ revision: 1 });
-  vi.mocked(LoadConfig).mockResolvedValue(config);
-  render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={() => {}} /></LangProvider></ThemeProvider>);
-  fireEvent.click(screen.getByRole('button', { name: /diagnostics|diagnostik/i }));
+  await openDiagnostics(language);
   fireEvent.click(screen.getByRole('button', { name: language === 'id' ? 'Simpan retensi log' : 'Save log retention' }));
   expect(await screen.findByText(message)).toBeTruthy();
 expect(SaveConfig).toHaveBeenCalledWith(expect.objectContaining({ revision: 1, logRetention: { days: 7, projectMB: 100, totalMB: 500 } }));

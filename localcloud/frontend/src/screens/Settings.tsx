@@ -34,7 +34,7 @@ import {
   InstallDownloadedUpdate,
 } from "../../wailsjs/go/main/App";
 import { BrowserOpenURL } from "../../wailsjs/runtime/runtime";
-import { useLang, useT } from "../i18n";
+import { useLang } from "../i18n";
 import { useTheme, type Theme } from "../theme";
 import type { core } from "../../wailsjs/go/models";
 import type { ProjectState } from "../types";
@@ -55,15 +55,22 @@ const defaultHostProtection: core.HostProtection = {
 
 export const autoUpdateCheckKey = "lc-auto-update-check";
 const REPO_URL = "https://github.com/MawanRequiem/PoorCloud";
-
+const canInstallDownloadedUpdate = (
+  updateState: core.UpdateState | null | undefined,
+  downloadedVersion?: string,
+  downloadedName?: string,
+): boolean => !updateState?.packageManaged
+  && !!updateState?.manifest
+  && downloadedVersion === updateState.manifest.version
+  && !!downloadedName
+  && (downloadedName.endsWith("-installer.exe") || downloadedName.endsWith(".AppImage"));
 export const Settings: React.FC<SettingsProps> = ({
   sidebarOpen,
   onBack,
   projects = [],
   discoveredUpdate,
 }) => {
-  const t = useT();
-  const { lang, setLang } = useLang();
+  const { lang, setLang, t } = useLang();
   const text = (en: string, id: string) => lang === "id" ? id : en;
   const { setTheme, previewTheme } = useTheme();
 
@@ -1018,13 +1025,13 @@ export const Settings: React.FC<SettingsProps> = ({
                     onClick={handleSaveCloudflaredOverride}
                     className="rounded-lg border border-line bg-surface px-4 h-10 text-[13px] hover:border-line-strong"
                   >
-                    Save Override
+                    {text("Save Override", "Simpan Override")}
                   </button>
                 </div>
               </div>
             </div>
 
-            <button type="button" className="panel-button" onClick={() => setActiveTab("runtimes")}>Manage runtime versions</button>
+            <button type="button" className="panel-button" onClick={() => setActiveTab("runtimes")}>{text("Manage runtime versions", "Kelola versi runtime")}</button>
 
             <section className="rounded-xl border border-line bg-surface p-5 space-y-3">
               <h3 className="font-semibold">{text("Signed updates", "Pembaruan bertanda tangan")}</h3>
@@ -1034,7 +1041,7 @@ export const Settings: React.FC<SettingsProps> = ({
               }}/>{text("Check for signed updates at startup", "Periksa pembaruan bertanda tangan saat mulai")}</label>
               <button type="button" className="panel-button" disabled={updateBusy} onClick={()=>void checkUpdates()}>{updateBusy?text('Checking…','Memeriksa…'):text('Check for updates','Periksa pembaruan')}</button>
               {updateState&&<div className="space-y-2"><p>{text("Installed", "Terpasang")}: {updateState.installed}</p>{updateState.manifest?<p>{text("Verified release", "Rilis terverifikasi")}: {updateState.manifest.version}</p>:<p>{text("No newer signed release available.", "Tidak ada rilis bertanda tangan yang lebih baru.")}</p>}{updateState.packageManaged?<p className="text-muted">{text("Install updates through your Linux package manager.", "Instal pembaruan melalui pengelola paket Linux.")}</p>:updateState.manifest?.assets.filter(asset=>sysInfo?.os==='windows'?asset.name.endsWith('.exe')||asset.name.endsWith('.zip'):asset.name.endsWith('.AppImage')).map(asset=><button type="button" key={asset.name} className="panel-button mr-2" disabled={updateBusy} onClick={()=>void downloadUpdate(asset.name)}>{text("Download", "Unduh")} {asset.name}</button>)}</div>}
-              {!updateState?.packageManaged && downloadedUpdate?.version === updateState?.manifest?.version && downloadedUpdate && (downloadedUpdate.name.endsWith('-installer.exe') || downloadedUpdate.name.endsWith('.AppImage')) && <button type="button" className="panel-button" disabled={updateBusy} onClick={()=>void installUpdate()}>{text("Install verified update", "Instal pembaruan terverifikasi")}</button>}
+              {canInstallDownloadedUpdate(updateState, downloadedUpdate?.version, downloadedUpdate?.name) && <button type="button" className="panel-button" disabled={updateBusy} onClick={()=>void installUpdate()}>{text("Install verified update", "Instal pembaruan terverifikasi")}</button>}
               {releaseNotesURL && <a className="text-accent underline" href={releaseNotesURL} onClick={e => { e.preventDefault(); BrowserOpenURL(releaseNotesURL); }}>{text("Read release notes", "Baca catatan rilis")}</a>}
               {updateMessage&&<p className="text-muted break-all" role="status">{updateMessage}</p>}
             </section>

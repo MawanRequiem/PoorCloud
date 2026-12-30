@@ -131,8 +131,18 @@ function ProjectActivity({projectID}: {projectID:string}) {
   },[projectID,journal]);
   return <section className="rounded-xl border border-line bg-surface p-4 space-y-2">
     <h3 className="font-semibold">{text("Project activity", "Aktivitas proyek")}</h3>
-    <div className="flex flex-wrap gap-2">{(['events','deployments'] as const).map(kind=><button type="button" key={kind} className="panel-button" aria-pressed={journal===kind} onClick={()=>{if(journal===kind)return;setItems(undefined);setError('');setJournal(kind);}}>{kind==='events'?text('Events','Aktivitas'):text('Deployment history','Riwayat penerapan')}</button>)}</div>
-    {error ? <p role="alert" className="text-warn-fg">{error}</p> : journal && (!items ? <p role="status">{text('Loading activity…','Memuat aktivitas…')}</p> : !items.length ? <p className="text-muted">{text('No activity recorded.','Belum ada aktivitas.')}</p> : <ul className="max-h-64 overflow-auto divide-y divide-line">{items.map((item,index)=><li key={`${item.timestamp}:${index}`} className="py-1"><time dateTime={new Date(item.timestamp).toISOString()} className="text-muted">{new Date(item.timestamp).toLocaleString()}</time> · {item.serviceID && `${item.serviceID} · `}{item.kind} · {item.status}</li>)}</ul>)}
+    <div className="flex flex-wrap gap-2">{(['events','deployments'] as const).map(kind=><button type="button" key={kind} className="panel-button" aria-pressed={journal===kind} onClick={()=>{
+      if (journal === kind) {
+        return;
+      }
+      setItems(undefined);
+      setError('');
+      setJournal(kind);
+    }}>{kind==='events'?text('Events','Aktivitas'):text('Deployment history','Riwayat penerapan')}</button>)}</div>
+    {error && <p role="alert" className="text-warn-fg">{error}</p>}
+    {!error && journal && !items && <output className="block" aria-live="polite">{text('Loading activity…','Memuat aktivitas…')}</output>}
+    {!error && journal && items && items.length === 0 && <p className="text-muted">{text('No activity recorded.','Belum ada aktivitas.')}</p>}
+    {!error && journal && items && items.length > 0 && <ul className="max-h-64 overflow-auto divide-y divide-line">{items.map((item,index)=><li key={`${item.timestamp}:${index}`} className="py-1"><time dateTime={new Date(item.timestamp).toISOString()} className="text-muted">{new Date(item.timestamp).toLocaleString()}</time> · {item.serviceID && `${item.serviceID} · `}{item.kind} · {item.status}</li>)}</ul>}
   </section>;
 }
 
