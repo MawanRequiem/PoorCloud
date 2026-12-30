@@ -97,19 +97,25 @@ func TestDockerInventoryMarksOnlyReceiptVerifiedComposeMembersOwned(t *testing.T
 	registry.projects["other-daemon"] = &Project{ProjectID: "other-daemon", Config: ProjectConfig{DockerLinks: []DockerLink{{Daemon: "daemon-2", ContainerID: ids[0]}}}}
 	stackJSON := `[{"Name":"owned-stack","Status":"running(2)"},{"Name":"external-stack","Status":"running(1)"}]`
 	for _, tc := range []struct {
-		name   string
-		verify func(string, string, string, string) error
-		owned  bool
+		name       string
+		verify     func(string, string, string, string) error
+		owned      bool
+		linkedIDs  []string
+		missingRun bool
+		badLastID  bool
 	}{
 		{"verified receipt", func(daemonArg, endpointArg, _, _ string) error {
 			if daemonArg != daemon || endpointArg != "unix:///var/run/docker.sock" {
 				t.Errorf("receipt callback got daemon=%q endpoint=%q", daemonArg, endpointArg)
 			}
 			return nil
-		}, true},
-		{"rejected receipt", func(string, string, string, string) error { return errors.New("unverified") }, false},
+		}, true, []string{"one", "two"}, false, false},
+		{"rejected receipt", func(string, string, string, string) error { return errors.New("unverified") }, false, []string{"one", "two"}, false, false},
+		{"missing run labels", func(string, string, string, string) error { return nil }, false, []string{"one", "two"}, true, false},
+		{"malformed last member identity", func(string, string, string, string) error { return nil }, false, nil, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			currentProject := ""
 			cli := dockerRunner(func(_ context.Context, args ...string) ([]byte, error) {
 				switch {
 				case args[0] == "context":
@@ -120,6 +126,11 @@ func TestDockerInventoryMarksOnlyReceiptVerifiedComposeMembersOwned(t *testing.T
 					return []byte(stackJSON), nil
 				case args[2] == "container" && args[3] == "ls":
 					if args[len(args)-1] == "{{.ID}}" {
+						currentProject = "owned-stack"
+						if strings.Contains(strings.Join(args, " "), "external-stack") {
+							currentProject = "external-stack"
+							return []byte(ids[0] + "\n"), nil
+						}
 						return []byte(strings.Join(ids, "\n") + "\n"), nil
 					}
 					return []byte{}, nil
@@ -128,7 +139,19 @@ func TestDockerInventoryMarksOnlyReceiptVerifiedComposeMembersOwned(t *testing.T
 				case args[2] == "compose" && args[3] == "version":
 					return []byte("2.0"), nil
 				case args[2] == "container" && args[3] == "inspect":
-					return []byte(args[len(args)-1] + "|svc_01234567-89ab-cdef-0123-456789abcdef|owned-stack"), nil
+					id := args[len(args)-1]
+					project := currentProject
+					if project == "external-stack" {
+						project = "different-stack"
+					}
+					runID := "svc_01234567-89ab-cdef-0123-456789abcdef"
+					if tc.missingRun {
+						runID = ""
+					}
+					if tc.badLastID && id == ids[1] {
+						id = "invalid"
+					}
+					return []byte(id + "|" + runID + "|" + project), nil
 				default:
 					t.Fatalf("unexpected command %v", args)
 					return nil, nil
@@ -140,26 +163,19 @@ func TestDockerInventoryMarksOnlyReceiptVerifiedComposeMembersOwned(t *testing.T
 			}
 			stacks := []DockerObject{}
 			for _, object := range inventory {
-				if object.Kind == "compose" {
-					stacks = append(stacks, object)
+				if object.Kind != "compose" {
+					continue
+				}
+				stacks = append(stacks, object)
+				if object.Name == "owned-stack" {
+					if object.Owned != tc.owned || object.LinkedProjects != len(tc.linkedIDs) || !reflect.DeepEqual(object.LinkedProjectIDs, tc.linkedIDs) {
+						t.Fatalf("owned stack=%+v, want owned=%t linked IDs=%v", object, tc.owned, tc.linkedIDs)
+					}
+				} else if object.Name == "external-stack" && (object.Owned || object.LinkedProjects != 0 || len(object.LinkedProjectIDs) != 0) {
+					t.Fatalf("external stack=%+v, want unowned and unlinked", object)
 				}
 			}
-			owned, external := map[string]bool{}, map[string]bool{}
-			for _, stack := range stacks {
-				if stack.Name == "owned-stack" {
-					owned[stack.Name] = stack.Owned
-					wantLinkedProjects := 0
-					if tc.owned {
-						wantLinkedProjects = 2
-					}
-					if stack.LinkedProjects != wantLinkedProjects {
-						t.Fatalf("owned stack linked project count=%d, want %d", stack.LinkedProjects, wantLinkedProjects)
-					}
-				} else if stack.Name == "external-stack" {
-					external[stack.Name] = stack.Owned
-				}
-			}
-			if len(stacks) != 2 || owned["owned-stack"] != tc.owned || external["external-stack"] {
+			if len(stacks) != 2 {
 				t.Fatalf("stacks=%+v", stacks)
 			}
 		})

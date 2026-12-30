@@ -585,17 +585,9 @@ func (run dockerRunner) inventoryWithComposeReceipt(ctx context.Context, receipt
 			stacks[i].Daemon = daemon
 			ids, discoveryErr := discoverDockerComposeMembers(ctx, stacks[i], daemon, run, receipt)
 			stacks[i].Owned = discoveryErr == nil && len(ids) > 0
-			if discoveryErr == nil {
-				registry.mu.RLock()
-				for _, project := range registry.projects {
-					for _, link := range project.Config.DockerLinks {
-						if link.Daemon == daemon && slices.Contains(ids, link.ContainerID) {
-							stacks[i].LinkedProjects++
-							break
-						}
-					}
-				}
-				registry.mu.RUnlock()
+			if len(ids) > 0 {
+				stacks[i].LinkedProjectIDs = linkedDockerComposeProjectIDs(daemon, ids)
+				stacks[i].LinkedProjects = len(stacks[i].LinkedProjectIDs)
 			}
 		}
 		inventory = append(inventory, stacks...)
@@ -610,6 +602,24 @@ func (run dockerRunner) inventoryWithComposeReceipt(ctx context.Context, receipt
 		return nil, false, fmt.Errorf("Docker daemon changed; refresh inventory")
 	}
 	return inventory, composeAvailable, nil
+}
+
+func linkedDockerComposeProjectIDs(daemon string, ids []string) []string {
+	registry.mu.RLock()
+	var projectIDs []string
+	for projectID, project := range registry.projects {
+		for _, link := range project.Config.DockerLinks {
+			if link.Daemon == daemon {
+				if _, found := slices.BinarySearch(ids, link.ContainerID); found {
+					projectIDs = append(projectIDs, projectID)
+					break
+				}
+			}
+		}
+	}
+	registry.mu.RUnlock()
+	slices.Sort(projectIDs)
+	return projectIDs
 }
 
 func checkDockerDaemon(object DockerObject, current string) error {

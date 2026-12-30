@@ -78,6 +78,9 @@ func verifyComposeReceiptState(d dockerRun) error {
 	return nil
 }
 
+// discoverDockerComposeMembers returns nil IDs for discovery or membership errors.
+// Ownership errors return all verified member IDs so inventory can display them;
+// lifecycle callers must reject every error before mutating the stack.
 func discoverDockerComposeMembers(ctx context.Context, object DockerObject, daemon string, run dockerRunner, receipt func(daemon, endpoint, id, runID string) error) ([]string, error) {
 	endpoint, err := run.endpoint(ctx)
 	if err != nil {
@@ -110,6 +113,7 @@ func discoverDockerComposeMembers(ctx context.Context, object DockerObject, daem
 	if len(slices.Compact(ids)) != len(ids) {
 		return nil, fmt.Errorf("Compose stack inventory returned duplicate containers")
 	}
+	var ownershipErr error
 	for _, id := range ids {
 		current, err = run.daemonIdentity(ctx, endpoint)
 		if err != nil {
@@ -124,14 +128,21 @@ func discoverDockerComposeMembers(ctx context.Context, object DockerObject, daem
 		}
 		inspectedID, labels, _ := strings.Cut(strings.TrimSpace(string(inspect)), "|")
 		runID, composeProject, _ := strings.Cut(labels, "|")
-		if inspectedID != id || composeProject != object.ID || !strings.HasPrefix(runID, "svc_") {
-			return nil, fmt.Errorf("Compose stack contains a container without verified PoorCloud ownership")
+		if inspectedID != id || composeProject != object.ID {
+			return nil, fmt.Errorf("Compose stack inventory returned a mismatched container identity")
+		}
+		if ownershipErr != nil {
+			continue
+		}
+		if !strings.HasPrefix(runID, "svc_") {
+			ownershipErr = fmt.Errorf("Compose stack contains a container without verified PoorCloud ownership")
+			continue
 		}
 		if err := receipt(daemon, endpoint, id, runID); err != nil {
-			return nil, err
+			ownershipErr = err
 		}
 	}
-	return ids, nil
+	return ids, ownershipErr
 }
 
 func dockerComposeStackAction(ctx context.Context, object DockerObject, action string, run dockerRunner, receipt func(daemon, endpoint, id, runID string) error) error {

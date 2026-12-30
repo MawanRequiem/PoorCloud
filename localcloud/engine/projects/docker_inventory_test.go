@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -353,7 +354,7 @@ func TestDockerNativeReadOnlyInventory(t *testing.T) {
 
 // Run explicitly with POORCLOUD_TEST_DOCKER set to an already-local test image
 // that provides /bin/sleep. The test never pulls or mounts anything.
-func newDockerLinkFixture(t *testing.T, image string) (DockerObject, func(string)) {
+func newDockerLinkFixture(t *testing.T, image, composeProject string) (DockerObject, func(string)) {
 	t.Helper()
 	ctx := t.Context()
 	run := dockerRunner(dockerCommand)
@@ -365,7 +366,16 @@ func newDockerLinkFixture(t *testing.T, image string) (DockerObject, func(string
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := dockerCommand(ctx, "--host", endpoint, "container", "create", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--entrypoint=/bin/sleep", "--", image, "120")
+	args := []string{"--host", endpoint, "container", "create", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges"}
+	if composeProject != "" {
+		args = append(args, "--label", "com.docker.compose.project="+composeProject,
+			"--label", "com.docker.compose.service=fixture",
+			"--label", "com.docker.compose.config-hash=test",
+			"--label", "com.docker.compose.oneoff=False",
+			"--label", "com.docker.compose.project.config_files=/tmp/poorcloud-external-compose.yml")
+	}
+	args = append(args, "--entrypoint=/bin/sleep", "--", image, "120")
+	created, err := dockerCommand(ctx, args...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +422,11 @@ func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
 	}
 	r04Reset(t)
 	ctx := t.Context()
-	object, checkRunning := newDockerLinkFixture(t, image)
+	composeProject := ""
+	if os.Getenv("POORCLOUD_TEST_DOCKER_COMPOSE") == "1" {
+		composeProject = "poorcloud-test-" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	}
+	object, checkRunning := newDockerLinkFixture(t, image, composeProject)
 	newProject := func() string {
 		cfg := r04StaticConfig(t, t.TempDir(), true)
 		cfg.Services = cfg.Services[:1]
@@ -422,23 +436,33 @@ func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
 		return r04Register(t, cfg)
 	}
 	first, second := newProject(), newProject()
-	inventoryCount := func(wantConsumers int) {
+	inventoryCount := func(wantIDs ...string) {
 		t.Helper()
+		slices.Sort(wantIDs)
 		inventory, _, err := ReadDockerInfrastructure(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		count := 0
+		containers, composes := 0, 0
 		for _, item := range inventory {
 			if item.Kind == "container" && item.ID == object.ID && item.Daemon == object.Daemon {
-				count++
-				if item.LinkedProjects != wantConsumers {
-					t.Fatalf("fixture linked project count = %d, want %d", item.LinkedProjects, wantConsumers)
+				containers++
+				if item.LinkedProjects != len(wantIDs) || !slices.Equal(item.LinkedProjectIDs, wantIDs) {
+					t.Fatalf("fixture linked projects=%d IDs=%v, want %d and %v", item.LinkedProjects, item.LinkedProjectIDs, len(wantIDs), wantIDs)
+				}
+			}
+			if composeProject != "" && item.Kind == "compose" && item.ID == composeProject && item.Daemon == object.Daemon {
+				composes++
+				if item.Owned || item.LinkedProjects != len(wantIDs) || !slices.Equal(item.LinkedProjectIDs, wantIDs) {
+					t.Fatalf("external stack owned=%t linked projects=%d IDs=%v, want unowned, %d and %v", item.Owned, item.LinkedProjects, item.LinkedProjectIDs, len(wantIDs), wantIDs)
 				}
 			}
 		}
-		if count != 1 {
-			t.Fatalf("fixture inventory count = %d, want exactly one", count)
+		if containers != 1 {
+			t.Fatalf("fixture container entries = %d, want exactly one", containers)
+		}
+		if composeProject != "" && composes != 1 {
+			t.Fatalf("external compose entries = %d, want exactly one", composes)
 		}
 	}
 	checkRunning("false")
@@ -470,7 +494,14 @@ func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
 	if err := SetDockerLink(ctx, second, object, true); err != nil {
 		t.Fatal(err)
 	}
-	inventoryCount(2)
+	inventoryCount(first, second)
+	if composeProject != "" {
+		stack := DockerObject{ID: composeProject, Kind: "compose", Daemon: object.Daemon}
+		if err := DockerComposeStackAction(ctx, stack, "stop"); err == nil {
+			t.Fatal("stopped external stack shared with linked container")
+		}
+		checkRunning("true")
+	}
 	if err := SetDockerLinkStartup(ctx, first, object, true); err == nil {
 		t.Fatal("enabled startup on shared container")
 	}
@@ -491,7 +522,7 @@ func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkRunning("true")
-	inventoryCount(1)
+	inventoryCount(second)
 	if err := StartApplication(second, ApplicationCallbacks{}); err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +534,7 @@ func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkRunning("true")
-	inventoryCount(0)
+	inventoryCount()
 	if err := DockerContainerAction(ctx, object, "stop"); err != nil {
 		t.Fatalf("explicit stop after unlink: %v", err)
 	}
