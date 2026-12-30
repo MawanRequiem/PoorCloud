@@ -56,6 +56,49 @@ func createMockRuntimeTarGz(t *testing.T, execRelPath, versionOutput string) ([]
 	return data, hex.EncodeToString(h[:])
 }
 
+func installNativeRuntime(t *testing.T, storage, catalogID string) *runtimes.Manager {
+	t.Helper()
+	manager, err := runtimes.NewManager(filepath.Join(storage, "runtimes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entry, err := runtimes.LookupCatalog(catalogID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if receipt, err := manager.InstallRuntime(ctx, catalogID); err == nil || receipt != nil {
+		t.Fatalf("canceled install returned receipt %v, error %v", receipt, err)
+	}
+	if _, err := os.Stat(filepath.Join(storage, "runtimes", catalogID)); !os.IsNotExist(err) {
+		t.Fatalf("canceled install activated runtime: %v", err)
+	}
+
+	receipt, err := manager.InstallRuntime(t.Context(), catalogID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.CatalogID != entry.ID || receipt.Product != entry.Product || receipt.Version != entry.Version || receipt.SHA256 != entry.ExpectedSHA256 || receipt.RelativeExecutable != entry.RelativeExecutable || receipt.RelativePackageExec != entry.RelativePackageExec {
+		t.Fatalf("installed receipt does not match selected catalog %q: %+v", catalogID, receipt)
+	}
+	manager, err = runtimes.NewManager(filepath.Join(storage, "runtimes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range manager.ListRuntimeCatalog() {
+		if status.CatalogEntry.ID == catalogID {
+			if !status.Installed || status.Version != entry.Version {
+				t.Fatalf("reopened manager selected unexpected runtime status: %+v", status)
+			}
+			return manager
+		}
+	}
+	t.Fatalf("reopened manager missing selected catalog %q", catalogID)
+	return nil
+}
+
 // Explicitly downloads and launches the publisher-verified managed Node entry.
 func TestR09ManagedNodeNative(t *testing.T) {
 	if os.Getenv("POORCLOUD_TEST_MANAGED_NODE") != "1" {
@@ -73,15 +116,9 @@ func TestR09ManagedNodeNative(t *testing.T) {
 				t.Fatalf("required runtime %s unavailable: %v", catalogID, err)
 			}
 			storage := r04Reset(t)
-			manager, err := runtimes.NewManager(filepath.Join(storage, "runtimes"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			manager := installNativeRuntime(t, storage, catalogID)
 			runtimes.SetDefaultManagerForTesting(manager)
 			t.Cleanup(func() { runtimes.SetDefaultManagerForTesting(nil) })
-			if _, err := manager.InstallRuntime(t.Context(), catalogID); err != nil {
-				t.Fatal(err)
-			}
 			root := t.TempDir()
 			writeManifest(t, root, "package.json", `{"name":"managed-fixture","scripts":{"dev":"node server.js"}}`)
 			writeManifest(t, root, "server.js", `require('http').createServer((req,res)=>res.end(process.version)).listen(Number(process.env.PORT),'127.0.0.1')`)
@@ -142,15 +179,9 @@ func main(){http.HandleFunc("/",func(w http.ResponseWriter,r *http.Request){w.Wr
 				t.Fatalf("required runtime %s unavailable: %v", catalogID, err)
 			}
 			storage := r04Reset(t)
-			manager, err := runtimes.NewManager(filepath.Join(storage, "runtimes"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			manager := installNativeRuntime(t, storage, catalogID)
 			runtimes.SetDefaultManagerForTesting(manager)
 			t.Cleanup(func() { runtimes.SetDefaultManagerForTesting(nil) })
-			if _, err := manager.InstallRuntime(t.Context(), catalogID); err != nil {
-				t.Fatal(err)
-			}
 			root := t.TempDir()
 			writeManifest(t, root, fixture.file, fixture.source)
 			service := r03Service(root, fixture.product, ServiceRoleWeb, r03FreePort(t))

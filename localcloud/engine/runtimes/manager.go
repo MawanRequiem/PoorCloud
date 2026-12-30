@@ -3,8 +3,6 @@ package runtimes
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -24,7 +21,7 @@ type Manager struct {
 	mu           sync.RWMutex
 	storageDir   string         // Root runtimes directory: <appDataDir>/runtimes
 	leases       map[string]int // catalogID -> active lease count
-	installLocks sync.Map       // catalogID -> *sync.Mutex
+	installLocks sync.Map       // catalogID -> chan struct{}
 	httpClient   interface{}    // optional download client override for tests
 }
 
@@ -98,20 +95,16 @@ func NewManager(storageDir string) (*Manager, error) {
 
 // CleanIncompleteStages removes orphaned .stage-* directories left from crashes or cancellations.
 func (m *Manager) CleanIncompleteStages() {
-	entries, err := os.ReadDir(m.storageDir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		if entry.IsDir() && strings.HasPrefix(entry.Name(), ".stage-") {
-			_ = os.RemoveAll(filepath.Join(m.storageDir, entry.Name()))
-		}
-	}
+	cleanRuntimeStages(m.storageDir)
 }
 
-func (m *Manager) getInstallLock(catalogID string) *sync.Mutex {
-	val, _ := m.installLocks.LoadOrStore(catalogID, &sync.Mutex{})
-	return val.(*sync.Mutex)
+func (m *Manager) runtimeSlot(catalogID string) chan struct{} {
+	if value, ok := m.installLocks.Load(catalogID); ok {
+		return value.(chan struct{})
+	}
+	slot := make(chan struct{}, 1)
+	value, _ := m.installLocks.LoadOrStore(catalogID, slot)
+	return value.(chan struct{})
 }
 
 // InstallRuntime downloads, verifies, extracts, probes, and atomically activates a catalog runtime.
@@ -128,10 +121,20 @@ func (m *Manager) InstallRuntime(ctx context.Context, catalogID string) (*Instal
 	if !entry.IsSupportedOnHost() {
 		return nil, fmt.Errorf("runtime %s is not supported on host platform %s/%s", catalogID, entry.OS, entry.Arch)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
-	lock := m.getInstallLock(catalogID)
-	lock.Lock()
-	defer lock.Unlock()
+	slot := m.runtimeSlot(catalogID)
+	select {
+	case slot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-slot }()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	// 1. Check if already installed and valid
 	destDir := filepath.Join(m.storageDir, catalogID)
@@ -149,15 +152,11 @@ func (m *Manager) InstallRuntime(ctx context.Context, catalogID string) (*Instal
 	}
 
 	// 2. Create unique private staging directory
-	randBytes := make([]byte, 6)
-	_, _ = rand.Read(randBytes)
-	stageDir := filepath.Join(m.storageDir, fmt.Sprintf(".stage-%s-%d-%s", catalogID, time.Now().UnixNano(), hex.EncodeToString(randBytes)))
-	if err := os.MkdirAll(stageDir, 0700); err != nil {
-		return nil, fmt.Errorf("create stage directory: %w", err)
+	stageDir, cleanup, err := newRuntimeStage(m.storageDir, catalogID)
+	if err != nil {
+		return nil, err
 	}
-	defer func() {
-		_ = os.RemoveAll(stageDir)
-	}()
+	defer cleanup()
 
 	archivePath := filepath.Join(stageDir, "archive.download")
 	extractDir := filepath.Join(stageDir, "extracted")
@@ -366,10 +365,9 @@ func (m *Manager) AcquireRuntimeLease(catalogID string) (*RuntimeLease, error) {
 	if _, err := LookupCatalog(catalogID); err != nil {
 		return nil, err
 	}
-	lock := m.getInstallLock(catalogID)
-	lock.Lock()
-	defer lock.Unlock()
-
+	slot := m.runtimeSlot(catalogID)
+	slot <- struct{}{}
+	defer func() { <-slot }()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -409,9 +407,9 @@ func (m *Manager) RemoveManagedRuntime(catalogID string) error {
 	if _, err := LookupCatalog(catalogID); err != nil {
 		return err
 	}
-	lock := m.getInstallLock(catalogID)
-	lock.Lock()
-	defer lock.Unlock()
+	slot := m.runtimeSlot(catalogID)
+	slot <- struct{}{}
+	defer func() { <-slot }()
 	m.mu.Lock()
 	if count := m.leases[catalogID]; count > 0 {
 		m.mu.Unlock()
