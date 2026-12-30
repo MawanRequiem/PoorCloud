@@ -234,6 +234,10 @@ export function PickImportService() {
   return window['go']['main']['App']['PickImportService']();
 }
 
+export function PickEnvironmentUpdate(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['PickEnvironmentUpdate'](arg1, arg2, arg3, arg4);
+}
+
 export function PrepareGitDeployment(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['PrepareGitDeployment'](arg1, arg2, arg3, arg4, arg5);
 }

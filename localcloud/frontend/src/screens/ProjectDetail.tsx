@@ -1,6 +1,7 @@
 import { useUnsavedNavigation } from "../lib/useUnsavedNavigation";
 import {draftEnvironmentImpact, formatEnvironment, parseEnvironment, reviewEnvironment as buildEnvironmentReview, validateEnvironmentEdits} from "../lib/environment";
 import {EnvironmentReview} from "../components/EnvironmentReview";
+import {EnvironmentFileUpdate} from "../components/EnvironmentFileUpdate";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -78,6 +79,25 @@ const keys = (endpoint.bindings ?? []).map(binding => binding.envKey);
 if (endpoint.endpointEnvKey) keys.push(endpoint.endpointEnvKey);
 if (!(endpoint.bindings ?? []).length) keys.push('VITE_API_URL');
 return keys;
+}
+
+function savedEnvironmentKeys(service: projects.ServiceConfig, config?: projects.ProjectConfig) {
+const protectedKeys = new Set(['PORT', 'HOST']);
+for (const key of Object.keys(service.secretRefs ?? {})) protectedKeys.add(key.toUpperCase());
+for (const item of config?.services ?? []) for (const key of Object.keys(item.secretRefs ?? {})) protectedKeys.add(key.toUpperCase());
+for (const key of Object.keys(config?.environment ?? {})) protectedKeys.add(key.toUpperCase());
+for (const binding of config?.frontend?.bindings ?? []) protectedKeys.add(binding.envKey.toUpperCase());
+if (config?.frontend?.envKey) protectedKeys.add(config.frontend.envKey.toUpperCase());
+for (const binding of config?.backendEndpoint?.bindings ?? []) protectedKeys.add(binding.envKey.toUpperCase());
+if (config?.backendEndpoint?.endpointEnvKey) protectedKeys.add(config.backendEndpoint.endpointEnvKey.toUpperCase());
+for (const action of config?.urlActions ?? []) if (action.key) protectedKeys.add(action.key.toUpperCase());
+const hasCustomBackendEndpoint = Boolean(config?.backendEndpoint?.endpointEnvKey || config?.backendEndpoint?.bindings?.length);
+return Object.keys(service.envBindings ?? {}).filter(key => {
+const upperKey = key.toUpperCase();
+return !protectedKeys.has(upperKey) &&
+!['CLOUDFLARE_', 'CF_API_', 'VERCEL_', 'GITHUB_TOKEN'].some(prefix => upperKey.startsWith(prefix)) &&
+(upperKey !== 'VITE_API_URL' || hasCustomBackendEndpoint);
+});
 }
 
 function endpointImpact(service: projects.ServiceConfig, endpoint: projects.BackendEndpointConfig, savedEndpoint: projects.BackendEndpointConfig) {
@@ -1296,6 +1316,7 @@ run: hasServicePair ? project.config!.run : {
                 return <fieldset key={service.serviceID} className="space-y-2 rounded-lg border border-line p-3" disabled={settingsLocked}><legend className="px-1 font-semibold">{service.serviceID}</legend>
                   <label className="flex items-center gap-2"><input type="checkbox" checked={draft.inherit} onChange={e=>{invalidateEnvironmentReview();setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,inherit:e.target.checked}});}}/>Inherit global and project variables</label>
                   <label className="grid gap-1">{service.serviceID} overrides (NAME=value)<textarea rows={3} className="panel-input font-mono" value={draft.values} onChange={e=>{invalidateEnvironmentReview();setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,values:e.target.value}});}}/></label>
+<EnvironmentFileUpdate projectID={project.projectID} serviceID={service.serviceID} revision={project.configRevision} keys={savedEnvironmentKeys(service, project.config)} disabled={isSettingsDirty || settingsLocked || settingsSaving}/>
                   <button type="button" className="panel-button" onClick={()=>void reviewEnvironment(service)}>Review {service.serviceID} variable sources</button>
                   {environmentImpact?.serviceID===service.serviceID && <p role="status" className="text-muted">{environmentImpact.browserBuild ? text(`Rebuild ${service.serviceID} after saving.`, `Build ulang ${service.serviceID} setelah menyimpan.`) : environmentImpact.changed ? text(`Restart ${service.serviceID} after saving.`, `Mulai ulang ${service.serviceID} setelah menyimpan.`) : text(`No environment changes for ${service.serviceID}.`, `Tidak ada perubahan variabel lingkungan untuk ${service.serviceID}.`)}</p>}
                 {environmentReview?.serviceID===service.serviceID && <div className="text-muted"><EnvironmentReview sources={environmentReview.sources} protectedKeys={[...Object.keys(service.secretRefs??{}),...environmentReview.sources.filter(source=>source.source==='Global'||source.source==='Project').flatMap(source=>Object.keys(source.values??{}))]} endpointKeys={endpointKeysForService(endpointDraft, service.role)} authorized={!settingsLocked&&!settingsSaving} onApply={values=>{const nextValues=formatEnvironment(values);const impact=draftEnvironmentImpact({...environmentReview.context,draftService:parseEnvironment(nextValues)});setServiceEnvironments(old=>({...old,[service.serviceID]:{...draft,values:nextValues}}));setEnvironmentImpact({serviceID:service.serviceID,changed:impact.changed||environmentReview.context.endpointChanged,browserBuild:environmentReview.context.browserBuild});setEnvironmentReview(undefined);}} /></div>}

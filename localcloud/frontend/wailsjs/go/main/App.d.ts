@@ -126,6 +126,8 @@ export function PickEnvironmentImport():Promise<Record<string, string>>;
 
 export function PickImportService():Promise<scanner.ApplicationScanResult>;
 
+export function PickEnvironmentUpdate(arg1:string,arg2:string,arg3:string,arg4:number):Promise<boolean>;
+
 export function PrepareGitDeployment(arg1:string,arg2:Array<string>,arg3:string,arg4:string,arg5:number):Promise<projects.GitUpdate>;
 
 export function PrepareLiveLimits(arg1:projects.LiveLimitRequest):Promise<projects.LiveLimitImpact>;
