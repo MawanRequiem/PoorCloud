@@ -4,7 +4,7 @@ import { FrontendConnection } from "./FrontendConnection";
 import { LangProvider } from "../i18n";
 import type { ProjectState } from "../types";
 import { core, vercel } from "../../wailsjs/go/models";
-import { ConnectFrontend, ConnectProvider, DeployFrontend, GetProject, ListConnections, PrepareVercelDeployment, PrepareVercelStaticDeployment, RecoverFrontendDeployment, SyncFrontendDeployment } from "../../wailsjs/go/main/App";
+import { ConnectFrontend, ConnectProvider, DeployFrontend, DisconnectFrontend, GetProject, ListConnections, PrepareVercelDeployment, PrepareVercelStaticDeployment, RecoverFrontendDeployment, SyncFrontendDeployment } from "../../wailsjs/go/main/App";
 import { EventsOn } from "../../wailsjs/runtime/runtime";
 
 vi.mock("../../wailsjs/go/main/App", () => ({
@@ -119,6 +119,17 @@ it("keeps an unknown deployment outcome out of automatic retries", async () => {
   expect(DeployFrontend).toHaveBeenCalledTimes(1);
 });
 
+it("cancels a deployment review without deploying", async () => {
+  vi.mocked(PrepareVercelDeployment).mockResolvedValue(prep);
+  view();
+  await screen.findByRole("option", {name:"v"});
+  fireEvent.click(screen.getByRole("button", {name:/review deployment/i}));
+  await screen.findByRole("button", {name:/approve and deploy/i});
+  fireEvent.click(screen.getByRole("button", {name:/cancel review/i}));
+  expect(screen.queryByRole("region", {name:"Deployment review"})).toBeNull();
+  expect(DeployFrontend).not.toHaveBeenCalled();
+});
+
 it("invalidates a reviewed preparation when auto-deploy consent changes", async () => {
   vi.mocked(PrepareVercelDeployment).mockResolvedValue(prep);
   view();
@@ -208,6 +219,30 @@ it("shows deployment ready when the matching readiness event arrives", async () 
   expect(onUpdated).toHaveBeenCalledOnce();
 });
 
+it("shows a failed event fallback using its localized status label", async () => {
+  const previousLanguage = localStorage.getItem("lc-lang");
+  localStorage.setItem("lc-lang", "id");
+  try {
+    view();
+    await screen.findByRole("option", {name:"v"});
+    const handler = vi.mocked(EventsOn).mock.calls.find(([event]) => event === "frontend-status")?.[1] as ((data: unknown) => void) | undefined;
+    act(() => handler?.({projectID:"local-1", status:"failed"}));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Penerapan gagal dengan status: failed/);
+  } finally {
+    if (previousLanguage === null) localStorage.removeItem("lc-lang");
+    else localStorage.setItem("lc-lang", previousLanguage);
+  }
+});
+
+it("shows an in-progress outcome from a queued event", async () => {
+  view();
+  await screen.findByRole("option", {name:"v"});
+  const handler = vi.mocked(EventsOn).mock.calls.find(([event]) => event === "frontend-status")?.[1] as ((data: unknown) => void) | undefined;
+  act(() => handler?.({projectID:"local-1", status:"syncing", readyState:"QUEUED", deploymentID:"d-queued"}));
+  expect((await screen.findByRole("status")).textContent).toContain("Deployment In Progress (QUEUED)");
+  expect(screen.getByText("ID: d-queued")).toBeTruthy();
+});
+
 it("reports a rejected reconciliation request", async () => {
   const unknownProject = {...project, deployment:{operationID:"op-1"}} as ProjectState;
   vi.mocked(RecoverFrontendDeployment).mockRejectedValue(new Error("reconciliation unavailable"));
@@ -218,6 +253,53 @@ it("reports a rejected reconciliation request", async () => {
   fireEvent.click(screen.getByRole("button", {name:/reconcile deployment status/i}));
   expect((await screen.findByRole("alert")).textContent).toMatch(/reconciliation unavailable/);
   expect(RecoverFrontendDeployment).toHaveBeenCalledWith("local-1", "op-1");
+});
+
+it("does not disconnect when confirmation is canceled", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  try {
+    view();
+    await screen.findByRole("option", {name:"v"});
+    fireEvent.click(screen.getByRole("button", {name:/disconnect/i}));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(DisconnectFrontend).not.toHaveBeenCalled();
+  } finally {
+    confirm.mockRestore();
+  }
+});
+
+it("disconnects only after confirmation", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  try {
+    view();
+    await screen.findByRole("option", {name:"v"});
+    fireEvent.click(screen.getByRole("button", {name:/disconnect/i}));
+    await waitFor(() => expect(DisconnectFrontend).toHaveBeenCalledWith("local-1"));
+  } finally {
+    confirm.mockRestore();
+  }
+});
+
+it.each([
+  ["project ID", "projectID", ""],
+  ["environment key", "envKey", ""],
+])("refuses resumed deployment when %s metadata is missing before writing", async (_field, field, value) => {
+  const resumeProject = {
+    ...project,
+    deployment:{deploymentID:"d-resume", status:"syncing"},
+    config:{...project.config, frontend:{...project.config?.frontend, [field]:value}},
+  } as ProjectState;
+  view(resumeProject);
+  await screen.findByRole("option", {name:"v"});
+  expect(screen.getByLabelText(/Vercel Project ID/)).toBeTruthy();
+  if (field === "envKey") {
+    fireEvent.change(screen.getByLabelText(/Environment Variable Name/), {target:{value:""}});
+  }
+  fireEvent.click(screen.getByRole("button", {name:/check deployment/i}));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toMatch(field === "projectID" ? /Vercel Project ID is required/ : /Environment variable key is required/);
+  expect(ConnectFrontend).not.toHaveBeenCalled();
+  expect(SyncFrontendDeployment).not.toHaveBeenCalled();
 });
 
 it("prepares static artifact delivery with the current revision", async () => {

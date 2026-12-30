@@ -24,7 +24,7 @@ export function EnvironmentReview({sources, protectedKeys = [], endpointKeys = [
       <dt className="font-mono">{row.key}</dt><dd>{row.sources.length > 1 ? `${sourceLabel(row.effectiveSource)} ${text('overrides', 'menggantikan')} ${row.sources.slice(0, -1).map(sourceLabel).join(', ')}` : sourceLabel(row.effectiveSource)}</dd>
     </div>)}</dl>
     {onApply && <>
-      <label className="grid gap-1">{text('Bulk non-secret edits (NAME=value)', 'Edit massal nonrahasia (NAMA=nilai)')}<textarea rows={3} className="panel-input font-mono" value={draft} disabled={!authorized} onChange={event => {setDraft(event.target.value); setError('');}} /></label>
+      <label className="grid gap-1">{text('Bulk non-secret edits (NAME=value)', 'Edit massal nonrahasia (NAME=value)')}<textarea rows={3} className="panel-input font-mono" value={draft} disabled={!authorized} onChange={event => {setDraft(event.target.value); setError('');}} /></label>
       <button type="button" className="panel-button" disabled={!authorized || !draft.trim()} onClick={() => {
         try { onApply(mergeEnvironmentEdits(current, draft, protectedKeys, endpointKeys, authorized)); setDraft(''); setError(''); }
         catch (failure) { setError(String(failure)); }

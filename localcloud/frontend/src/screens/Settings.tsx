@@ -1039,19 +1039,19 @@ export const Settings: React.FC<SettingsProps> = ({
               {updateMessage&&<p className="text-muted break-all" role="status">{updateMessage}</p>}
             </section>
             <form className="rounded-xl border border-line bg-surface p-5 space-y-3" onSubmit={e=>{e.preventDefault();void saveEnvironment();}}>
-              <h3 className="font-semibold">Global environment</h3>
-              <p className="text-muted">Non-secret variables only. Services opt in to inheritance. Builds can expose these values in browser output.</p>
-              <label className="grid gap-1">Global variables (NAME=value)<textarea className="panel-input scroll-my-2 font-mono" rows={4} disabled={environmentSaving||!!configReadError} value={globalEnvironment} onFocus={e=>e.currentTarget.scrollIntoView({block:'nearest'})} onChange={e=>{setGlobalEnvironment(e.target.value);setEnvironmentStatus('');}}/></label>
-              <button type="submit" className="panel-button" disabled={environmentSaving||!!configReadError||globalEnvironment===savedEnvironment}>Save global variables</button>
+              <h3 className="font-semibold">{text("Global environment", "Lingkungan global")}</h3>
+<p className="text-muted">{text("Non-secret variables only. Services opt in to inheritance. Builds can expose these values in browser output.", "Hanya variabel nonrahasia. Layanan dapat memilih untuk mewarisinya. Build dapat menampilkan nilai ini di keluaran browser.")}</p>
+<label className="grid gap-1">{text("Global variables (NAME=value)", "Variabel global (NAME=value)")}<textarea className="panel-input scroll-my-2 font-mono" rows={4} disabled={environmentSaving||!!configReadError} value={globalEnvironment} onFocus={e=>e.currentTarget.scrollIntoView({block:'nearest'})} onChange={e=>{setGlobalEnvironment(e.target.value);setEnvironmentStatus('');}}/></label>
+              <button type="submit" className="panel-button" disabled={environmentSaving||!!configReadError||globalEnvironment===savedEnvironment}>{text("Save global variables", "Simpan variabel global")}</button>
               {environmentStatus&&<p role="status">{environmentStatus}</p>}
             </form>
             <form className="rounded-xl border border-line bg-surface p-5 space-y-3" onSubmit={e=>{e.preventDefault();void saveRetention();}}>
-              <h3 className="font-semibold">Local log retention</h3>
-              <p className="text-muted">Oldest segments are removed when the age or storage limit is reached.</p>
+              <h3 className="font-semibold">{text("Local log retention", "Retensi log lokal")}</h3>
+<p className="text-muted">{text("Oldest segments are removed when the age or storage limit is reached.", "Segmen paling lama akan dihapus saat batas usia atau penyimpanan tercapai.")}</p>
               <fieldset disabled={retentionSaving || !!configReadError} className="grid gap-2 sm:grid-cols-3">
-                {([['days','Keep days',1,30],['projectMB','Per project (MB)',4,2048],['totalMB','Total (MB)',4,2048]] as const).map(([key,label,min,max])=><label className="grid gap-1" key={key}>{label}<input className="panel-input" type="number" required min={min} max={max} value={retention[key] || ''} onChange={e=>{setRetentionStatus('');setRetention({...retention,[key]:e.target.valueAsNumber});}}/></label>)}
+                {([['days',text('Keep days','Simpan selama (hari)'),1,30],['projectMB',text('Per project (MB)','Per proyek (MB)'),4,2048],['totalMB',text('Total (MB)','Total (MB)'),4,2048]] as const).map(([key,label,min,max])=><label className="grid gap-1" key={key}>{label}<input className="panel-input" type="number" required min={min} max={max} value={retention[key] || ''} onChange={e=>{setRetentionStatus('');setRetention({...retention,[key]:e.target.valueAsNumber});}}/></label>)}
               </fieldset>
-              <button type="submit" className="panel-button" disabled={retentionSaving || !!configReadError}>Save log retention</button>
+              <button type="submit" className="panel-button" disabled={retentionSaving || !!configReadError}>{text("Save log retention", "Simpan retensi log")}</button>
               {retentionStatus && <p role="status">{retentionStatus}</p>}
             </form>
             {/* About & Version */}

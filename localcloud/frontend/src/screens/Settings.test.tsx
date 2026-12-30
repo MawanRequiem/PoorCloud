@@ -4,7 +4,8 @@ import { ThemeProvider } from '../theme';
 import { LangProvider } from '../i18n';
 import { Settings } from './Settings';
 import { core } from '../../wailsjs/go/models';
-import { CancelOperation, ConnectProvider, DownloadUpdate, GetOperation, InstallConnectorOperation, InstallDownloadedUpdate, SaveConfig } from '../../wailsjs/go/main/App';
+import { CancelOperation, CheckUpdates, ConnectProvider, DisconnectProvider, DownloadUpdate, GetOperation, InstallConnectorOperation, InstallDownloadedUpdate, ListConnections, LoadConfig, SaveConfig } from '../../wailsjs/go/main/App';
+import { BrowserOpenURL } from '../../wailsjs/runtime/runtime';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
  GetSystemInfo:vi.fn().mockResolvedValue({os:'windows',totalRamMB:8192,cpuCores:8,appVersion:'v1.0.0'}),
@@ -44,19 +45,19 @@ it('keeps installation cancellable and recovers its operation after remount', as
  vi.mocked(InstallConnectorOperation).mockResolvedValue({id:'install1'} as Awaited<ReturnType<typeof InstallConnectorOperation>>);
  vi.mocked(GetOperation).mockResolvedValue({id:'install1',kind:'connector-install',status:'running'} as Awaited<ReturnType<typeof GetOperation>>);
  const view=render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={()=>{}} /></LangProvider></ThemeProvider>);
- fireEvent.click(screen.getByRole('button',{name:/diagnostics/i}));
+ fireEvent.click(screen.getByRole('button',{name:/diagnostics|diagnostik/i}));
  fireEvent.click(screen.getByRole('button',{name:'Install / Update cloudflared'}));
  await waitFor(()=>expect(GetOperation).toHaveBeenCalledWith('install1'));
  view.unmount();
  render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={()=>{}} /></LangProvider></ThemeProvider>);
- fireEvent.click(screen.getByRole('button',{name:/diagnostics/i}));
+ fireEvent.click(screen.getByRole('button',{name:/diagnostics|diagnostik/i}));
  fireEvent.click(screen.getByRole('button',{name:'Cancel installation'}));
  await waitFor(()=>expect(CancelOperation).toHaveBeenCalledWith('install1'));
 });
 
 it('saves the automatic check preference and shows the installed version without a network check', async () => {
  render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={()=>{}} /></LangProvider></ThemeProvider>);
- fireEvent.click(screen.getByRole('button',{name:/diagnostics/i}));
+ fireEvent.click(screen.getByRole('button',{name:/diagnostics|diagnostik/i}));
  const option = screen.getByRole('checkbox',{name:'Check for signed updates at startup'});
  expect((option as HTMLInputElement).checked).toBe(true);
  fireEvent.click(option);
@@ -67,7 +68,7 @@ it('saves the automatic check preference and shows the installed version without
 it('shows discovered signed updates without downloading until approved', async () => {
  const state=core.UpdateState.createFrom({installed:'v1.0.0',manifest:{version:'v1.1.0',assets:[{name:'poorcloud-installer.exe',sha256:'0'.repeat(64),size:10}]},packageManaged:false});
  const view = render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={()=>{}} discoveredUpdate={core.UpdateState.createFrom({...state,packageManaged:true})} /></LangProvider></ThemeProvider>);
- fireEvent.click(screen.getByRole('button',{name:/diagnostics/i}));
+ fireEvent.click(screen.getByRole('button',{name:/diagnostics|diagnostik/i}));
  expect(await screen.findByText('Install updates through your Linux package manager.')).toBeTruthy();
  expect(screen.queryByRole('button',{name:'Download poorcloud-installer.exe'})).toBeNull();
  view.rerender(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={()=>{}} discoveredUpdate={state} /></LangProvider></ThemeProvider>);
@@ -89,6 +90,69 @@ it('saves host protection independently of per-service defaults', async () => {
  fireEvent.click(screen.getByRole('button', {name:'Save resource limits'}));
  await waitFor(() => expect(SaveConfig).toHaveBeenCalledWith({revision:1, hostProtection:{mode:'strict',cpuHeadroom:0,memoryHeadroomMB:512,cpuWarningPercent:0,memoryWarningPercent:0}}));
  await waitFor(() => expect((screen.getByRole('button', {name:'Save resource limits'}) as HTMLButtonElement).disabled).toBe(true));
+});
+
+it.each([
+  ['en', 'Saved. Restart or rebuild opted-in services to use the changes.'],
+  ['id', 'Tersimpan. Mulai ulang atau bangun ulang layanan yang memilih untuk menggunakan perubahan ini.'],
+])('shows %s global environment save feedback', async (language, message) => {
+  localStorage.setItem('lc-lang', language);
+  const config = core.AppConfig.createFrom({ revision: 1 });
+  vi.mocked(LoadConfig).mockResolvedValue(config);
+  render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={() => {}} /></LangProvider></ThemeProvider>);
+  fireEvent.click(screen.getByRole('button', { name: /diagnostics|diagnostik/i }));
+  fireEvent.change(await screen.findByLabelText(language === 'id' ? 'Variabel global (NAME=value)' : 'Global variables (NAME=value)'), { target: { value: 'APP_MODE=test' } });
+  fireEvent.click(screen.getByRole('button', { name: language === 'id' ? 'Simpan variabel global' : 'Save global variables' }));
+  expect(await screen.findByText(message)).toBeTruthy();
+expect(SaveConfig).toHaveBeenCalledWith(expect.objectContaining({ revision: 1, environment: { APP_MODE: 'test' } }));
+});
+
+it.each([
+  ['en', 'Log retention saved.'],
+  ['id', 'Retensi log tersimpan.'],
+])('shows %s retention save feedback', async (language, message) => {
+  localStorage.setItem('lc-lang', language);
+  const config = core.AppConfig.createFrom({ revision: 1 });
+  vi.mocked(LoadConfig).mockResolvedValue(config);
+  render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={() => {}} /></LangProvider></ThemeProvider>);
+  fireEvent.click(screen.getByRole('button', { name: /diagnostics|diagnostik/i }));
+  fireEvent.click(screen.getByRole('button', { name: language === 'id' ? 'Simpan retensi log' : 'Save log retention' }));
+  expect(await screen.findByText(message)).toBeTruthy();
+expect(SaveConfig).toHaveBeenCalledWith(expect.objectContaining({ revision: 1, logRetention: { days: 7, projectMB: 100, totalMB: 500 } }));
+});
+
+it.each([
+  ['en', 'Disconnect this provider credential?'],
+  ['id', 'Putuskan kredensial penyedia ini?'],
+])('does not disconnect when %s confirmation is declined', async (language, prompt) => {
+  localStorage.setItem('lc-lang', language);
+  vi.mocked(ListConnections).mockResolvedValue([{ connectionID: 'conn-1', provider: 'vercel', storageMode: 'secure' } as core.ProviderConnection]);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={() => {}} /></LangProvider></ThemeProvider>);
+  fireEvent.click(screen.getByRole('button', { name: /connections|koneksi/i }));
+  fireEvent.click(await screen.findByRole('button', { name: /disconnect|putus koneksi/i }));
+  expect(confirm).toHaveBeenCalledWith(prompt);
+  expect(DisconnectProvider).not.toHaveBeenCalled();
+  confirm.mockRestore();
+});
+
+it('disconnects after confirmation', async () => {
+  vi.mocked(ListConnections).mockResolvedValue([{ connectionID: 'conn-1', provider: 'vercel', storageMode: 'secure' } as core.ProviderConnection]);
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={() => {}} /></LangProvider></ThemeProvider>);
+  fireEvent.click(screen.getByRole('button', { name: /connections/i }));
+  fireEvent.click(await screen.findByRole('button', { name: /disconnect|putus koneksi/i }));
+  await waitFor(() => expect(DisconnectProvider).toHaveBeenCalledWith('conn-1'));
+  confirm.mockRestore();
+});
+
+it('opens discovered release notes without checking updates', async () => {
+  const state = core.UpdateState.createFrom({ installed: 'v1.0.0', manifest: { version: 'v1.2.0', assets: [] }, packageManaged: false });
+  render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={() => {}} discoveredUpdate={state} /></LangProvider></ThemeProvider>);
+  fireEvent.click(screen.getByRole('button', { name: /diagnostics/i }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Read release notes' }));
+  expect(BrowserOpenURL).toHaveBeenCalledWith('https://github.com/MawanRequiem/PoorCloud/releases/tag/v1.2.0');
+  expect(CheckUpdates).not.toHaveBeenCalled();
 });
 
 it('saves a new baseline and discards to that baseline',async()=>{

@@ -4,10 +4,11 @@ import { ProjectDetail } from './ProjectDetail';
 import { LangProvider } from '../i18n';
 import { core } from '../../wailsjs/go/models';
 import type { ProjectState } from '../types';
-import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, PrepareLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, RemoveProject, GetServiceHistoryWindows, BuildService, GetOperation, CancelOperation, LoadConfig, PrepareGitDeployment, ApplyGitDeployment, PickEnvironmentUpdate } from '../../wailsjs/go/main/App';
+import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, PrepareLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, RemoveProject, GetServiceHistoryWindows, BuildService, GetOperation, CancelOperation, LoadConfig, PrepareGitDeployment, ApplyGitDeployment, PickEnvironmentUpdate, ListProjectActivity, ReviewProjectDocker, SaveProjectDockerReview } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
  RunURLActions:vi.fn(async()=>[{id:'a',status:'unknown',configRevision:1,endpointGeneration:3}]),ReconcileURLAction:vi.fn().mockResolvedValue(undefined),
+ ListProjectActivity:vi.fn().mockResolvedValue([]),ReviewProjectDocker:vi.fn().mockResolvedValue([]),SaveProjectDockerReview:vi.fn().mockResolvedValue(undefined),
  StartService:vi.fn().mockResolvedValue(undefined),StopService:vi.fn().mockResolvedValue(undefined),
  PrepareLiveLimits:vi.fn(async () => ({currentCPUCores:1,currentMemoryMB:512,cpu:'live',memory:'restart'})),
  ApplyLiveLimits:vi.fn().mockResolvedValue(undefined), RestartWithLimits:vi.fn().mockResolvedValue(undefined),
@@ -84,6 +85,63 @@ it('retains legacy chart caps without a service pair', () => {
  expect(screen.getByTestId('chart-ram').getAttribute('data-limit')).toBe('640');
  expect(screen.getByTestId('chart-cpu').getAttribute('data-limit')).toBe('150');
 });
+it('loads empty, pending, and populated activity histories through tabs', async () => {
+ const {promise,resolve}=Promise.withResolvers<unknown[]>();
+ vi.mocked(ListProjectActivity).mockReturnValueOnce(promise as never);
+ render(<View p={project}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Events'}));
+ expect((await screen.findByRole('status')).textContent).toContain('Loading activity');
+ expect(ListProjectActivity).toHaveBeenCalledWith('p1','events');
+ await act(async()=>resolve([]));
+ expect(await screen.findByText('No activity recorded.')).toBeTruthy();
+ vi.mocked(ListProjectActivity).mockResolvedValueOnce([{timestamp:Date.UTC(2026,0,2,3,4),serviceID:'api',kind:'deploy',status:'succeeded'}] as never);
+ fireEvent.click(screen.getByRole('button',{name:'Deployment history'}));
+ expect(await screen.findByText(/api · deploy · succeeded/)).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Deployment history'}).getAttribute('aria-pressed')).toBe('true');
+ expect(screen.getByText(/2026/).closest('time')?.getAttribute('datetime')).toBe('2026-01-02T03:04:00.000Z');
+ expect(ListProjectActivity).toHaveBeenLastCalledWith('p1','deployments');
+});
+
+it('edits, adds, changes, and removes URL actions in settings', async () => {
+ const p={...project,config:{...project.config,urlActions:[{id:'env-action',kind:'env',path:'/old/.env',key:'OLD_URL'},{id:'hook-action',kind:'webhook',destination:'https://old.example.test/hook'}]}} as unknown as ProjectState;
+ render(<View p={p}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.change(screen.getByDisplayValue('/old/.env'),{target:{value:'/fixture/.env'}});
+ fireEvent.change(screen.getByDisplayValue('OLD_URL'),{target:{value:'PUBLIC_URL'}});
+ fireEvent.change(screen.getByDisplayValue('https://old.example.test/hook'),{target:{value:'https://hooks.example.test/deploy'}});
+ fireEvent.click(screen.getByRole('button',{name:'Add URL action'}));
+ const actionSelects=screen.getAllByRole('combobox');
+ fireEvent.change(actionSelects[actionSelects.length-1],{target:{value:'webhook'}});
+ fireEvent.change(screen.getAllByLabelText('Webhook HTTPS URL').at(-1)!,{target:{value:'https://hooks.example.test/new'}});
+ fireEvent.click(screen.getAllByRole('button',{name:'Remove action'})[0]);
+ fireEvent.click(screen.getByRole('button',{name:'Save Changes'}));
+ await waitFor(()=>expect(UpdateProjectSettings).toHaveBeenCalled());
+ expect(vi.mocked(UpdateProjectSettings).mock.calls[0][1].urlActions).toEqual([
+  {id:'hook-action',kind:'webhook',destination:'https://hooks.example.test/deploy'},
+  expect.objectContaining({kind:'webhook',destination:'https://hooks.example.test/new'}),
+ ]);
+});
+
+it('reviews Docker mount access and identity without approving implicitly', async () => {
+ const service={serviceID:'api',role:'backend',docker:{writableMountSubpaths:['data']}};
+ const review=[{serviceID:'api',image:'local/api:latest',argv:['node','server.js'],volumes:[{source:'fixture-data',target:'/app/state',readOnly:false},{source:'fixture-cache',target:'/app/cache',readOnly:true}],bindMounts:[{source:'/fixture/data',target:'/app/data',readOnly:false},{source:'/fixture/config',target:'/app/config',readOnly:true}]}];
+ vi.mocked(ReviewProjectDocker).mockResolvedValueOnce(review as never);
+ render(<View p={{...project,config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.click(screen.getByRole('button',{name:'Review saved Docker configuration'}));
+ expect(await screen.findByText('Host path /fixture/data to /app/data (read/write)')).toBeTruthy();
+ expect(screen.getByText('Host path /fixture/config to /app/config (read-only)')).toBeTruthy();
+ expect(screen.getByText('Named volume fixture-data to /app/state (read/write)')).toBeTruthy();
+ expect(screen.getByText('Named volume fixture-cache to /app/cache (read-only)')).toBeTruthy();
+ expect(screen.getAllByText('api',{exact:true}).length).toBeGreaterThan(0);
+ expect(screen.getByText('local/api:latest')).toBeTruthy();
+ expect(screen.getByText('This container can modify or delete files in writable host paths.')).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Approve Docker execution'})).toBeTruthy();
+ expect(SaveProjectDockerReview).not.toHaveBeenCalled();
+ expect(UpdateProjectSettings).not.toHaveBeenCalled();
+ expect(ReviewProjectDocker).toHaveBeenCalledWith('p1',1);
+});
+
 it('runs pending URL actions from Indonesian endpoint section',async()=>{
 localStorage.setItem('lc-lang','id');
 const p={...project,config:{...project.config,urlActions:[{id:'a',kind:'env',key:'API_URL',path:'/fixture/.env'}]}} as ProjectState;
