@@ -47,19 +47,73 @@ func TestNewManagerPreservesUnmarkedStageDirectories(t *testing.T) {
 
 func TestNewManagerPreservesStageWithUnexpectedSibling(t *testing.T) {
 	name := fmt.Sprintf(".stage-%s-1700000000000000000-012345abcdef", StaticCatalog[0].ID)
-	root := t.TempDir()
-	dir := filepath.Join(root, name)
-	makeStageFixture(t, dir, name, false)
-	personalData := filepath.Join(dir, "personal-data")
-	if err := os.WriteFile(personalData, []byte("keep personal data"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	t.Run("mixed contents", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, name)
+		makeStageFixture(t, dir, name, false)
+		contents := map[string]string{
+			"archive.download": "partial install",
+			filepath.Join("extracted", "nested", "payload"): "extracted bytes",
+			runtimeStageMarker: name,
+			"personal-data":    "keep personal data",
+		}
+		for path, data := range contents {
+			fullPath := filepath.Join(dir, path)
+			if err := os.MkdirAll(filepath.Dir(fullPath), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(fullPath, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := NewManager(root); err != nil {
+			t.Fatal(err)
+		}
+		for path, want := range contents {
+			got, err := os.ReadFile(filepath.Join(dir, path))
+			if err != nil || string(got) != want {
+				t.Errorf("%s changed: %q, %v", path, got, err)
+			}
+		}
+	})
 
-	if _, err := NewManager(root); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(personalData); err != nil || string(got) != "keep personal data" {
-		t.Errorf("unexpected sibling changed: %q, %v", got, err)
+	for _, kind := range []string{"archive.download directory", "extracted regular file"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, name)
+			makeStageFixture(t, dir, name, false)
+			if kind == "archive.download directory" {
+				archive := filepath.Join(dir, "archive.download")
+				if err := os.Remove(archive); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(archive, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(archive, "unexpected"), []byte("keep"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				extracted := filepath.Join(dir, "extracted")
+				if err := os.WriteFile(extracted, []byte("unexpected extracted file"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := NewManager(root); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(dir); err != nil {
+				t.Fatalf("invalid stage layout was removed: %v", err)
+			}
+			archive := filepath.Join(dir, "archive.download")
+			if kind == "archive.download directory" {
+				if got, err := os.ReadFile(filepath.Join(archive, "unexpected")); err != nil || string(got) != "keep" {
+					t.Errorf("unexpected archive contents changed: %q, %v", got, err)
+				}
+			} else if got, err := os.ReadFile(archive); err != nil || string(got) != "partial install" {
+				t.Errorf("original archive changed: %q, %v", got, err)
+			}
+		})
 	}
 }
 
@@ -122,6 +176,75 @@ func TestNewManagerPreservesStageFilesAndLinks(t *testing.T) {
 				return
 			}
 			assertManagerStageResult(t, root, dir, false)
+		})
+	}
+}
+
+func TestRuntimeStageCleanupRefusesChangedMarker(t *testing.T) {
+	for _, kind := range []string{"tampered contents", "replacement inode", "removed marker"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			stage, cleanup, err := newRuntimeStage(root, StaticCatalog[0].ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			archive := filepath.Join(stage, "archive.download")
+			if err := os.WriteFile(archive, []byte("owned payload"), 0600); err != nil {
+				cleanup()
+				t.Fatal(err)
+			}
+			marker := filepath.Join(stage, runtimeStageMarker)
+			markerBytes, err := os.ReadFile(marker)
+			if err != nil {
+				cleanup()
+				t.Fatal(err)
+			}
+
+			wantMarker := string(markerBytes)
+			switch kind {
+			case "tampered contents":
+				changed := append([]byte(nil), markerBytes...)
+				changed[0] ^= 1
+				wantMarker = string(changed)
+				if err := os.WriteFile(marker, changed, 0600); err != nil {
+					cleanup()
+					t.Fatal(err)
+				}
+			case "replacement inode":
+				oldMarker := filepath.Join(root, "old-marker")
+				if err := os.Rename(marker, oldMarker); err != nil {
+					cleanup()
+					if _, statErr := os.Stat(stage); !os.IsNotExist(statErr) {
+						t.Errorf("cleanup did not remove owned stage after rename refusal: %v", statErr)
+					}
+					return
+				}
+				if err := os.WriteFile(marker, markerBytes, 0600); err != nil {
+					cleanup()
+					t.Fatal(err)
+				}
+			case "removed marker":
+				if err := os.Remove(marker); err != nil {
+					cleanup()
+					if _, statErr := os.Stat(stage); !os.IsNotExist(statErr) {
+						t.Errorf("cleanup did not remove owned stage after marker deletion refusal: %v", statErr)
+					}
+					return
+				}
+				wantMarker = ""
+			}
+
+			cleanup()
+			if got, err := os.ReadFile(archive); err != nil || string(got) != "owned payload" {
+				t.Errorf("cleanup changed payload: %q, %v", got, err)
+			}
+			if wantMarker == "" {
+				if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+					t.Errorf("removed marker reappeared: %v", err)
+				}
+			} else if got, err := os.ReadFile(marker); err != nil || string(got) != wantMarker {
+				t.Errorf("cleanup changed marker: %q, %v", got, err)
+			}
 		})
 	}
 }

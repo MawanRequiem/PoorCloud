@@ -13,6 +13,71 @@ import (
 	"time"
 )
 
+func TestInstallPreCanceledContextDoesNotStartDownload(t *testing.T) {
+	catalogID := supportedLocalCatalogID(t)
+	storageDir := t.TempDir()
+	mgr, err := NewManager(storageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	receipt, err := mgr.InstallRuntime(ctx, catalogID)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("InstallRuntime error = %v, want context cancellation", err)
+	}
+	if receipt != nil {
+		t.Fatalf("InstallRuntime receipt = %#v, want nil", receipt)
+	}
+	if _, err := os.Stat(filepath.Join(storageDir, catalogID)); !os.IsNotExist(err) {
+		t.Fatalf("runtime was created; stat error = %v", err)
+	}
+}
+
+func TestInstallStorageRootReplacedByFilePreservesBlocker(t *testing.T) {
+	catalogID := supportedLocalCatalogID(t)
+	storageDir := filepath.Join(t.TempDir(), "runtimes")
+	mgr, err := NewManager(storageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(storageDir); err != nil {
+		t.Fatal(err)
+	}
+	const blocker = "storage root blocker"
+	if err := os.WriteFile(storageDir, []byte(blocker), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	receipt, err := mgr.InstallRuntime(context.Background(), catalogID)
+	if err == nil {
+		t.Fatal("InstallRuntime succeeded with a regular file as storage root")
+	}
+	if receipt != nil {
+		t.Fatalf("InstallRuntime receipt = %#v, want nil", receipt)
+	}
+	mgr.CleanIncompleteStages()
+	contents, readErr := os.ReadFile(storageDir)
+	if readErr != nil {
+		t.Fatalf("read storage blocker: %v", readErr)
+	}
+	if string(contents) != blocker {
+		t.Fatalf("storage blocker = %q, want unchanged %q", contents, blocker)
+	}
+}
+
+func supportedLocalCatalogID(t *testing.T) string {
+	t.Helper()
+	for _, entry := range StaticCatalog {
+		if entry.IsSupportedOnHost() {
+			return entry.ID
+		}
+	}
+	t.Skip("no host-supported local catalog entry")
+	return ""
+}
+
 func TestInstallCancellationPreservesActiveStageAndCleansOnlyItsOwn(t *testing.T) {
 	const catalogID = "stage-cancel-current-host"
 	started, requestCanceled := make(chan struct{}, 2), make(chan struct{}, 2)
