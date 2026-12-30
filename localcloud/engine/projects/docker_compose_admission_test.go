@@ -83,6 +83,16 @@ func TestDockerComposeStackActionRejectsInvalidReceiptsWithoutMutation(t *testin
 		projectID = "receipt-project"
 	)
 	id := strings.Repeat("a", 64)
+	goodReceipt := dockerRun{Endpoint: "unix:///var/run/docker.sock", Daemon: daemon, ID: id, ProjectID: projectID, ServiceID: "web", RunID: runID, Fingerprint: strings.Repeat("b", 64)}
+	marshalReceipt := func(change func(*dockerRun)) []byte {
+		receipt := goodReceipt
+		change(&receipt)
+		b, err := json.Marshal(receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
 	for _, tc := range []struct {
 		name    string
 		receipt []byte
@@ -90,18 +100,12 @@ func TestDockerComposeStackActionRejectsInvalidReceiptsWithoutMutation(t *testin
 	}{
 		{"missing receipt", nil, false},
 		{"malformed receipt", []byte("{"), false},
-		{"mismatched receipt ID", func() []byte {
-			b, _ := json.Marshal(dockerRun{Endpoint: "unix:///var/run/docker.sock", Daemon: daemon, ID: strings.Repeat("c", 64), ProjectID: projectID, ServiceID: "web", RunID: runID, Fingerprint: strings.Repeat("b", 64)})
-			return b
-		}(), false},
-		{"mismatched endpoint", func() []byte {
-			b, _ := json.Marshal(dockerRun{Endpoint: "tcp://127.0.0.1:2375", Daemon: daemon, ID: id, ProjectID: projectID, ServiceID: "web", RunID: runID, Fingerprint: strings.Repeat("b", 64)})
-			return b
-		}(), false},
-		{"active service", func() []byte {
-			b, _ := json.Marshal(dockerRun{Endpoint: "unix:///var/run/docker.sock", Daemon: daemon, ID: id, ProjectID: projectID, ServiceID: "web", RunID: runID, Fingerprint: strings.Repeat("b", 64)})
-			return b
-		}(), true},
+		{"mismatched receipt ID", marshalReceipt(func(receipt *dockerRun) { receipt.ID = strings.Repeat("c", 64) }), false},
+		{"mismatched endpoint", marshalReceipt(func(receipt *dockerRun) { receipt.Endpoint = "tcp://127.0.0.1:2375" }), false},
+		{"mismatched daemon", marshalReceipt(func(receipt *dockerRun) { receipt.Daemon = "daemon-2" }), false},
+		{"empty daemon", marshalReceipt(func(receipt *dockerRun) { receipt.Daemon = "" }), false},
+		{"empty container ID", marshalReceipt(func(receipt *dockerRun) { receipt.ID = "" }), false},
+		{"active service", marshalReceipt(func(_ *dockerRun) {}), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ResetForTesting(t.TempDir())
