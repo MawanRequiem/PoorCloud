@@ -1,10 +1,11 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Power } from 'lucide-react';
 import { GetHostHistory, GetHostSample, GetSystemInfo, LoadConfig } from '../../wailsjs/go/main/App';
 import type { core } from '../../wailsjs/go/models';
 import { useLang } from '../i18n';
 import type { useRecovery } from '../lib/useRecovery';
 import type { ProjectState } from '../types';
+import { indexDockerLinks } from '../lib/dockerLinks';
 import { ConfirmModal } from '../components/ConfirmModal';
 
 interface Props {
@@ -27,6 +28,7 @@ const amount = (v?: number) => Number.isFinite(v) && v! > 0 ? String(v) : '—';
 export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, onStart, onStop, onStopBatch, onRemove, onAddProject, onLogs }: Props) {
   const { t, lang } = useLang();
   const text = (en: string, id: string) => lang === 'id' ? id : en;
+  const dockerLinks = useMemo(() => indexDockerLinks(projects), [projects]);
   const [sample, setSample] = useState<core.HostSample>();
   const [history, setHistory] = useState<core.HostDayRollup[]>();
   const [historyFailed, setHistoryFailed] = useState(false);
@@ -83,6 +85,7 @@ export function Dashboard({ recovery, sidebarOpen, projects, onSelectProject, on
         <div><dt>{text('Detected RAM', 'RAM terdeteksi')}</dt><dd>{host?.totalRamMB ? `${host.totalRamMB} MB` : '—'}</dd><small className="text-muted">{typeof sample?.memoryAvailableMB === 'number' ? `${sample.memoryAvailableMB} MB ${text('available', 'tersedia')}` : sample?.memoryStatus === 'unsupported' ? text('RAM monitoring unsupported', 'Pemantauan RAM tidak didukung') : text('Available RAM unknown', 'RAM tersedia tidak diketahui')}</small></div>
         <div><dt>{text('Managed projects running', 'Proyek berjalan')}</dt><dd>{projects.filter(active).length} / {projects.length}</dd></div>
       </dl>
+      {dockerLinks.total > 0 && <p className="mt-2 flex flex-wrap gap-x-1 text-sm text-muted"><span>{text('Linked containers', 'Kontainer tertaut')}</span><span>{text(`${dockerLinks.total} linked · ${dockerLinks.shared} shared`, `${dockerLinks.total} tertaut · ${dockerLinks.shared} dibagikan`)}</span><span>{text('Host readings are OS-wide, not summed per link.', 'Pembacaan host berasal dari OS, bukan penjumlahan per tautan.')}</span></p>}
       {(cpuWarning || memoryWarning) && <p role="status" className="mt-2 text-sm text-warn-fg">
         {cpuWarning && text(`CPU usage reached ${protection?.cpuWarningPercent}% warning threshold.`, `Penggunaan CPU mencapai ambang ${protection?.cpuWarningPercent}%.`)}
         {cpuWarning && memoryWarning && ' '}

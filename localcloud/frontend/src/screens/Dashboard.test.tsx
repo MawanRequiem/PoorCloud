@@ -55,6 +55,57 @@ it('shows aggregate service caps and unknown resource readings without fabricati
  expect(screen.getByText('— / 2048 MB')).toBeTruthy();
 });
 
+it('deduplicates shared links by daemon and full container ID, then refreshes after consumer removal', async () => {
+  const linked = models.ProjectState.createFrom({...api, status:'running', processStatus:'running', ramMB:0, ramAvailable:true, cpuPercent:0, cpuAvailable:true, config:models.ProjectConfig.createFrom({...api.config, dockerLinks:[
+    {daemon:'local',containerID:'full-container-id',name:'same daemon'},
+    {daemon:'local',containerID:'full-container-id',name:'duplicate link'},
+    {daemon:'remote',containerID:'full-container-id',name:'other daemon'},
+    {daemon:'',containerID:'full-container-id',name:'missing daemon'},
+    {daemon:'local',containerID:'',name:'missing container ID'},
+  ], services:[{serviceID:'api',role:'backend',runtimeKind:'native',memoryMB:512,cpuCores:1}]})});
+  const consumer = models.ProjectState.createFrom({...api, projectID:'b', name:'Web', config:models.ProjectConfig.createFrom({...api.config, dockerLinks:[
+    {daemon:'local',containerID:'full-container-id',name:'shared container'},
+  ], services:[{serviceID:'web',role:'frontend',runtimeKind:'native',memoryMB:1024,cpuCores:2}]})});
+  const thirdConsumer = models.ProjectState.createFrom({...api, projectID:'c', name:'Worker', config:models.ProjectConfig.createFrom({...api.config, dockerLinks:[
+    {daemon:'local',containerID:'full-container-id',name:'duplicate shared reference'},
+  ], services:[]})});
+  vi.mocked(ListProjects).mockResolvedValue([linked, consumer, thirdConsumer]);
+  render(view);
+  expect(await screen.findByText('2 linked · 1 shared')).toBeTruthy();
+  expect(screen.getByText('Linked containers')).toBeTruthy();
+  expect(await screen.findByText('0.0% in use')).toBeTruthy();
+  expect(await screen.findByText('0 MB available')).toBeTruthy();
+  expect(screen.getByText('1 core limit')).toBeTruthy();
+  expect(screen.getByText('2 core limit')).toBeTruthy();
+  expect(screen.getByText('0 / 512 MB')).toBeTruthy();
+  expect(screen.getByText('— / 1024 MB')).toBeTruthy();
+
+  vi.mocked(ListProjects).mockResolvedValue([linked]);
+  act(() => events.get('process-limits')!({}));
+  expect(await screen.findByText('2 linked · 0 shared')).toBeTruthy();
+  expect(screen.getByText('0.0% in use')).toBeTruthy();
+  expect(screen.getByText('0 MB available')).toBeTruthy();
+  expect(screen.getByText('1 core limit')).toBeTruthy();
+  expect(screen.getByText('0 / 512 MB')).toBeTruthy();
+});
+
+it('hides linked container summary when projects have no links', async () => {
+  vi.mocked(ListProjects).mockResolvedValue([api as unknown as models.ProjectState]);
+  render(view);
+  await screen.findByText('Host overview');
+  expect(screen.queryByText(/\d+ linked · \d+ shared/)).toBeNull();
+});
+
+it('shows Indonesian linked container summary', async () => {
+  localStorage.setItem('lc-lang','id');
+  const linked = models.ProjectState.createFrom({...api, config:models.ProjectConfig.createFrom({...api.config, dockerLinks:[
+    {daemon:'local',containerID:'full-container-id',name:'linked'},
+  ]})});
+  vi.mocked(ListProjects).mockResolvedValue([linked]);
+  render(view);
+  expect(await screen.findByText('1 tertaut · 0 dibagikan')).toBeTruthy();
+  expect(screen.getByText('Kontainer tertaut')).toBeTruthy();
+});
 it('sums service allocations only, shows measured zero, and refreshes changed limits', async () => {
  const paired = models.ProjectState.createFrom({...api, status:'running', processStatus:'running', ramMB:0, ramAvailable:true, cpuPercent:0, cpuAvailable:true, config:models.ProjectConfig.createFrom({...api.config, dockerLinks:[{daemon:'local',containerID:'linked',name:'linked'}], services:[
   {serviceID:'api',role:'backend',runtimeKind:'native',memoryMB:1024,cpuCores:2},
