@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { FrontendConnection } from "./FrontendConnection";
 import { LangProvider } from "../i18n";
 import type { ProjectState } from "../types";
@@ -229,4 +229,25 @@ it("prepares static artifact delivery with the current revision", async () => {
   await waitFor(() => expect(PrepareVercelStaticDeployment).toHaveBeenCalledWith("local-1", 8));
   expect(screen.getByText(/artifact-1/)).toBeTruthy();
   expect(screen.getByText(/4 files/)).toBeTruthy();
+});
+
+it("meninjau penerapan tersimpan dalam Bahasa Indonesia tanpa deploy sebelum konfirmasi", async () => {
+  const previousLanguage = localStorage.getItem("lc-lang");
+  localStorage.setItem("lc-lang", "id");
+  try {
+    vi.mocked(PrepareVercelDeployment).mockResolvedValue(prep);
+    view();
+    await screen.findByRole("option", {name:"v"});
+    fireEvent.click(screen.getByRole("button", {name:/Tinjau penerapan/}));
+    const review = await screen.findByRole("region", {name:"Tinjauan penerapan"});
+    expect(within(review).getByRole("heading", {name:"Tinjau penerapan Vercel"})).toBeTruthy();
+    expect(within(review).getByText("Proyek Vercel")).toBeTruthy();
+    expect(within(review).getByText("store-web (prj_1)")).toBeTruthy();
+    expect(within(review).getByText("preview · feature/cart")).toBeTruthy();
+    expect(within(review).getByRole("button", {name:"Setujui dan terapkan"})).toBeTruthy();
+    expect(DeployFrontend).not.toHaveBeenCalled();
+  } finally {
+    if (previousLanguage === null) localStorage.removeItem("lc-lang");
+    else localStorage.setItem("lc-lang", previousLanguage);
+  }
 });

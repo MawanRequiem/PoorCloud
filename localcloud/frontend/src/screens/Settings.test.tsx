@@ -4,7 +4,7 @@ import { ThemeProvider } from '../theme';
 import { LangProvider } from '../i18n';
 import { Settings } from './Settings';
 import { core } from '../../wailsjs/go/models';
-import { CancelOperation, DownloadUpdate, GetOperation, InstallConnectorOperation, InstallDownloadedUpdate, SaveConfig } from '../../wailsjs/go/main/App';
+import { CancelOperation, ConnectProvider, DownloadUpdate, GetOperation, InstallConnectorOperation, InstallDownloadedUpdate, SaveConfig } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
  GetSystemInfo:vi.fn().mockResolvedValue({os:'windows',totalRamMB:8192,cpuCores:8,appVersion:'v1.0.0'}),
@@ -112,4 +112,16 @@ it('removes an unsaved preview when settings is closed',async()=>{
  view.rerender(<View open={false}/>);
  await waitFor(()=>expect(document.documentElement.dataset.theme).toBe('dark'));
  expect(localStorage.getItem('lc-theme')).toBe('dark');
+});
+
+it('opens Indonesian provider settings without requesting credentials or connecting', async () => {
+  localStorage.setItem('lc-lang', 'id');
+  render(<ThemeProvider><LangProvider><Settings sidebarOpen={false} onBack={() => {}} /></LangProvider></ThemeProvider>);
+  fireEvent.click(screen.getByRole('button', {name:/koneksi/i}));
+  fireEvent.click(await screen.findByRole('button', {name:'Hubungkan Provider'}));
+  expect(await screen.findByText('Koneksi penyedia baru')).toBeTruthy();
+  expect(screen.getByText('Token API')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', {name:'Simpan & Hubungkan'}));
+  expect(await screen.findByText('Token tidak boleh kosong')).toBeTruthy();
+  expect(ConnectProvider).not.toHaveBeenCalled();
 });

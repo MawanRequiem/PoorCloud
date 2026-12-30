@@ -4,7 +4,7 @@ import { ProjectDetail } from './ProjectDetail';
 import { LangProvider } from '../i18n';
 import { core } from '../../wailsjs/go/models';
 import type { ProjectState } from '../types';
-import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, RemoveProject, GetServiceHistoryWindows, BuildService, GetOperation, CancelOperation, LoadConfig, PrepareGitDeployment, ApplyGitDeployment, PickEnvironmentUpdate } from '../../wailsjs/go/main/App';
+import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, PrepareLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, RemoveProject, GetServiceHistoryWindows, BuildService, GetOperation, CancelOperation, LoadConfig, PrepareGitDeployment, ApplyGitDeployment, PickEnvironmentUpdate } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
  RunURLActions:vi.fn(async()=>[{id:'a',status:'unknown',configRevision:1,endpointGeneration:3}]),ReconcileURLAction:vi.fn().mockResolvedValue(undefined),
@@ -622,4 +622,41 @@ it('retries only the failed frontend in a partial application',async()=>{
  fireEvent.click(screen.getByRole('button',{name:'Start frontend'}));
  await waitFor(()=>expect(StartService).toHaveBeenCalledWith('p1','frontend'));
  expect(screen.getByRole('button',{name:'Stop'})).toBeTruthy();
+});
+
+it('keeps Indonesian service settings in a draft when switching views', async () => {
+ localStorage.setItem('lc-lang','id');
+ const service={serviceID:'api',role:'backend',runtime:'go',port:8080,cpuCores:1,memoryMB:512,envBindings:{MODE:'saved'}};
+ const config={...project.config,services:[service],backendEndpoint:{mode:'local',apiPrefix:'/api'},urlActions:[{id:'route',kind:'env',path:'/fixture/.env',key:'PUBLIC_URL'}]};
+ render(<View p={{...project,config} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Pengaturan'}));
+ expect(screen.getByText('Mode penerapan layanan')).toBeTruthy();
+ expect(screen.getByText('Perubahan pengaturan membatalkan build tersimpan. Build ulang sebelum menjalankan layanan statis atau produksi.')).toBeTruthy();
+ expect(screen.getByText('Perintah khusus')).toBeTruthy();
+ expect(screen.getAllByRole('button',{name:'Hubungkan Vercel'})).toHaveLength(1);
+ expect(screen.getByText('Tindakan perubahan endpoint')).toBeTruthy();
+ expect(screen.getByText('Variabel lingkungan')).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Impor .env tanpa rahasia ke draf'})).toBeTruthy();
+ const variables=screen.getByLabelText('Variabel proyek (NAME=value)');
+ fireEvent.change(variables,{target:{value:'MODE=draft'}});
+ fireEvent.click(screen.getByRole('button',{name:'Ringkasan'}));
+ expect(UpdateProjectSettings).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'Pengaturan'}));
+ expect((screen.getByLabelText('Variabel proyek (NAME=value)') as HTMLTextAreaElement).value).toBe('MODE=draft');
+ expect(UpdateProjectSettings).not.toHaveBeenCalled();
+});
+
+it('reviews Indonesian service CPU limits with accessible controls', async () => {
+ localStorage.setItem('lc-lang','id');
+ const services=[{serviceID:'api',role:'backend',status:'running',health:'healthy',port:8080,runID:'api-run',pid:123}];
+ render(<View p={{...project,runID:'app-run',status:'running',processStatus:'running',services,config:{...project.config,services:[{serviceID:'api',cpuCores:1,memoryMB:512}]}} as unknown as ProjectState}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Ubah batas api'}));
+ expect(screen.getByLabelText('Inti CPU')).toBeTruthy();
+ fireEvent.change(screen.getByLabelText('Inti CPU'),{target:{value:'0.5'}});
+ fireEvent.click(screen.getByRole('button',{name:'Tinjau perubahan'}));
+ expect(await screen.findByRole('button',{name:'Terapkan tanpa memulai ulang'})).toBeTruthy();
+ expect(PrepareLiveLimits).toHaveBeenCalledWith({projectID:'p1',serviceID:'api',serviceRunID:'api-run',applicationRunID:'app-run',configRevision:1,cpuCores:0.5,memoryMB:512});
+ expect(ApplyLiveLimits).not.toHaveBeenCalled();
+ expect(RestartWithLimits).not.toHaveBeenCalled();
+ expect(UpdateProjectSettings).not.toHaveBeenCalled();
 });

@@ -83,7 +83,7 @@ export const Settings: React.FC<SettingsProps> = ({
       const saved = formatEnvironment(values);
       setGlobalEnvironment(saved);
       setSavedEnvironment(saved);
-      setEnvironmentStatus("Saved. Restart or rebuild opted-in services to use the changes.");
+      setEnvironmentStatus(text("Saved. Restart or rebuild opted-in services to use the changes.", "Tersimpan. Mulai ulang atau bangun ulang layanan yang memilih untuk menggunakan perubahan ini."));
     } catch (err) { setEnvironmentStatus(String(err)); }
     finally { setEnvironmentSaving(false); }
   };
@@ -96,7 +96,7 @@ export const Settings: React.FC<SettingsProps> = ({
       const cfg = await LoadConfig();
       cfg.logRetention = retention;
       await SaveConfig(cfg);
-      setRetentionStatus("Log retention saved.");
+      setRetentionStatus(text("Log retention saved.", "Retensi log tersimpan."));
     } catch (error) { setRetentionStatus(String(error)); }
     finally { setRetentionSaving(false); }
   };
@@ -123,7 +123,7 @@ export const Settings: React.FC<SettingsProps> = ({
     setUpdateBusy(true);setUpdateMessage("");
     const version=updateState.manifest.version;
     setDownloadedUpdate(undefined);
-    try{const path=await DownloadUpdate(version,name);setDownloadedUpdate({version,name});setUpdateMessage(`Verified download: ${path}. Installation requires confirmation. Portable archives must be extracted manually.`);}catch(err){setUpdateMessage(String(err));}finally{setUpdateBusy(false);}
+    try{const path=await DownloadUpdate(version,name);setDownloadedUpdate({version,name});setUpdateMessage(text(`Verified download: ${path}. Installation requires confirmation. Portable archives must be extracted manually.`, `Unduhan terverifikasi: ${path}. Instalasi memerlukan konfirmasi. Arsip portabel harus diekstrak secara manual.`));}catch(err){setUpdateMessage(String(err));}finally{setUpdateBusy(false);}
   };
   const [savedProtection, setSavedProtection] = useState<core.HostProtection>();
   const [protection, setProtection] = useState(defaultHostProtection);
@@ -236,11 +236,11 @@ export const Settings: React.FC<SettingsProps> = ({
   const handleSaveDefaults = async () => {
     setDefaultsError(null);
     if (draftDefaultMem < 256 || draftDefaultMem > systemRAM) {
-      setDefaultsError(`Memory limit must be between 256 MB and ${systemRAM} MB.`);
+      setDefaultsError(text(`Memory limit must be between 256 MB and ${systemRAM} MB.`, `Batas memori harus antara 256 MB dan ${systemRAM} MB.`));
       return;
     }
     if (draftDefaultCPU < 0.25 || draftDefaultCPU > cpuMax) {
-      setDefaultsError(`CPU limit must be between 0.25 and ${cpuMax} cores.`);
+      setDefaultsError(text(`CPU limit must be between 0.25 and ${cpuMax} cores.`, `Batas CPU harus antara 0,25 dan ${cpuMax} inti.`));
       return;
     }
 
@@ -303,7 +303,7 @@ export const Settings: React.FC<SettingsProps> = ({
   const handleConnectProvider = async () => {
     setConnError(null);
     if (!newToken.trim()) {
-      setConnError("Token cannot be empty");
+      setConnError(text("Token cannot be empty", "Token tidak boleh kosong"));
       return;
     }
     setConnActionLoading(true);
@@ -320,7 +320,7 @@ export const Settings: React.FC<SettingsProps> = ({
   };
 
   const handleDisconnectProvider = async (connID: string) => {
-    if (!confirm("Disconnect this provider credential?")) return;
+    if (!confirm(text("Disconnect this provider credential?", "Putuskan kredensial penyedia ini?"))) return;
     setConnActionLoading(true);
     try {
       await DisconnectProvider(connID);
@@ -400,7 +400,7 @@ export const Settings: React.FC<SettingsProps> = ({
         cloudflaredPath: cloudflaredDraftPath.trim(),
       } as any);
       setCloudflaredPath(cloudflaredDraftPath.trim());
-      setToolMsg({ text: "Custom cloudflared path saved.", ok: true });
+      setToolMsg({ text: text("Custom cloudflared path saved.", "Jalur cloudflared khusus berhasil disimpan."), ok: true });
       setTimeout(() => setToolMsg(null), 3000);
     } catch (err: any) {
       setToolMsg({ text: err?.message || String(err), ok: false });
@@ -430,7 +430,7 @@ export const Settings: React.FC<SettingsProps> = ({
         const operation = await GetOperation(connectorOperation);
         if (disposed) return;
         if (operation.status === "running") { timer = setTimeout(poll, 500); return; }
-        setToolMsg({ text: operation.status === "succeeded" ? "cloudflared successfully installed." : operation.message || "Installation canceled.", ok: operation.status === "succeeded" });
+        setToolMsg({ text: operation.status === "succeeded" ? text("cloudflared successfully installed.", "cloudflared berhasil diinstal.") : operation.message || text("Installation canceled.", "Instalasi dibatalkan."), ok: operation.status === "succeeded" });
         sessionStorage.removeItem("poorcloud.connector-install");
         setConnectorOperation("");
         await loadDiagnostics();
@@ -451,7 +451,7 @@ export const Settings: React.FC<SettingsProps> = ({
   useUnsavedNavigation(isDirty);
   const handleBack = () => {
     if (isDirty) {
-      if (!confirm("You have unsaved changes in Settings. Discard changes and leave?")) {
+      if (!confirm(text("You have unsaved changes in Settings. Discard changes and leave?", "Ada perubahan Settings yang belum disimpan. Buang perubahan dan keluar?"))) {
         return;
       }
     }
@@ -481,9 +481,9 @@ export const Settings: React.FC<SettingsProps> = ({
           <div className="mb-6 rounded-xl border border-bad/30 bg-bad/10 p-4 text-[13px] text-bad-fg flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 shrink-0 text-bad" />
             <div>
-              <p className="font-semibold">Configuration Read-Only Error</p>
+              <p className="font-semibold">{text("Configuration Read-Only Error", "Kesalahan Konfigurasi Hanya-Baca")}</p>
               <p className="mt-1 opacity-90">{configReadError}</p>
-              <p className="mt-1 text-xs opacity-75">Settings changes cannot be saved until configuration issues are resolved to avoid corrupting data.</p>
+              <p className="mt-1 text-xs opacity-75">{text("Settings changes cannot be saved until configuration issues are resolved to avoid corrupting data.", "Perubahan Settings tidak dapat disimpan sampai masalah konfigurasi diperbaiki, untuk mencegah kerusakan data.")}</p>
             </div>
           </div>
         )}
@@ -749,7 +749,7 @@ export const Settings: React.FC<SettingsProps> = ({
                     onChange={(e) => setDraftDefaultCPU(Number(e.target.value))}
                     className="w-24 h-10 rounded-lg border border-line bg-bg px-2 py-1 text-right text-fg focus:border-accent focus:outline-none"
                   />
-                  <span className="text-muted">Cores</span>
+                  <span className="text-muted">{text("Cores", "Inti")}</span>
                 </div>
               </div>
               <input
@@ -825,10 +825,10 @@ export const Settings: React.FC<SettingsProps> = ({
             {/* Add Connection Form */}
             {showAddConn && (
               <div className="rounded-2xl border border-line bg-surface p-5 space-y-4">
-                <h3 className="text-sm font-semibold text-fg">New Provider Connection</h3>
+                <h3 className="text-sm font-semibold text-fg">{text("New Provider Connection", "Koneksi penyedia baru")}</h3>
                 <div className="grid gap-2 sm:grid-cols-2">
                   <div>
-                    <label htmlFor="settings-provider" className="block text-xs font-medium text-muted">Provider</label>
+                    <label htmlFor="settings-provider" className="block text-xs font-medium text-muted">{text("Provider", "Penyedia")}</label>
                     <select
                       id="settings-provider" value={newProvider}
                       onChange={(e) => setNewProvider(e.target.value as any)}
@@ -851,10 +851,10 @@ export const Settings: React.FC<SettingsProps> = ({
                   </div>
                 </div>
                 <div>
-                  <label htmlFor="settings-token" className="block text-xs font-medium text-muted">API Token</label>
+                  <label htmlFor="settings-token" className="block text-xs font-medium text-muted">{text("API Token", "Token API")}</label>
                   <input
                     type="password"
-                    placeholder="Enter API token"
+                    placeholder={text("Enter API token", "Masukkan token API")}
                     id="settings-token" value={newToken}
                     onChange={(e) => setNewToken(e.target.value)}
                     className="mt-1 min-w-0 w-full rounded-lg border border-line bg-bg px-3 h-10 text-[13px] text-fg focus:border-accent focus:outline-none"
@@ -874,7 +874,7 @@ export const Settings: React.FC<SettingsProps> = ({
                     disabled={connActionLoading}
                     className="rounded-lg bg-accent px-4 h-10 text-[13px] font-semibold text-on-accent hover:bg-accent-strong disabled:opacity-50"
                   >
-                    {connActionLoading ? "Connecting…" : "Store & Connect"}
+                    {connActionLoading ? text("Connecting…", "Menghubungkan…") : text("Store & Connect", "Simpan & Hubungkan")}
                   </button>
                 </div>
               </div>
@@ -882,7 +882,7 @@ export const Settings: React.FC<SettingsProps> = ({
 
             {/* List Connections */}
             {connectionsLoading ? (
-              <div className="py-8 text-center text-[13px] text-muted">Loading connections…</div>
+              <div className="py-8 text-center text-[13px] text-muted">{text("Loading connections…", "Memuat koneksi…")}</div>
             ) : connections.length === 0 ? (
               <div className="rounded-2xl border border-line bg-surface p-8 text-center">
                 <Shield className="h-8 w-8 text-muted mx-auto mb-2 opacity-50" />
@@ -961,7 +961,7 @@ export const Settings: React.FC<SettingsProps> = ({
             {/* System Specs */}
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-3">
               <label className="block text-sm font-semibold text-fg">
-                System Hardware & Host
+                {text("System Hardware & Host", "Perangkat Keras & Host Sistem")}
               </label>
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <div className="rounded-lg bg-bg p-3">
@@ -969,16 +969,16 @@ export const Settings: React.FC<SettingsProps> = ({
                   <span className="font-semibold text-fg">{sysInfo?.os || "—"}</span>
                 </div>
                 <div className="rounded-lg bg-bg p-3">
-                  <span className="mb-1 block text-xs text-muted">Architecture</span>
+                  <span className="mb-1 block text-xs text-muted">{text("Architecture", "Arsitektur")}</span>
                   <span className="font-semibold text-fg">{sysInfo?.arch || "—"}</span>
                 </div>
                 <div className="rounded-lg bg-bg p-3">
-                  <span className="mb-1 block text-xs text-muted">Total RAM</span>
+                  <span className="mb-1 block text-xs text-muted">{"Total RAM"}</span>
                   <span className="font-semibold text-fg">{systemRAM} MB</span>
                 </div>
                 <div className="rounded-lg bg-bg p-3">
-                  <span className="mb-1 block text-xs text-muted">CPU Cores</span>
-                  <span className="font-semibold text-fg">{cpuMax} Cores</span>
+                  <span className="mb-1 block text-xs text-muted">{text("CPU Cores", "Inti CPU")}</span>
+                  <span className="font-semibold text-fg">{cpuMax} {text("Cores", "Inti")}</span>
                 </div>
               </div>
             </div>
@@ -997,7 +997,7 @@ export const Settings: React.FC<SettingsProps> = ({
                   className="flex items-center gap-1.5 rounded-lg border border-accent/30 bg-accent/10 px-3 h-10 text-[13px] text-accent hover:bg-accent/20 font-semibold"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  {installingCf || connectorOperation ? "Installing…" : "Install / Update cloudflared"}
+                  {installingCf || connectorOperation ? text("Installing…", "Menginstal…") : "Install / Update cloudflared"}
                 </button>
               </div>
               {connectorOperation && <button type="button" className="rounded-lg border border-line px-3 h-10 text-[13px]" onClick={() => { void CancelOperation(connectorOperation).catch(err => setToolMsg({ text: String(err), ok: false })); }}>Cancel installation</button>}
@@ -1027,15 +1027,15 @@ export const Settings: React.FC<SettingsProps> = ({
             <button type="button" className="panel-button" onClick={() => setActiveTab("runtimes")}>Manage runtime versions</button>
 
             <section className="rounded-xl border border-line bg-surface p-5 space-y-3">
-              <h3 className="font-semibold">Signed updates</h3>
+              <h3 className="font-semibold">{text("Signed updates", "Pembaruan bertanda tangan")}</h3>
               <label className="flex items-center gap-2"><input type="checkbox" checked={autoUpdateCheck} onChange={e => {
                 localStorage.setItem(autoUpdateCheckKey, String(e.target.checked));
                 setAutoUpdateCheck(e.target.checked);
-              }}/>Check for signed updates at startup</label>
-              <button type="button" className="panel-button" disabled={updateBusy} onClick={()=>void checkUpdates()}>{updateBusy?'Checking…':'Check for updates'}</button>
-              {updateState&&<div className="space-y-2"><p>Installed: {updateState.installed}</p>{updateState.manifest?<p>Verified release: {updateState.manifest.version}</p>:<p>No newer signed release available.</p>}{updateState.packageManaged?<p className="text-muted">Install updates through your Linux package manager.</p>:updateState.manifest?.assets.filter(asset=>sysInfo?.os==='windows'?asset.name.endsWith('.exe')||asset.name.endsWith('.zip'):asset.name.endsWith('.AppImage')).map(asset=><button type="button" key={asset.name} className="panel-button mr-2" disabled={updateBusy} onClick={()=>void downloadUpdate(asset.name)}>Download {asset.name}</button>)}</div>}
-              {!updateState?.packageManaged && downloadedUpdate?.version === updateState?.manifest?.version && downloadedUpdate && (downloadedUpdate.name.endsWith('-installer.exe') || downloadedUpdate.name.endsWith('.AppImage')) && <button type="button" className="panel-button" disabled={updateBusy} onClick={()=>void installUpdate()}>Install verified update</button>}
-              {releaseNotesURL && <a className="text-accent underline" href={releaseNotesURL} onClick={e => { e.preventDefault(); BrowserOpenURL(releaseNotesURL); }}>Read release notes</a>}
+              }}/>{text("Check for signed updates at startup", "Periksa pembaruan bertanda tangan saat mulai")}</label>
+              <button type="button" className="panel-button" disabled={updateBusy} onClick={()=>void checkUpdates()}>{updateBusy?text('Checking…','Memeriksa…'):text('Check for updates','Periksa pembaruan')}</button>
+              {updateState&&<div className="space-y-2"><p>{text("Installed", "Terpasang")}: {updateState.installed}</p>{updateState.manifest?<p>{text("Verified release", "Rilis terverifikasi")}: {updateState.manifest.version}</p>:<p>{text("No newer signed release available.", "Tidak ada rilis bertanda tangan yang lebih baru.")}</p>}{updateState.packageManaged?<p className="text-muted">{text("Install updates through your Linux package manager.", "Instal pembaruan melalui pengelola paket Linux.")}</p>:updateState.manifest?.assets.filter(asset=>sysInfo?.os==='windows'?asset.name.endsWith('.exe')||asset.name.endsWith('.zip'):asset.name.endsWith('.AppImage')).map(asset=><button type="button" key={asset.name} className="panel-button mr-2" disabled={updateBusy} onClick={()=>void downloadUpdate(asset.name)}>{text("Download", "Unduh")} {asset.name}</button>)}</div>}
+              {!updateState?.packageManaged && downloadedUpdate?.version === updateState?.manifest?.version && downloadedUpdate && (downloadedUpdate.name.endsWith('-installer.exe') || downloadedUpdate.name.endsWith('.AppImage')) && <button type="button" className="panel-button" disabled={updateBusy} onClick={()=>void installUpdate()}>{text("Install verified update", "Instal pembaruan terverifikasi")}</button>}
+              {releaseNotesURL && <a className="text-accent underline" href={releaseNotesURL} onClick={e => { e.preventDefault(); BrowserOpenURL(releaseNotesURL); }}>{text("Read release notes", "Baca catatan rilis")}</a>}
               {updateMessage&&<p className="text-muted break-all" role="status">{updateMessage}</p>}
             </section>
             <form className="rounded-xl border border-line bg-surface p-5 space-y-3" onSubmit={e=>{e.preventDefault();void saveEnvironment();}}>

@@ -45,8 +45,8 @@ export function Sidebar({ projects, selectedProjectID, selectedServiceID, view, 
       <button onClick={onNavigateDashboard} title={t.overview} aria-label={t.overview} aria-current={view === "dashboard" ? "page" : undefined} className={link}>
         <LayoutDashboard size={17} aria-hidden />{open && t.overview}
       </button>
-      <button onClick={onOpenInfrastructure} title="Infrastructure" aria-label="Infrastructure" aria-current={view === "infrastructure" ? "page" : undefined} className={link}><Boxes size={17} aria-hidden />{open && "Infrastructure"}</button>
-      <button onClick={onOpenVault} title="Vault & alerts" aria-label="Vault & alerts" aria-current={view === "vault" ? "page" : undefined} className={link}><Shield size={17} aria-hidden />{open && "Vault & alerts"}</button>
+      <button onClick={onOpenInfrastructure} title={text("Infrastructure", "Infrastruktur")} aria-label={text("Infrastructure", "Infrastruktur")} aria-current={view === "infrastructure" ? "page" : undefined} className={link}><Boxes size={17} aria-hidden />{open && text("Infrastructure", "Infrastruktur")}</button>
+      <button onClick={onOpenVault} title={t.vaultTitle} aria-label={t.vaultTitle} aria-current={view === "vault" ? "page" : undefined} className={link}><Shield size={17} aria-hidden />{open && t.vaultTitle}</button>
       <div className="mt-4 flex min-h-0 flex-1 flex-col border-t border-line pt-3">
         <div className={`flex items-center ${open ? "justify-between pl-3" : "justify-center"}`}>
           {open && <h2 className="text-xs font-semibold text-faint">{t.projectsLabel}</h2>}

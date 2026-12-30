@@ -118,6 +118,8 @@ return {changed,browserBuild:relevant && (browserChanged || (routeChanged && (br
 }
 
 function ProjectActivity({projectID}: {projectID:string}) {
+  const { lang } = useLang();
+  const text = (en: string, id: string) => lang === "id" ? id : en;
   const [journal,setJournal] = useState<'events'|'deployments'>();
   const [items,setItems] = useState<core.Activity[]>();
   const [error,setError] = useState('');
@@ -128,9 +130,9 @@ function ProjectActivity({projectID}: {projectID:string}) {
     return ()=>{active=false;};
   },[projectID,journal]);
   return <section className="rounded-xl border border-line bg-surface p-4 space-y-2">
-    <h3 className="font-semibold">Project activity</h3>
-    <div className="flex flex-wrap gap-2">{(['events','deployments'] as const).map(kind=><button type="button" key={kind} className="panel-button" aria-pressed={journal===kind} onClick={()=>{if(journal===kind)return;setItems(undefined);setError('');setJournal(kind);}}>{kind==='events'?'Events':'Deployment history'}</button>)}</div>
-    {error ? <p role="alert" className="text-warn-fg">{error}</p> : journal && (!items ? <p role="status">Loading activity…</p> : !items.length ? <p className="text-muted">No activity recorded.</p> : <ul className="max-h-64 overflow-auto divide-y divide-line">{items.map((item,index)=><li key={`${item.timestamp}:${index}`} className="py-1"><time dateTime={new Date(item.timestamp).toISOString()} className="text-muted">{new Date(item.timestamp).toLocaleString()}</time> · {item.serviceID && `${item.serviceID} · `}{item.kind} · {item.status}</li>)}</ul>)}
+    <h3 className="font-semibold">{text("Project activity", "Aktivitas proyek")}</h3>
+    <div className="flex flex-wrap gap-2">{(['events','deployments'] as const).map(kind=><button type="button" key={kind} className="panel-button" aria-pressed={journal===kind} onClick={()=>{if(journal===kind)return;setItems(undefined);setError('');setJournal(kind);}}>{kind==='events'?text('Events','Aktivitas'):text('Deployment history','Riwayat penerapan')}</button>)}</div>
+    {error ? <p role="alert" className="text-warn-fg">{error}</p> : journal && (!items ? <p role="status">{text('Loading activity…','Memuat aktivitas…')}</p> : !items.length ? <p className="text-muted">{text('No activity recorded.','Belum ada aktivitas.')}</p> : <ul className="max-h-64 overflow-auto divide-y divide-line">{items.map((item,index)=><li key={`${item.timestamp}:${index}`} className="py-1"><time dateTime={new Date(item.timestamp).toISOString()} className="text-muted">{new Date(item.timestamp).toLocaleString()}</time> · {item.serviceID && `${item.serviceID} · `}{item.kind} · {item.status}</li>)}</ul>)}
   </section>;
 }
 
@@ -699,8 +701,8 @@ run: hasServicePair ? project.config!.run : {
             </button>
           )}
         </header>
-        <nav aria-label="Project sections" className="my-5 flex flex-wrap gap-x-4 border-b border-line sm:gap-x-6">
-          {([ ["overview", "Overview", Activity], ["settings", "Settings", Sliders] ] as const).map(([tab, label, Icon]) => (
+        <nav aria-label={text("Project sections", "Bagian proyek")} className="my-5 flex flex-wrap gap-x-4 border-b border-line sm:gap-x-6">
+          {([ ["overview", text("Overview", "Ringkasan"), Activity], ["settings", text("Settings", "Pengaturan"), Sliders] ] as const).map(([tab, label, Icon]) => (
             <button key={tab} onClick={() => setActiveTab(tab)} aria-current={activeTab === tab ? "page" : undefined}
               className="flex h-11 items-center gap-2 border-b-2 border-transparent text-[13px] font-semibold text-muted transition-colors hover:text-fg aria-[current=page]:border-accent aria-[current=page]:text-accent">
               <Icon className="size-4" aria-hidden />{label}
@@ -712,8 +714,8 @@ run: hasServicePair ? project.config!.run : {
         {activeTab === "overview" && (
           <div className="space-y-5">
             {!!project.services?.length && (
-              <section className="rounded-2xl border border-line bg-surface px-5 pt-5 pb-2" aria-label="Application services">
-                <h2 className="font-semibold text-sm">Services</h2>
+              <section className="rounded-2xl border border-line bg-surface px-5 pt-5 pb-2" aria-label={text("Application services", "Layanan aplikasi")}>
+                <h2 className="font-semibold text-sm">{text("Services", "Layanan")}</h2>
                 {serviceError && <p role="alert" className="mt-2 text-sm text-bad-fg">{serviceError}</p>}
                 <ul className="mt-3 divide-y divide-line">
                   {project.services.map(service => {
@@ -731,12 +733,12 @@ run: hasServicePair ? project.config!.run : {
                         {service.error && <p className="mt-1 text-xs text-bad-fg break-words">{service.error}</p>}
                       </div>
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <button type="button" className={action} onClick={()=>void loadServiceHistory(service.serviceID)}>History: {service.serviceID}</button>
+                        <button type="button" className={action} onClick={()=>void loadServiceHistory(service.serviceID)}>{text(`History: ${service.serviceID}`, `Riwayat: ${service.serviceID}`)}</button>
                         {active && applicationRunID && serviceRunID && service.pid && !service.runtimeMode && configuredService && <button type="button" className={action} disabled={limitBusy || !!serviceAction || !!previewAction || isStopping} onClick={() => {
                           setServiceError("");
                           setLimitImpact(undefined);
                           setLimitDraft({projectID: project.projectID, serviceID: service.serviceID, applicationRunID, serviceRunID, configRevision: project.configRevision, cpuCores: configuredService.cpuCores, memoryMB: configuredService.memoryMB});
-                        }}>Edit {service.serviceID} limits</button>}
+                        }}>{text(`Edit ${service.serviceID} limits`, `Ubah batas ${service.serviceID}`)}</button>}
                         {!!previewKind && (
                           <>
                           <button type="button" disabled={!!previewAction || isStopping}
@@ -771,7 +773,7 @@ run: hasServicePair ? project.config!.run : {
                             }}>
                             {previewAction === service.serviceID ? `Building… ${buildOperation?.phase || ''}` : service.artifact ? `Build · ${new Date(service.artifact.createdAt).toLocaleString()}` : "Build"}
                           </button>
-                          {buildOperation?.serviceID === service.serviceID && <button type="button" className={action} onClick={async()=>{try{await CancelOperation(buildOperation.id);}catch(error){setServiceError(String(error));}}}>Cancel build</button>}
+                          {buildOperation?.serviceID === service.serviceID && <button type="button" className={action} onClick={async()=>{try{await CancelOperation(buildOperation.id);}catch(error){setServiceError(String(error));}}}>{text("Cancel build", "Batalkan build")}</button>}
                           </>
                         )}
                         <button type="button" disabled={!!serviceAction || !!previewAction || isStarting || isStopping || !previewKind && project.processStatus === "stopped" || !active && waitingForBackend}
@@ -802,9 +804,9 @@ run: hasServicePair ? project.config!.run : {
                   catch (err) { setServiceError(String(err)); }
                   finally { setLimitBusy(false); }
                 }}>
-                  <h3 className="font-semibold">Limits for {limitDraft.serviceID}</h3>
+                  <h3 className="font-semibold">{text(`Limits for ${limitDraft.serviceID}`, `Batas untuk ${limitDraft.serviceID}`)}</h3>
                   <fieldset disabled={limitBusy} className="grid gap-2 sm:grid-cols-2">
-                    <label className="grid gap-1">CPU cores<input className="panel-input" type="number" min="0.01" max="128" step="any" required value={Number.isNaN(limitDraft.cpuCores) ? "" : limitDraft.cpuCores} onChange={e => { setLimitImpact(undefined); setLimitDraft({ ...limitDraft, cpuCores: e.target.valueAsNumber }); }} /></label>
+                    <label className="grid gap-1">{text("CPU cores", "Inti CPU")}<input className="panel-input" type="number" min="0.01" max="128" step="any" required value={Number.isNaN(limitDraft.cpuCores) ? "" : limitDraft.cpuCores} onChange={e => { setLimitImpact(undefined); setLimitDraft({ ...limitDraft, cpuCores: e.target.valueAsNumber }); }} /></label>
                     <label className="grid gap-1">RAM (MB)<input className="panel-input" type="number" min="1" max="1048576" required value={Number.isNaN(limitDraft.memoryMB) ? "" : limitDraft.memoryMB} onChange={e => { setLimitImpact(undefined); setLimitDraft({ ...limitDraft, memoryMB: e.target.valueAsNumber }); }} /></label>
                   </fieldset>
                   {limitImpact && <dl className="grid gap-1 text-sm text-muted" aria-live="polite">
@@ -812,10 +814,10 @@ run: hasServicePair ? project.config!.run : {
                     <div className="flex flex-wrap gap-2"><dt>RAM</dt><dd>{limitImpact.currentMemoryMB} to {limitDraft.memoryMB} MB ({limitImpact.memory})</dd></div>
                   </dl>}
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" className={action} disabled={limitBusy} onClick={() => { setLimitDraft(undefined); setLimitImpact(undefined); setServiceError(""); }}>Cancel</button>
-                    {!limitImpact && <button type="submit" className={action} disabled={limitBusy}>Review changes</button>}
+                    <button type="button" className={action} disabled={limitBusy} onClick={() => { setLimitDraft(undefined); setLimitImpact(undefined); setServiceError(""); }}>{text("Cancel", "Batal")}</button>
+                    {!limitImpact && <button type="submit" className={action} disabled={limitBusy}>{text("Review changes", "Tinjau perubahan")}</button>}
                     {(limitImpact?.cpu === "live" || limitImpact?.memory === "live") && <button type="button" className={action} disabled={limitBusy} onClick={() => void applyLimits(false)}>{text("Apply without restarting", "Terapkan tanpa memulai ulang")}</button>}
-                    {limitImpact && (limitImpact.cpu !== "unchanged" || limitImpact.memory !== "unchanged") && <button type="button" className={action} disabled={limitBusy} onClick={() => void applyLimits(true)}>Apply and restart {limitDraft.serviceID}</button>}
+                    {limitImpact && (limitImpact.cpu !== "unchanged" || limitImpact.memory !== "unchanged") && <button type="button" className={action} disabled={limitBusy} onClick={() => void applyLimits(true)}>{text(`Apply and restart ${limitDraft.serviceID}`, `Terapkan dan mulai ulang ${limitDraft.serviceID}`)}</button>}
                   </div>
                 </form>}
               </section>
@@ -865,7 +867,7 @@ run: hasServicePair ? project.config!.run : {
                 </div>
               </div>
             )}
-            <section aria-label="Connections" className="divide-y divide-line rounded-2xl border border-line bg-surface px-4 sm:px-5">
+            <section aria-label={text("Connections", "Koneksi")} className="divide-y divide-line rounded-2xl border border-line bg-surface px-4 sm:px-5">
               <div className="flex flex-wrap items-center justify-between gap-3 py-4">
                 <div className="flex min-w-0 items-start gap-3">
                   <Monitor aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />
@@ -899,12 +901,12 @@ run: hasServicePair ? project.config!.run : {
                         {copied ? <Check className="size-4 text-ok-fg" aria-hidden /> : <Copy className="size-4" aria-hidden />}{copied ? t.copied : t.copy}
                       </button>
                       <button type="button" onClick={() => BrowserOpenURL(project.tunnelURL)} className={action}><ExternalLink className="size-4" aria-hidden />{t.open}</button>
-                      <button type="button" onClick={() => setShowQR(!showQR)} aria-expanded={showQR} className={action}><QrCode className="size-4" aria-hidden />Share QR</button>
+                      <button type="button" onClick={() => setShowQR(!showQR)} aria-expanded={showQR} className={action}><QrCode className="size-4" aria-hidden />{text("Share QR", "Bagikan QR")}</button>
                     </div>
                     {copyError && <p role="alert" className="w-full text-bad-fg">{copyError}</p>}
                     {showQR && <figure className="flex w-full flex-col items-center gap-2 py-2">
                       <QRCodeSVG value={project.tunnelURL} size={156} marginSize={4} title="Public URL" />
-                      <figcaption className="text-xs text-muted">Scan to open on mobile</figcaption>
+                      <figcaption className="text-xs text-muted">{text("Scan to open on mobile", "Pindai untuk membuka di ponsel")}</figcaption>
                     </figure>}
                   </>}
                 </div>
@@ -1016,7 +1018,7 @@ run: hasServicePair ? project.config!.run : {
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="project-Port" className="block text-xs font-medium text-muted">Port</label>
+                  <label htmlFor="project-Port" className="block text-xs font-medium text-muted">{text("Port", "Port proyek")}</label>
                   <input id="project-Port"
                     type="number"
                     disabled={settingsLocked || hasServicePair}
@@ -1144,14 +1146,14 @@ run: hasServicePair ? project.config!.run : {
 
             {!!project.config?.services?.some(service => service.role === 'backend') && <GatewaySettings value={endpointDraft} disabled={settingsLocked || settingsSaving} onChange={value => { invalidateEnvironmentReview(); draftDirty.current = true; setEndpointDraft(value); }} />}
             {!!project.config?.services?.length && <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
-              <h3 className="font-semibold">Service deployment modes</h3>
-              <p className="text-muted">Changing settings invalidates saved builds. Build again before starting static or production services.</p>
+              <h3 className="font-semibold">{text("Service deployment modes", "Mode penerapan layanan")}</h3>
+              <p className="text-muted">{text("Changing settings invalidates saved builds. Build again before starting static or production services.", "Perubahan pengaturan membatalkan build tersimpan. Build ulang sebelum menjalankan layanan statis atau produksi.")}</p>
               {project.config.services.map(service => {
                 const current = service.previewKind ?? '';
                 const staticMode = service.role !== 'backend' && !!service.outputDir && !!(service.buildCommand || service.recipe?.buildScript);
                 const productionMode = service.recipe?.id === 'go' || !!(service.recipe?.buildScript && service.recipe.previewScript) || !!(service.buildCommand && service.previewCommand);
                 return <label key={service.serviceID} className="grid gap-1">
-                  {service.serviceID} deployment mode
+{text(`${service.serviceID} deployment mode`, `Mode penerapan ${service.serviceID}`)}
                   <select className="panel-input" disabled={settingsLocked || settingsSaving || service.runtimeKind === 'docker'} value={deploymentModes[service.serviceID] ?? current} onChange={e => {
                     const mode = e.target.value;
                     setDeploymentModes(old => {
@@ -1161,9 +1163,9 @@ run: hasServicePair ? project.config!.run : {
                       return next;
                     });
                   }}>
-                    <option value="">{service.recipe ? 'Development' : 'Custom command'}</option>
-                    {(staticMode || current === 'static') && <option value="static">Static hosting</option>}
-                    {(productionMode || current === 'command') && <option value="command">Production server</option>}
+                    <option value="">{service.recipe ? text("Development", "Pengembangan") : text("Custom command", "Perintah khusus")}</option>
+                    {(staticMode || current === 'static') && <option value="static">{text("Static hosting", "Hosting statis")}</option>}
+                    {(productionMode || current === 'command') && <option value="command">{text("Production server", "Server produksi")}</option>}
                   </select>
                 </label>;
               })}
@@ -1216,7 +1218,7 @@ run: hasServicePair ? project.config!.run : {
                     {cfConnections.length > 0 ? (
                       <select id="project-PubConn"
                         disabled={settingsLocked}
-                        aria-label="Cloudflare connection"
+                        aria-label={text("Cloudflare connection", "Koneksi Cloudflare")}
                         value={draftPubConn}
                         onChange={(e) => setDraftPubConn(e.target.value)}
                         className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
@@ -1235,13 +1237,13 @@ run: hasServicePair ? project.config!.run : {
                   </div>
 
                   <div>
-                    <label htmlFor="project-PubHostname" className="block text-xs font-medium text-muted">Custom Hostname</label>
+                    <label htmlFor="project-PubHostname" className="block text-xs font-medium text-muted">{text("Custom hostname", "Nama host khusus")}</label>
                     <input id="project-PubHostname"
                       type="text"
                       disabled={settingsLocked}
                       value={draftPubHostname}
                       onChange={(e) => setDraftPubHostname(e.target.value)}
-                      aria-label="Custom hostname"
+                      aria-label={text("Custom hostname", "Nama host khusus")}
                       placeholder="api.example.com"
                       className="mt-1.5 h-10 w-full min-w-0 rounded-lg border border-line bg-bg px-3 py-2 text-fg focus:border-accent focus:outline-none disabled:opacity-50 font-mono text-xs"
                     />
@@ -1249,29 +1251,29 @@ run: hasServicePair ? project.config!.run : {
                 </div>
               )}
 
-              {draftPubMode === "named" && <p className="text-sm text-muted">Saving verifies the domain and resolves its Cloudflare account. The token needs zone-read, DNS-edit and tunnel permissions.</p>}
+              {draftPubMode === "named" && <p className="text-sm text-muted">{text("Saving verifies the domain and resolves its Cloudflare account. The token needs zone-read, DNS-edit and tunnel permissions.", "Saat disimpan, domain akan diverifikasi dan akun Cloudflare ditentukan. Token memerlukan izin baca zona, edit DNS, dan tunnel.")}</p>}
               {draftPubMode === "temporary" && (
                 <p className="text-xs text-muted italic">
-                  Publish explicitly to request a temporary trycloudflare.com URL. Starting locally keeps services private.
+                  {text("Publish explicitly to request a temporary trycloudflare.com URL. Starting locally keeps services private.", "Publikasikan secara eksplisit untuk meminta URL trycloudflare.com sementara. Menjalankan secara lokal menjaga layanan tetap privat.")}
                 </p>
               )}
               {draftPubMode === "off" && (
                 <p className="text-xs text-muted italic">
-                  The service will bind only to localhost. No external traffic will reach your machine.
+                  {text("The service will bind only to localhost. No external traffic will reach your machine.", "Layanan hanya akan terikat ke localhost. Tidak ada trafik eksternal yang akan mencapai komputer Anda.")}
                 </p>
               )}
             </div>
 
             {/* Section 4: Frontend Integrations */}
             <div className="rounded-2xl border border-line bg-surface p-5 space-y-3">
-              <h3 className="text-base font-semibold text-fg">Integrations</h3>
+              <h3 className="text-base font-semibold text-fg">{text("Integrations", "Integrasi")}</h3>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <span className="font-bold text-fg">Vercel Frontend Connection</span>
+                  <span className="font-bold text-fg">{text("Vercel Frontend Connection", "Koneksi frontend Vercel")}</span>
                   <p className="text-xs text-muted">
                     {project.config?.frontend
-                      ? `Linked to project ${project.config.frontend.projectID} (${project.config.frontend.target})`
-                      : "Not currently linked to any Vercel deployment"}
+                      ? text(`Linked to project ${project.config.frontend.projectID} (${project.config.frontend.target})`, `Terhubung ke proyek ${project.config.frontend.projectID} (${project.config.frontend.target})`)
+                      : text("Not currently linked to any Vercel deployment", "Belum terhubung ke deployment Vercel mana pun")}
                   </p>
                 </div>
                 <button
@@ -1279,26 +1281,26 @@ run: hasServicePair ? project.config!.run : {
                   onClick={() => setShowFrontendModal(true)}
                   className="rounded-lg border border-accent/30 bg-accent/10 px-3 py-1.5 text-accent hover:bg-accent/20 font-bold"
                 >
-                  {project.config?.frontend ? "Manage Connection" : "Connect Vercel"}
+                  {project.config?.frontend ? text("Manage connection", "Kelola koneksi") : text("Connect Vercel", "Hubungkan Vercel")}
                 </button>
               </div>
             </div>
 
             <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
-              <h3 className="font-semibold">Endpoint change actions</h3>
-              <p className="text-muted">Run only after a public endpoint passes its health check. Environment changes edit an existing exact key in an authorized workspace. Webhooks receive only the verified URL.</p>
+              <h3 className="font-semibold">{text("Endpoint change actions", "Tindakan perubahan endpoint")}</h3>
+              <p className="text-muted">{text("Run only after a public endpoint passes its health check. Environment changes edit an existing exact key in an authorized workspace. Webhooks receive only the verified URL.", "Jalankan hanya setelah endpoint publik lolos pemeriksaan kesehatan. Perubahan variabel hanya mengedit kunci persis yang sudah ada di ruang kerja berizin. Webhook hanya menerima URL terverifikasi.")}</p>
               {draftActions.map((item,index)=><fieldset key={item.id} disabled={settingsLocked||settingsSaving} className="grid gap-2 rounded-lg border border-line p-3">
-                <label className="grid gap-1">Action<select className="panel-input" value={item.kind} onChange={e=>setDraftActions(old=>old.map((a,i)=>i===index?{...a,kind:e.target.value}:a))}><option value="env">Update environment file</option><option value="webhook">HTTPS webhook</option></select></label>
-                {item.kind==='env'?<><label className="grid gap-1">Absolute environment file<input className="panel-input" value={item.path??''} onChange={e=>setDraftActions(old=>old.map((a,i)=>i===index?{...a,path:e.target.value}:a))}/></label><label className="grid gap-1">Exact variable key<input className="panel-input" value={item.key??''} onChange={e=>setDraftActions(old=>old.map((a,i)=>i===index?{...a,key:e.target.value}:a))}/></label></>:<label className="grid gap-1">Webhook HTTPS URL<input className="panel-input" type="url" value={item.destination??''} onChange={e=>setDraftActions(old=>old.map((a,i)=>i===index?{...a,destination:e.target.value}:a))}/></label>}
-                <button type="button" className="panel-button" onClick={()=>setDraftActions(old=>old.filter(a=>a.id!==item.id))}>Remove action</button>
+                <label className="grid gap-1">{text("Action", "Tindakan")}<select className="panel-input" value={item.kind} onChange={e=>setDraftActions(old=>old.map((a,i)=>i===index?{...a,kind:e.target.value}:a))}><option value="env">{text("Update environment file", "Perbarui berkas variabel lingkungan")}</option><option value="webhook">{text("HTTPS webhook", "Webhook HTTPS")}</option></select></label>
+                {item.kind==='env'?<><label className="grid gap-1">{text("Absolute environment file", "Berkas variabel lingkungan (jalur absolut)")}<input className="panel-input" value={item.path??''} onChange={e=>setDraftActions(old=>old.map((a,i)=>i===index?{...a,path:e.target.value}:a))}/></label><label className="grid gap-1">{text("Exact variable key", "Kunci variabel persis")}<input className="panel-input" value={item.key??''} onChange={e=>setDraftActions(old=>old.map((a,i)=>i===index?{...a,key:e.target.value}:a))}/></label></>:<label className="grid gap-1">{text("Webhook HTTPS URL", "URL webhook HTTPS")}<input className="panel-input" type="url" value={item.destination??''} onChange={e=>setDraftActions(old=>old.map((a,i)=>i===index?{...a,destination:e.target.value}:a))}/></label>}
+                <button type="button" className="panel-button" onClick={()=>setDraftActions(old=>old.filter(a=>a.id!==item.id))}>{text("Remove action", "Hapus tindakan")}</button>
               </fieldset>)}
-              <button type="button" className="panel-button" disabled={settingsLocked||settingsSaving||draftActions.length>=16} onClick={()=>setDraftActions(old=>[...old,{id:crypto.randomUUID(),kind:'env'}])}>Add URL action</button>
+              <button type="button" className="panel-button" disabled={settingsLocked||settingsSaving||draftActions.length>=16} onClick={()=>setDraftActions(old=>[...old,{id:crypto.randomUUID(),kind:'env'}])}>{text("Add URL action", "Tambah tindakan URL")}</button>
             </section>
 
             {!!project.config?.services?.length && <section className="space-y-3 rounded-xl border border-line bg-surface p-4">
-              <h3 className="font-semibold">Environment variables</h3>
-              <p className="text-muted">For opted-in services: global defaults, then project values, then service overrides. Store credentials in Vault, not here. Browser builds can expose non-secret values.</p>
-              <label className="grid gap-1">Project variables (NAME=value)<textarea rows={3} className="panel-input font-mono" value={environmentDraft} disabled={settingsLocked} onChange={e=>{invalidateEnvironmentReview();setEnvironmentDraft(e.target.value);}}/></label>
+              <h3 className="font-semibold">{text("Environment variables", "Variabel lingkungan")}</h3>
+              <p className="text-muted">{text("For opted-in services: global defaults, then project values, then service overrides. Store credentials in Vault, not here. Browser builds can expose non-secret values.", "Untuk layanan yang ikut serta: nilai bawaan global, lalu nilai proyek, lalu penggantian per layanan. Simpan kredensial di Vault, bukan di sini. Build browser dapat mengekspos nilai non-rahasia.")}</p>
+              <label className="grid gap-1">{text("Project variables (NAME=value)", "Variabel proyek (NAME=value)")}<textarea rows={3} className="panel-input font-mono" value={environmentDraft} disabled={settingsLocked} onChange={e=>{invalidateEnvironmentReview();setEnvironmentDraft(e.target.value);}}/></label>
               <button type="button" className="panel-button" disabled={settingsLocked || settingsSaving} onClick={async()=>{
                 setEnvironmentReviewError('');
                 try {
@@ -1310,28 +1312,28 @@ run: hasServicePair ? project.config!.run : {
                   invalidateEnvironmentReview();
                   setEnvironmentDraft(formatEnvironment({...current,...imported}));
                 } catch (err) { setEnvironmentReviewError(String(err)); }
-              }}>Import non-secret .env into draft</button>
+              }}>{text("Import non-secret .env into draft", "Impor .env tanpa rahasia ke draf")}</button>
               {project.config.services.map(service=>{
                 const draft=serviceEnvironments[service.serviceID]??{inherit:Boolean(service.inheritEnvironment),values:formatEnvironment(service.envBindings ?? {})};
                 return <fieldset key={service.serviceID} className="space-y-2 rounded-lg border border-line p-3" disabled={settingsLocked}><legend className="px-1 font-semibold">{service.serviceID}</legend>
-                  <label className="flex items-center gap-2"><input type="checkbox" checked={draft.inherit} onChange={e=>{invalidateEnvironmentReview();setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,inherit:e.target.checked}});}}/>Inherit global and project variables</label>
-                  <label className="grid gap-1">{service.serviceID} overrides (NAME=value)<textarea rows={3} className="panel-input font-mono" value={draft.values} onChange={e=>{invalidateEnvironmentReview();setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,values:e.target.value}});}}/></label>
+                  <label className="flex items-center gap-2"><input type="checkbox" checked={draft.inherit} onChange={e=>{invalidateEnvironmentReview();setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,inherit:e.target.checked}});}}/>{text("Inherit global and project variables", "Warisi variabel global dan proyek")}</label>
+                  <label className="grid gap-1">{text(`${service.serviceID} overrides (NAME=value)`, `Penggantian ${service.serviceID} (NAMA=nilai)`)}<textarea rows={3} className="panel-input font-mono" value={draft.values} onChange={e=>{invalidateEnvironmentReview();setServiceEnvironments({...serviceEnvironments,[service.serviceID]:{...draft,values:e.target.value}});}}/></label>
 <EnvironmentFileUpdate projectID={project.projectID} serviceID={service.serviceID} revision={project.configRevision} keys={savedEnvironmentKeys(service, project.config)} disabled={isSettingsDirty || settingsLocked || settingsSaving}/>
-                  <button type="button" className="panel-button" onClick={()=>void reviewEnvironment(service)}>Review {service.serviceID} variable sources</button>
+                  <button type="button" className="panel-button" onClick={()=>void reviewEnvironment(service)}>{text(`Review ${service.serviceID} variable sources`, `Tinjau sumber variabel ${service.serviceID}`)}</button>
                   {environmentImpact?.serviceID===service.serviceID && <p role="status" className="text-muted">{environmentImpact.browserBuild ? text(`Rebuild ${service.serviceID} after saving.`, `Build ulang ${service.serviceID} setelah menyimpan.`) : environmentImpact.changed ? text(`Restart ${service.serviceID} after saving.`, `Mulai ulang ${service.serviceID} setelah menyimpan.`) : text(`No environment changes for ${service.serviceID}.`, `Tidak ada perubahan variabel lingkungan untuk ${service.serviceID}.`)}</p>}
                 {environmentReview?.serviceID===service.serviceID && <div className="text-muted"><EnvironmentReview sources={environmentReview.sources} protectedKeys={[...Object.keys(service.secretRefs??{}),...environmentReview.sources.filter(source=>source.source==='Global'||source.source==='Project').flatMap(source=>Object.keys(source.values??{}))]} endpointKeys={endpointKeysForService(endpointDraft, service.role)} authorized={!settingsLocked&&!settingsSaving} onApply={values=>{const nextValues=formatEnvironment(values);const impact=draftEnvironmentImpact({...environmentReview.context,draftService:parseEnvironment(nextValues)});setServiceEnvironments(old=>({...old,[service.serviceID]:{...draft,values:nextValues}}));setEnvironmentImpact({serviceID:service.serviceID,changed:impact.changed||environmentReview.context.endpointChanged,browserBuild:environmentReview.context.browserBuild});setEnvironmentReview(undefined);}} /></div>}
                 </fieldset>;
               })}
             </section>}
             {environmentReviewError && <p role="alert" className="text-bad-fg">{environmentReviewError}</p>}
-            {project.config?.services?.some(service=>service.docker) && <section className="space-y-3 rounded-xl border border-line bg-surface p-4" aria-label="Docker execution review">
-              <h3 className="font-semibold">Docker execution review</h3>
-              <p className="text-muted">Review again after changing the Compose file, local image, ports, limits, or service variables. Save project settings first.</p>
+            {project.config?.services?.some(service=>service.docker) && <section className="space-y-3 rounded-xl border border-line bg-surface p-4" aria-label={text("Docker execution review", "Tinjauan eksekusi Docker")}>
+              <h3 className="font-semibold">{text("Docker execution review", "Tinjauan eksekusi Docker")}</h3>
+              <p className="text-muted">{text("Review again after changing the Compose file, local image, ports, limits, or service variables. Save project settings first.", "Tinjau kembali setelah mengubah berkas Compose, image lokal, port, batas, atau variabel layanan. Simpan pengaturan proyek terlebih dahulu.")}</p>
               {project.config.services.filter(service=>service.docker).map(service=><label key={service.serviceID} className="grid gap-1">
-                {service.serviceID}: Writable host paths (one per line)
+                {text(`${service.serviceID}: Writable host paths (one per line)`, `${service.serviceID}: Jalur host yang dapat ditulis (satu per baris)`)}
                 <textarea className="panel-input" rows={2} disabled={settingsLocked||settingsSaving} value={writableHosts[service.serviceID]??service.docker?.writableMountSubpaths?.join('\n')??''} onChange={e=>setWritableHosts({...writableHosts,[service.serviceID]:e.target.value})}/>
               </label>)}
-              <p className="text-muted">Use paths relative to each service folder. Leave blank unless a bind mount needs to modify host files.</p>
+              <p className="text-muted">{text("Use paths relative to each service folder. Leave blank unless a bind mount needs to modify host files.", "Gunakan jalur relatif terhadap folder layanan. Kosongkan kecuali bind mount perlu mengubah berkas host.")}</p>
               <button type="button" className="panel-button" disabled={settingsLocked||settingsSaving||isSettingsDirty} onClick={async()=>{
                 setSettingsError(null); setDockerReview(undefined); setSettingsSaving(true);
                 try {
@@ -1339,14 +1341,14 @@ run: hasServicePair ? project.config!.run : {
                   setDockerReview({projectID:project.projectID,revision:project.configRevision,rows});
                 } catch (err) { setSettingsError(String(err)); }
                 finally { setSettingsSaving(false); }
-              }}>Review saved Docker configuration</button>
+              }}>{text("Review saved Docker configuration", "Tinjau konfigurasi Docker tersimpan")}</button>
               {currentDockerReview && <div className="space-y-2" aria-live="polite">
                 {currentDockerReview.rows.map(row=><div key={row.serviceID}><p>{row.serviceID}</p><p className="break-all font-mono">{row.image}</p><p className="break-all font-mono">{JSON.stringify(row.argv)}</p>
-                  {row.volumes?.map(volume=><p key={volume.target} className="break-all text-muted">Named volume {volume.source} to {volume.target} ({volume.readOnly?'read-only':'read/write'})</p>)}
-                  {row.bindMounts?.map(mount=><p key={mount.target} className="break-all text-muted">Host path {mount.source} to {mount.target} ({mount.readOnly?'read-only':'read/write'})</p>)}
+                  {row.volumes?.map(volume=><p key={volume.target} className="break-all text-muted">{text("Named volume", "Volume bernama")} {volume.source} {text("to", "ke")} {volume.target} ({volume.readOnly?text('read-only','hanya-baca'):text('read/write','baca/tulis')})</p>)}
+                  {row.bindMounts?.map(mount=><p key={mount.target} className="break-all text-muted">{text("Host path", "Jalur host")} {mount.source} {text("to", "ke")} {mount.target} ({mount.readOnly?text('read-only','hanya-baca'):text('read/write','baca/tulis')})</p>)}
                 </div>)}
-                {currentDockerReview.rows.some(row=>row.bindMounts?.some(mount=>!mount.readOnly)) && <p className="text-warn">This container can modify or delete files in writable host paths.</p>}
-                <p className="text-muted">Named volume data is preserved on stop and project removal.</p>
+                {currentDockerReview.rows.some(row=>row.bindMounts?.some(mount=>!mount.readOnly)) && <p className="text-warn">{text("This container can modify or delete files in writable host paths.", "Kontainer ini dapat mengubah atau menghapus berkas pada jalur host yang dapat ditulis.")}</p>}
+                <p className="text-muted">{text("Named volume data is preserved on stop and project removal.", "Data volume bernama tetap tersimpan saat dihentikan dan proyek dihapus.")}</p>
                 <button type="button" className="panel-button panel-primary" disabled={settingsLocked||settingsSaving||isSettingsDirty} onClick={async()=>{
                   setSettingsError(null); setSettingsSaving(true);
                   try {
@@ -1354,7 +1356,7 @@ run: hasServicePair ? project.config!.run : {
                     setDockerReview(undefined); onUpdated?.();
                   } catch (err) { setDockerReview(undefined); setSettingsError(String(err)); }
                   finally { setSettingsSaving(false); }
-                }}>Approve Docker execution</button>
+                }}>{text("Approve Docker execution", "Setujui eksekusi Docker")}</button>
               </div>}
             </section>}
             {/* Save Action Bar */}

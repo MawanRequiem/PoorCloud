@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CloneApplication, LoadConfig, ListRuntimeCandidates, ListRuntimeCatalog, PickImportService, SaveApplication, SaveComposeImport, ScanApplication, StartApplication } from '../../wailsjs/go/main/App';
+import { CloneApplication, LoadConfig, ListConnections, ListRuntimeCandidates, ListRuntimeCatalog, PickImportService, SaveApplication, SaveComposeImport, ScanApplication, StartApplication } from '../../wailsjs/go/main/App';
 import { LangProvider } from '../i18n';
 import { core, runtimes, scanner } from '../../wailsjs/go/models';
 import { AddProjectModal } from './AddProjectModal';
@@ -31,6 +31,7 @@ vi.mock('../../wailsjs/go/main/App', () => ({
     {catalogEntry:{id:'node-not-installed',product:'node',version:'22.0.0'},available:true,installed:false},
   ]),
   SaveApplication: vi.fn(async () => 'p'),
+  ListConnections: vi.fn(async () => [core.ProviderConnection.createFrom({provider:'vercel',connectionID:'vercel-1',displayName:'Production Vercel'})]),
   StartApplication: vi.fn(),
 }));
 
@@ -164,4 +165,18 @@ it('reviews custom build and production argv before launching', async () => {
     fireEvent.click(screen.getByRole('button',{name:'Build and start locally'}));
     await waitFor(()=>expect(StartApplication).toHaveBeenCalledWith('p'));
     expect(SaveApplication).toHaveBeenCalledWith('/workspace',expect.objectContaining({services:[expect.objectContaining({previewKind:'command',buildCommand:expect.objectContaining({executable:'compiler',args:['--out','path with spaces']}),previewCommand:expect.objectContaining({executable:'server'}),devCommand:undefined})]}));
+});
+
+it('scans backend in Indonesian and exposes existing Vercel linking without submitting', async () => {
+  localStorage.setItem('lc-lang', 'id');
+  render(<LangProvider><AddProjectModal open onComplete={vi.fn()} onClose={vi.fn()}/></LangProvider>);
+  fireEvent.change(screen.getByLabelText('Folder proyek'), {target:{value:'/workspace'}});
+  fireEvent.click(screen.getByRole('button', {name:'Pindai folder'}));
+  expect(await screen.findByText('API')).toBeTruthy();
+  expect(screen.getByText('Hubungkan frontend Vercel yang sudah ada')).toBeTruthy();
+  fireEvent.click(screen.getByText('Hubungkan frontend Vercel yang sudah ada'));
+  expect(screen.getByText('Koneksi Vercel')).toBeTruthy();
+  expect(await screen.findByRole('option', {name:'Production Vercel'})).toBeTruthy();
+  expect(SaveApplication).not.toHaveBeenCalled();
+  expect(StartApplication).not.toHaveBeenCalled();
 });
