@@ -376,6 +376,9 @@ func (out *dockerDiagnostics) Write(data []byte) (int, error) {
 }
 
 func dockerCommandFailure(err error, stderr string, composeProbe bool) error {
+	if errors.Is(err, exec.ErrDot) {
+		return errors.New("Docker CLI requires an absolute directory on PATH")
+	}
 	if errors.Is(err, exec.ErrNotFound) {
 		return errors.New("Docker CLI was not found on PATH; install Docker or add it to PATH")
 	}

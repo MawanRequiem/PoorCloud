@@ -12,6 +12,24 @@ import (
 	"testing"
 )
 
+func setupResolvedHostTool(t *testing.T, root, pathDir string, files []string, setExecDot bool, pathext string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, pathDir), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		inertHostTool(t, filepath.Join(root, pathDir), file)
+	}
+	if setExecDot {
+		t.Setenv("GODEBUG", "execerrdot=0")
+		t.Setenv("PATH", pathDir)
+	} else {
+		t.Setenv("PATH", filepath.Join(root, pathDir))
+	}
+	if pathext != "" {
+		t.Setenv("PATHEXT", pathext)
+	}
+}
 func TestResolvedHostTool(t *testing.T) {
 	toolFile := func(name string) string {
 		if runtime.GOOS == "windows" {
@@ -101,27 +119,7 @@ func TestResolvedHostTool(t *testing.T) {
 			}
 			root := t.TempDir()
 			t.Chdir(root)
-			if err := os.MkdirAll(filepath.Join(root, tt.pathDir), 0755); err != nil {
-				t.Fatal(err)
-			}
-			for _, file := range tt.files {
-				mode := os.FileMode(0600)
-				if runtime.GOOS != "windows" {
-					mode = 0700
-				}
-				if err := os.WriteFile(filepath.Join(root, tt.pathDir, file), nil, mode); err != nil {
-					t.Fatal(err)
-				}
-			}
-			pathDir := filepath.Join(root, tt.pathDir)
-			if tt.setExecDot {
-				pathDir = tt.pathDir
-				t.Setenv("GODEBUG", "execerrdot=0")
-			}
-			t.Setenv("PATH", pathDir)
-			if tt.pathext != "" {
-				t.Setenv("PATHEXT", tt.pathext)
-			}
+			setupResolvedHostTool(t, root, tt.pathDir, tt.files, tt.setExecDot, tt.pathext)
 
 			got, err := resolvedHostTool(tt.tool)
 			if tt.wantErr != nil {
@@ -145,12 +143,15 @@ func TestResolvedHostTool(t *testing.T) {
 	}
 }
 
-func TestNewDockerCommandUsesResolvedPathAndLiteralArgs(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "docker")
-	if runtime.GOOS == "windows" {
-		path += ".exe"
+func inertHostTool(t *testing.T, dir, name string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
 	}
+	if runtime.GOOS == "windows" && filepath.Ext(name) == "" {
+		name += ".exe"
+	}
+	path := filepath.Join(dir, name)
 	mode := os.FileMode(0600)
 	if runtime.GOOS != "windows" {
 		mode = 0700
@@ -158,8 +159,17 @@ func TestNewDockerCommandUsesResolvedPathAndLiteralArgs(t *testing.T) {
 	if err := os.WriteFile(path, nil, mode); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", root)
+	return path
+}
 
+func TestNewDockerCommandUsesResolvedPathAndLiteralArgs(t *testing.T) {
+	root := t.TempDir()
+	name := "docker"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := inertHostTool(t, filepath.Join(root, "tools"), name)
+	t.Setenv("PATH", filepath.Dir(path))
 	args := []string{"--context", "literal value;$(not-run)"}
 	cmd := newDockerCommand(context.Background(), args...)
 	if cmd.Path != path {
@@ -170,39 +180,28 @@ func TestNewDockerCommandUsesResolvedPathAndLiteralArgs(t *testing.T) {
 	}
 }
 
+func TestDockerCommandErrDotDiagnostic(t *testing.T) {
+	root := t.TempDir()
+	name := "docker"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	setupResolvedHostTool(t, root, "bin", []string{name}, true, "")
+	t.Chdir(root)
+	_, err := dockerCommand(context.Background(), "version")
+	if err == nil || errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("dockerCommand error = %v, want sanitized ErrDot diagnostic", err)
+	}
+	const want = "Docker CLI requires an absolute directory on PATH"
+	if err.Error() != want || strings.Contains(err.Error(), "bin") {
+		t.Fatalf("dockerCommand error = %q, want %q without executable path", err, want)
+	}
+}
+
 func TestGitOutputMissingTool(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	_, err := gitOutput(context.Background(), t.TempDir(), "status")
 	if !errors.Is(err, exec.ErrNotFound) {
 		t.Fatalf("gitOutput error = %v, want errors.Is(_, exec.ErrNotFound)", err)
-	}
-}
-
-func TestDockerCommandErrDotDiagnostic(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "bin"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	mode := os.FileMode(0600)
-	if runtime.GOOS != "windows" {
-		mode = 0700
-	}
-	name := "docker"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	if err := os.WriteFile(filepath.Join(root, "bin", name), nil, mode); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(root)
-	t.Setenv("PATH", "bin")
-	t.Setenv("GODEBUG", "execerrdot=0")
-	_, err := dockerCommand(context.Background(), "version")
-	if err == nil || errors.Is(err, exec.ErrNotFound) {
-		t.Fatalf("dockerCommand error = %v, want sanitized ErrDot diagnostic", err)
-	}
-	want := "Docker command failed; check the local Docker configuration"
-	if err.Error() != want || strings.Contains(err.Error(), "bin") {
-		t.Fatalf("dockerCommand error = %q, want %q without executable path", err, want)
 	}
 }
