@@ -282,11 +282,15 @@ func (g *Gateway) Addr() string {
 }
 
 func (g *Gateway) URL() string {
-	addr := g.Addr()
-	if addr == "" {
+	if g == nil {
 		return ""
 	}
-	return "http://" + addr
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if !g.started || g.stopped || g.listener == nil {
+		return ""
+	}
+	return (&url.URL{Scheme: "http", Host: g.listener.Addr().String()}).String()
 }
 
 func (g *Gateway) SetAllowedHosts(hosts []string) error {
@@ -336,8 +340,15 @@ func (g *Gateway) Stop(ctx context.Context) error {
 	g.stopped = true
 	g.revokePublicURLLocked()
 	server := g.server
+	listener := g.listener
 	g.mu.Unlock()
 	err := server.Shutdown(ctx)
+	// Serve may not have registered the listener when Shutdown returns.
+	if listener != nil {
+		if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			err = errors.Join(err, closeErr)
+		}
+	}
 	// Shutdown intentionally leaves hijacked WebSocket connections alone.
 	// Close tracked connections after the graceful deadline so a stopped
 	// workspace cannot retain listeners or upgraded clients indefinitely.

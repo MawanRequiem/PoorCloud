@@ -459,7 +459,11 @@ func serviceAddress(cfg ServiceConfig) string {
 }
 
 func serviceURL(cfg ServiceConfig) string {
-	return "http://" + net.JoinHostPort(serviceAddress(cfg), strconv.Itoa(cfg.Port))
+	u, err := process.LocalServiceURL(cfg.BindAddress, cfg.Port, cfg.PublicBindConfirmed)
+	if err != nil {
+		return ""
+	}
+	return u.String()
 }
 
 func ownsServiceLocked(p *Project, appRunID string, run *managedService) bool {
@@ -772,15 +776,14 @@ func waitForServiceHealth(ctx context.Context, cfg ServiceConfig) error {
 	if err := health.NormalizeAndValidate(); err != nil {
 		return err
 	}
+	target, err := process.LocalHealthURL(cfg.BindAddress, cfg.Port, cfg.PublicBindConfirmed, health.Path)
+	if err != nil {
+		return err
+	}
 	deadline := time.Duration(health.StartupSeconds) * time.Second
 	probeCtx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, Timeout: 1500 * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	path := health.Path
-	if path == "" {
-		path = "/"
-	}
-	target := serviceURL(cfg) + path
 	var last string
 	probe := func() bool {
 		req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, target, nil)
@@ -828,8 +831,8 @@ func startServiceHealthMonitor(projectID, appRunID string, run *managedService, 
 		interval = 5 * time.Second
 	}
 	process.StartHealthProbeForService(projectID, cfg.ServiceID, run.runID, run.ctx, cfg.Port, process.HealthProbeConfig{
-		Address: serviceAddress(cfg), Path: cfg.Health.Path, ExpectedStatus: cfg.Health.ExpectedStatus,
-		StartupSeconds: cfg.Health.StartupSeconds, Interval: interval,
+		Address: cfg.BindAddress, Path: cfg.Health.Path, ExpectedStatus: cfg.Health.ExpectedStatus,
+		StartupSeconds: cfg.Health.StartupSeconds, Interval: interval, PublicBindConfirmed: cfg.PublicBindConfirmed,
 	}, func(alive bool) {
 		registry.mu.Lock()
 		p := registry.projects[projectID]
