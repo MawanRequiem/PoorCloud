@@ -7,6 +7,7 @@ import { useLang } from '../i18n';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { DockerActionReview } from '../components/DockerActionReview';
 import { ComposeStack } from '../components/ComposeStack';
+import { ComposeLinks } from '../components/ComposeLinks';
 
 const operationKey = 'poorcloud.infrastructure.operation';
 
@@ -133,12 +134,14 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
     setStartupReview(undefined);
     await updateStartup(reviewedProjectID, object, true);
   };
-  const updateLink = async (object:projects.DockerObject, linked:boolean) => {
-    if (!project) return;
+  const updateLink = async (targetProjectID: string, object:projects.DockerObject, linked:boolean) => {
     setBusy(true); setError('');
-    try { await SetDockerLink(project.projectID,object,linked); await Promise.all([onUpdated(),refresh()]); }
+    try { await SetDockerLink(targetProjectID,object,linked); await Promise.all([onUpdated(),refresh()]); }
     catch(err) { setError(String(err)); setBusy(false); }
   };
+  const approveComposeLinks = (targetProjectID: string, stack: projects.DockerObject, startup: boolean) => startup
+    ? updateStartup(targetProjectID, stack, true)
+    : updateLink(targetProjectID, stack, true);
   const composeAction = async (object: projects.DockerObject, action: 'start' | 'stop') => {
     setComposeBusy(true); setError('');
     try {
@@ -189,6 +192,15 @@ export function Infrastructure({sidebarOpen, managed, onUpdated}: {sidebarOpen:b
   const objects = inventory?.objects ?? [];
 const {label: actionLabel, body: actionBody} = getActionCopy(text, pending);
 const linkedProjects = useMemo(() => indexDockerLinks(managed).byDaemon, [managed]);
+const containersByDaemon = useMemo(() => {
+  const result = new Map<string, Map<string, projects.DockerObject>>();
+  for (const object of objects) if (object.kind === 'container') {
+    let byID = result.get(object.daemon);
+    if (!byID) result.set(object.daemon, byID = new Map());
+    byID.set(object.id, object);
+  }
+  return result;
+}, [objects]);
 const disambiguateProjectNames = (registeredConsumers: ReadonlyMap<string, string>) => {
   const nameCounts = new Map<string, number>();
   for (const name of registeredConsumers.values()) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
@@ -219,14 +231,14 @@ const disambiguateProjectNames = (registeredConsumers: ReadonlyMap<string, strin
       <h2 className="font-semibold">{text.links}</h2>
       <p className="text-muted">{text.linkIntro}</p>
       <label className="flex flex-wrap items-center gap-2">{text.project}<select className="panel-input" value={projectID} onChange={e=>setProjectID(e.target.value)}><option value="">{text.selectProject}</option>{selectableProjects.map(p=><option key={p.projectID} value={p.projectID}>{p.displayName}</option>)}</select></label>
-      {project?.config?.dockerLinks?.map(link=><div key={`${link.daemon}/${link.containerID}`} className="flex flex-wrap items-center gap-2"><span>{link.name || link.containerID.slice(0,16)}</span>{link.startWithProject&&<button type="button" className="panel-button" disabled={blocked} onClick={()=>void updateStartup(project.projectID,{id:link.containerID,name:link.name,daemon:link.daemon,kind:'container',status:'',linkedProjects:0,owned:false},false)}>{text.disableStartup}</button>}<button type="button" className="panel-button" disabled={blocked} onClick={()=>void updateLink({id:link.containerID,name:link.name,daemon:link.daemon,kind:'container',status:'',linkedProjects:0,owned:false},false)}>{text.unlink}</button></div>)}
+      {project?.config?.dockerLinks?.map(link=><div key={`${link.daemon}/${link.containerID}`} className="flex flex-wrap items-center gap-2"><span>{link.name || link.containerID.slice(0,16)}</span><span className="break-all font-mono text-xs">{link.containerID}</span>{link.startWithProject&&<button type="button" className="panel-button" disabled={blocked} onClick={()=>void updateStartup(project.projectID,{id:link.containerID,name:link.name,daemon:link.daemon,kind:'container',status:'',linkedProjects:0,owned:false},false)}>{text.disableStartup}</button>}<button type="button" className="panel-button" disabled={blocked} onClick={()=>void updateLink(project.projectID,{id:link.containerID,name:link.name,daemon:link.daemon,kind:'container',status:'',linkedProjects:0,owned:false},false)}>{text.unlink}</button></div>)}
       {project&&<p className="text-muted">{text.startupIntro}</p>}
     </section>
     {inventory&&!inventory.composeAvailable&&<p role="status" className="text-muted">{text.composeUnavailable}</p>}
     {inventory&&infrastructureKinds(inventory.composeAvailable).map(kind=><section key={kind} className="rounded-lg border border-line bg-surface p-3">
 <h2 className="font-semibold">{text.headings[kind]}</h2>
       {kind==='volume'&&<p className="text-muted">{text.volumeIntro}</p>}
-      {kind==='compose' ? objects.filter(object=>object.kind==='compose').map(object=><ComposeStack key={`${object.daemon}:${object.id}`} stack={object} busy={blocked||composeBusy} onAction={composeAction}/>) : null}
+      {kind==='compose' ? objects.filter(object=>object.kind==='compose').map(object=><div key={`${object.daemon}:${object.id}`}><ComposeStack stack={object} busy={blocked||composeBusy} onAction={composeAction}/>{project&&<ComposeLinks stack={object} project={project} members={containersByDaemon.get(object.daemon) ?? new Map()} busy={blocked||composeBusy} onApprove={approveComposeLinks}/>}</div>) : null}
       {kind!=='compose'&&<div className="overflow-x-auto"><table className="panel-table w-full"><thead><tr><th>{text.name}</th><th>{text.identity}</th><th>{text.status}</th>{['container','image','network'].includes(kind)&&<th>{text.actions}</th>}</tr></thead><tbody>
         {objects.filter(object=>object.kind===kind).map(object=>{
           const registeredConsumers = kind === 'container' ? linkedProjects.get(object.daemon)?.get(object.id) : undefined;
@@ -245,7 +257,7 @@ return <tr key={`${object.id}:${object.name}`}>
             {!object.owned&&<button type="button" aria-label={`${text.details}: ${object.name}`} className="panel-button" disabled={blocked} onClick={()=>void readDetails(object)}>{text.details}</button>}
             <button type="button" disabled={blocked||object.linkedProjects>0||object.owned} className="panel-button" onClick={()=>setPending({object,action:'start'})}>{text.start}</button>
             <button type="button" disabled={blocked||object.linkedProjects>0||object.owned} className="panel-button" onClick={()=>setPending({object,action:'stop'})}>{text.stop}</button>
-            {project&&!object.owned&&!selectedLink&&<button type="button" disabled={blocked} className="panel-button" onClick={()=>void updateLink(object,true)}>{text.link}</button>}
+            {project&&!object.owned&&!selectedLink&&<button type="button" disabled={blocked} className="panel-button" onClick={()=>void updateLink(project.projectID,object,true)}>{text.link}</button>}
             {object.owned&&<><span className="text-muted">{text.owned}</span><button type="button" className="panel-button" disabled={blocked||object.linkedProjects>0} onClick={()=>setPending({object,action:'cleanup'})}>{text.cleanup}</button></>}
             {object.linkedProjects>0&&<span className="text-muted">{object.linkedProjects} {text.linked}</span>}
             {linkedNames.length>0&&<span className="text-muted">{linkedNames.length === 1 ? text.dedicatedTo : text.sharedBy}{linkedNames.join(', ')}</span>}

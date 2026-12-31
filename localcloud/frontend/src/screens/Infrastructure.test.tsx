@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { CancelOperation, DiscardDockerReview, DockerComposeStackAction, DockerContainerAction, DockerResourceAction, GetOperation, PickDockerBuild, ReviewDockerTransfer, ReviewDockerCreate, StartDockerOperation, ListDockerInfrastructure, ReadDockerContainerDetails, SetDockerLinkStartup } from '../../wailsjs/go/main/App';
+import { CancelOperation, DiscardDockerReview, DockerComposeStackAction, DockerContainerAction, DockerResourceAction, GetOperation, PickDockerBuild, ReviewDockerTransfer, ReviewDockerCreate, StartDockerOperation, ListDockerInfrastructure, ReadDockerContainerDetails, SetDockerLink, SetDockerLinkStartup } from '../../wailsjs/go/main/App';
 import { Infrastructure } from './Infrastructure';
 import { LangProvider } from '../i18n';
 import { main, operations, projects } from '../../wailsjs/go/models';
@@ -64,6 +64,106 @@ it('disables Compose actions for stacks without ownership', async () => {
   vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[stack],composeAvailable:true}));
   render(<Infrastructure sidebarOpen={false} managed={[]} onUpdated={vi.fn()}/>);
   expect((await screen.findByRole('button',{name:'Start stack'}) as HTMLButtonElement).disabled).toBe(true);
+});
+it('reviews external Compose member IDs before linking the stack to the selected project', async () => {
+  const first = {id:'b'.repeat(64),name:'worker-b',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:0,linkedProjectIDs:[],owned:false};
+  const second = {id:'a'.repeat(64),name:'worker-a',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:0,linkedProjectIDs:[],owned:false};
+  const stack = {id:'external-stack',name:'external-stack',kind:'compose',daemon:'daemon-a',status:'running',linkedProjects:0,linkedProjectIDs:[],owned:false,memberIDs:[first.id,second.id].sort()};
+  const managed = [{projectID:'project-alpha',name:'Alpha',config:{dockerLinks:[]}}] as unknown as projects.ProjectState[];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[first,stack,second],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/>);
+  fireEvent.change(await screen.findByLabelText('Project'),{target:{value:'project-alpha'}});
+  fireEvent.click(await screen.findByRole('button',{name:'Link containers'}));
+  const review = await screen.findByRole('alertdialog');
+  expect(review.textContent).toContain('Alpha');
+  expect(review.textContent).toContain('project-alpha');
+  expect(review.textContent).toContain('daemon-a');
+  expect(review.textContent).toContain('external-stack');
+  expect(review.textContent).toContain(first.id);
+  expect(review.textContent).toContain(second.id);
+  expect(review.textContent!.indexOf(second.id)).toBeLessThan(review.textContent!.indexOf(first.id));
+  fireEvent.click(within(review).getByRole('button',{name:/Cancel/i}));
+await waitFor(()=>expect(screen.queryByRole('alertdialog')).toBeNull());
+expect(SetDockerLink).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button',{name:'Link containers'}));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button',{name:'Link containers'}));
+  await waitFor(()=>expect(SetDockerLink).toHaveBeenCalledTimes(1));
+  expect(SetDockerLink).toHaveBeenCalledWith('project-alpha',stack,true);
+  expect(SetDockerLinkStartup).not.toHaveBeenCalled();
+});
+
+it('reviews startup for an external Compose stack only when every member is exclusively linked', async () => {
+  const memberA = {id:'a'.repeat(64),name:'member-a',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-alpha'],owned:false};
+  const memberB = {id:'b'.repeat(64),name:'member-b',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-alpha'],owned:false};
+  const stack = {id:'external-stack',name:'external-stack',kind:'compose',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-alpha'],owned:false,memberIDs:[memberA.id,memberB.id].sort()};
+  const managed = [{projectID:'project-alpha',name:'Alpha',config:{dockerLinks:[{daemon:'daemon-a',containerID:memberA.id,name:memberA.name},{daemon:'daemon-a',containerID:memberB.id,name:memberB.name}]}}] as unknown as projects.ProjectState[];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[memberA,stack,memberB],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/>);
+  fireEvent.change(await screen.findByLabelText('Project'),{target:{value:'project-alpha'}});
+  fireEvent.click(await screen.findByRole('button',{name:'Start linked containers with project'}));
+  const review = await screen.findByRole('alertdialog');
+  expect(review.textContent).toContain('Alpha');
+  expect(review.textContent).toContain('project-alpha');
+  expect(review.textContent).toContain('daemon-a');
+  expect(review.textContent).toContain('external-stack');
+  expect(review.textContent).toContain(memberA.id);
+  expect(review.textContent).toContain(memberB.id);
+  expect(SetDockerLinkStartup).not.toHaveBeenCalled();
+  fireEvent.click(within(review).getByRole('button',{name:'Start linked containers with project'}));
+  await waitFor(()=>expect(SetDockerLinkStartup).toHaveBeenCalledWith('project-alpha',stack,true));
+  expect(SetDockerLink).not.toHaveBeenCalled();
+});
+
+it('localizes external Compose link and startup consent buttons to Indonesian', async () => {
+  localStorage.setItem('lc-lang','id');
+  const member = {id:'a'.repeat(64),name:'member',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-alpha'],owned:false};
+  const unlinkedMember = {id:'b'.repeat(64),name:'unlinked-member',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:0,linkedProjectIDs:[],owned:false};
+  const unlinkedStack = {id:'unlinked-stack',name:'unlinked-stack',kind:'compose',daemon:'daemon-a',status:'running',linkedProjects:0,linkedProjectIDs:[],owned:false,memberIDs:[unlinkedMember.id]};
+  const linkedStack = {id:'linked-stack',name:'linked-stack',kind:'compose',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-alpha'],owned:false,memberIDs:[member.id]};
+  const managed = [{projectID:'project-alpha',name:'Alpha',config:{dockerLinks:[{daemon:'daemon-a',containerID:member.id,name:member.name}]}}] as unknown as projects.ProjectState[];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[member,unlinkedMember,unlinkedStack,linkedStack],composeAvailable:true}));
+  render(<LangProvider><Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/></LangProvider>);
+  localStorage.removeItem('lc-lang');
+  fireEvent.change(await screen.findByLabelText('Proyek'),{target:{value:'project-alpha'}});
+  const linkButton = await screen.findByRole('button',{name:'Tautkan kontainer'});
+  const startupButton = screen.getByRole('button',{name:'Mulai kontainer tertaut bersama proyek'});
+  expect(linkButton).toBeTruthy();
+  expect(startupButton).toBeTruthy();
+  expect(linkButton).toBeTruthy();
+  expect(startupButton).toBeTruthy();
+  fireEvent.click(startupButton);
+  const review = await screen.findByRole('alertdialog');
+  expect(review.textContent).toContain('linked-stack');
+  expect(review.textContent).not.toContain('unlinked-stack');
+  expect(within(review).getByRole('button',{name:'Mulai kontainer tertaut bersama proyek'})).toBeTruthy();
+});
+
+it('refuses external Compose startup consent when member count matches but consumer ID is swapped', async () => {
+  const member = {id:'a'.repeat(64),name:'current-member',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-alpha'],owned:false};
+  const replaced = {id:'b'.repeat(64),name:'replacement-member',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-beta'],owned:false};
+  const stack = {id:'stale-stack',name:'stale-stack',kind:'compose',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-alpha'],owned:false,memberIDs:[replaced.id]};
+  const managed = [{projectID:'project-alpha',name:'Alpha',config:{dockerLinks:[{daemon:'daemon-a',containerID:member.id,name:member.name}]}}] as unknown as projects.ProjectState[];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[member,replaced,stack],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/>);
+  fireEvent.change(await screen.findByLabelText('Project'),{target:{value:'project-alpha'}});
+  expect(screen.queryByRole('button',{name:'Start linked containers with project'})).toBeNull();
+  expect(SetDockerLinkStartup).not.toHaveBeenCalled();
+});
+
+it('does not offer external Compose startup consent for shared, missing, or owned members', async () => {
+  const shared = {id:'c'.repeat(64),name:'shared',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:2,linkedProjectIDs:['project-alpha','project-beta'],owned:false};
+  const owned = {id:'d'.repeat(64),name:'owned',kind:'container',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-alpha'],owned:true};
+  const stacks = [
+    {id:'shared-stack',name:'shared-stack',kind:'compose',daemon:'daemon-a',status:'running',linkedProjects:2,linkedProjectIDs:['project-alpha','project-beta'],owned:false,memberIDs:[shared.id]},
+    {id:'missing-stack',name:'missing-stack',kind:'compose',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-alpha'],owned:false,memberIDs:['e'.repeat(64)]},
+    {id:'owned-stack',name:'owned-stack',kind:'compose',daemon:'daemon-a',status:'running',linkedProjects:1,linkedProjectIDs:['project-alpha'],owned:false,memberIDs:[owned.id]},
+  ];
+  const managed = [{projectID:'project-alpha',name:'Alpha',config:{dockerLinks:[{daemon:'daemon-a',containerID:shared.id,name:shared.name},{daemon:'daemon-a',containerID:owned.id,name:owned.name}]}}] as unknown as projects.ProjectState[];
+  vi.mocked(ListDockerInfrastructure).mockResolvedValueOnce(new main.DockerInfrastructure({objects:[shared,owned,...stacks],composeAvailable:true}));
+  render(<Infrastructure sidebarOpen={false} managed={managed} onUpdated={vi.fn()}/>);
+  fireEvent.change(await screen.findByLabelText('Project'),{target:{value:'project-alpha'}});
+  expect(screen.queryByRole('button',{name:'Start linked containers with project'})).toBeNull();
+  expect(SetDockerLinkStartup).not.toHaveBeenCalled();
 });
 
 it('explains linked stack unavailability with the linked project count', async () => {

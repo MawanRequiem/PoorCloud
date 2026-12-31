@@ -427,6 +427,25 @@ func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
 		composeProject = "poorcloud-test-" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	}
 	object, checkRunning := newDockerLinkFixture(t, image, composeProject)
+	target := object
+	if composeProject != "" {
+		inventory, _, err := ReadDockerInfrastructure(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range inventory {
+			if item.Kind == "compose" && item.ID == composeProject && item.Daemon == object.Daemon && !item.Owned {
+				if !slices.Equal(item.MemberIDs, []string{object.ID}) {
+					t.Fatalf("external stack members = %v, want [%s]", item.MemberIDs, object.ID)
+				}
+				target = item
+				break
+			}
+		}
+		if target.Kind != "compose" || target.ID != composeProject || target.Daemon != object.Daemon {
+			t.Fatalf("unowned external stack %q not found", composeProject)
+		}
+	}
 	newProject := func() string {
 		cfg := r04StaticConfig(t, t.TempDir(), true)
 		cfg.Services = cfg.Services[:1]
@@ -466,14 +485,14 @@ func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
 		}
 	}
 	checkRunning("false")
-	if err := SetDockerLink(ctx, first, object, true); err != nil {
+	if err := SetDockerLink(ctx, first, target, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetDockerLinkStartup(ctx, first, object, true); err != nil {
+	if err := SetDockerLinkStartup(ctx, first, target, true); err != nil {
 		t.Fatal(err)
 	}
 	checkRunning("false")
-	if err := SetDockerLink(ctx, second, object, true); err == nil {
+	if err := SetDockerLink(ctx, second, target, true); err == nil {
 		t.Fatal("second project joined dedicated opted-in container")
 	}
 	if err := StartApplication(first, ApplicationCallbacks{}); err != nil {
@@ -491,7 +510,7 @@ func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
 	if err := SetDockerLinkStartup(ctx, first, object, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetDockerLink(ctx, second, object, true); err != nil {
+	if err := SetDockerLink(ctx, second, target, true); err != nil {
 		t.Fatal(err)
 	}
 	inventoryCount(first, second)
@@ -502,10 +521,10 @@ func TestDockerNativeLinkedContainerLifecycle(t *testing.T) {
 		}
 		checkRunning("true")
 	}
-	if err := SetDockerLinkStartup(ctx, first, object, true); err == nil {
+	if err := SetDockerLinkStartup(ctx, first, target, true); err == nil {
 		t.Fatal("enabled startup on shared container")
 	}
-	if err := SetDockerLinkStartup(ctx, second, object, true); err == nil {
+	if err := SetDockerLinkStartup(ctx, second, target, true); err == nil {
 		t.Fatal("enabled startup on shared container from second project")
 	}
 	for _, project := range []string{first, second} {

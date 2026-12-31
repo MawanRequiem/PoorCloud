@@ -27,6 +27,7 @@ type DockerObject struct {
 	Daemon           string   `json:"daemon"`
 	LinkedProjects   int      `json:"linkedProjects"`
 	LinkedProjectIDs []string `json:"linkedProjectIDs,omitempty"`
+	MemberIDs        []string `json:"memberIDs,omitempty"`
 	Owned            bool     `json:"owned"`
 }
 
@@ -269,6 +270,9 @@ func SetDockerLink(ctx context.Context, projectID string, object DockerObject, l
 }
 
 func (run dockerRunner) setDockerLink(ctx context.Context, projectID string, object DockerObject, linked bool) error {
+	if object.Kind == "compose" && linked {
+		return run.linkComposeMembers(ctx, projectID, object, false)
+	}
 	if object.Kind != "container" || !dockerFullID.MatchString(object.ID) || object.Daemon == "" || len(object.Daemon) > 512 || len(object.Name) > 256 {
 		return fmt.Errorf("invalid Docker link identity")
 	}
@@ -312,6 +316,9 @@ func SetDockerLinkStartup(ctx context.Context, projectID string, object DockerOb
 }
 
 func (run dockerRunner) setDockerLinkStartup(ctx context.Context, projectID string, object DockerObject, enabled bool) error {
+	if object.Kind == "compose" && enabled {
+		return run.linkComposeMembers(ctx, projectID, object, true)
+	}
 	if object.Kind != "container" || !dockerFullID.MatchString(object.ID) || object.Daemon == "" || len(object.Daemon) > 512 || len(object.Name) > 256 {
 		return fmt.Errorf("invalid Docker link identity")
 	}
@@ -587,6 +594,7 @@ func (run dockerRunner) inventoryWithComposeReceipt(ctx context.Context, receipt
 		for i := range stacks {
 			stacks[i].Daemon = daemon
 			ids, discoveryErr := discoverDockerComposeMembers(ctx, stacks[i], daemon, run, receipt)
+			stacks[i].MemberIDs = ids
 			stacks[i].Owned = discoveryErr == nil && len(ids) > 0
 			if len(ids) > 0 {
 				stacks[i].LinkedProjectIDs = linkedDockerComposeProjectIDs(daemon, ids)

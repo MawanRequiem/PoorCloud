@@ -1048,6 +1048,7 @@ export namespace projects {
 	    daemon: string;
 	    linkedProjects: number;
 	    linkedProjectIDs?: string[];
+	    memberIDs?: string[];
 	    owned: boolean;
 	
 	    static createFrom(source: any = {}) {
@@ -1064,6 +1065,7 @@ export namespace projects {
 	        this.daemon = source["daemon"];
 	        this.linkedProjects = source["linkedProjects"];
 	        this.linkedProjectIDs = source["linkedProjectIDs"];
+	        this.memberIDs = source["memberIDs"];
 	        this.owned = source["owned"];
 	    }
 	}
