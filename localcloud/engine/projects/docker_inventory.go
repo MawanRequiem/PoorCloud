@@ -376,6 +376,9 @@ func (out *dockerDiagnostics) Write(data []byte) (int, error) {
 }
 
 func dockerCommandFailure(err error, stderr string, composeProbe bool) error {
+	if errors.Is(err, exec.ErrDot) {
+		return errors.New("Docker CLI requires an absolute directory on PATH")
+	}
 	if errors.Is(err, exec.ErrNotFound) {
 		return errors.New("Docker CLI was not found on PATH; install Docker or add it to PATH")
 	}
@@ -409,7 +412,7 @@ func dockerCommandFailure(err error, stderr string, composeProbe bool) error {
 type dockerRunner func(context.Context, ...string) ([]byte, error)
 
 func newDockerCommand(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd := hostToolCommand(ctx, "docker", args...)
 	// Ignore provider credentials and DOCKER_HOST/CONTEXT overrides. Context
 	// inspection and subsequent connection use the same explicit local host.
 	// Windows Docker CLI uses ProgramFiles to discover system plugins.
