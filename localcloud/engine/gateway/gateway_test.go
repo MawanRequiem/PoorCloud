@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newIPv4Backend(t *testing.T, handler http.Handler) *httptest.Server {
@@ -161,5 +163,60 @@ func TestGatewayValidation(t *testing.T) {
 	}
 	if _, err := New(Config{Frontend: http.NotFoundHandler(), APIPrefix: ""}); err != nil {
 		t.Fatalf("default API prefix should be accepted: %v", err)
+	}
+}
+
+func TestGatewayURLLifetime(t *testing.T) {
+	type listenCase struct{ network, address string }
+	addresses := []listenCase{{network: "tcp4", address: "127.0.0.1:0"}}
+	if listener, err := net.Listen("tcp6", "[::1]:0"); err == nil {
+		_ = listener.Close()
+		addresses = append(addresses, listenCase{network: "tcp6", address: "[::1]:0"})
+	}
+
+	for _, listen := range addresses {
+		t.Run(listen.network, func(t *testing.T) {
+			g, err := New(Config{ListenAddress: listen.address, Frontend: http.NotFoundHandler()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := g.URL(); got != "" {
+				t.Fatalf("URL before Start = %q, want empty", got)
+			}
+			if err := g.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				if err := g.Stop(ctx); err != nil {
+					t.Errorf("stop gateway: %v", err)
+				}
+			})
+
+			addr := g.Addr()
+			gotURL := g.URL()
+			parsed, err := url.Parse(gotURL)
+			if err != nil || parsed.Scheme != "http" || parsed.Host != addr {
+				t.Fatalf("URL = %q, want http scheme and host %q (parse error %v)", gotURL, addr, err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			if err := g.Stop(ctx); err != nil {
+				cancel()
+				t.Fatalf("stop gateway: %v", err)
+			}
+			cancel()
+			if got := g.URL(); got != "" {
+				t.Fatalf("URL after Stop = %q, want empty", got)
+			}
+			if got := g.Addr(); got != addr {
+				t.Fatalf("Addr after Stop = %q, want retained %q", got, addr)
+			}
+			listener, err := net.Listen(listen.network, addr)
+			if err != nil {
+				t.Fatalf("rebind stopped gateway address %q: %v", addr, err)
+			}
+			_ = listener.Close()
+		})
 	}
 }

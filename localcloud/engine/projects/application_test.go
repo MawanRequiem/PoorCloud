@@ -8,6 +8,34 @@ import (
 	"localcloud/engine/scanner"
 )
 
+func TestServiceURL(t *testing.T) {
+	tests := []struct {
+		name      string
+		address   string
+		port      int
+		confirmed bool
+		want      string
+	}{
+		{name: "empty address", port: 8080, want: "http://127.0.0.1:8080"},
+		{name: "IPv4 loopback", address: "127.0.0.1", port: 8080, want: "http://127.0.0.1:8080"},
+		{name: "IPv4 wildcard", address: "0.0.0.0", port: 8080, want: "http://127.0.0.1:8080"},
+		{name: "bracketed IPv6 loopback", address: "[::1]", port: 8080, want: "http://[::1]:8080"},
+		{name: "noncanonical IPv6 wildcard", address: "[0:0:0:0:0:0:0:0]", port: 8080, want: "http://[::1]:8080"},
+		{name: "confirmed nonloopback", address: "192.0.2.10", port: 8080, confirmed: true, want: "http://192.0.2.10:8080"},
+		{name: "unconfirmed nonloopback", address: "192.0.2.10", port: 8080},
+		{name: "malformed host", address: "not-an-ip", port: 8080},
+		{name: "invalid port", address: "127.0.0.1", port: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := serviceURL(ServiceConfig{BindAddress: tt.address, Port: tt.port, PublicBindConfirmed: tt.confirmed})
+			if got != tt.want {
+				t.Fatalf("serviceURL() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestResolveBackendEndpointRejectsUnreadyTunnel(t *testing.T) {
 	cfg := DefaultBackendEndpointConfig()
 	cfg.Mode = EndpointModeTunnel
