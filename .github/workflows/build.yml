@@ -76,7 +76,6 @@ jobs:
           registry_address=$(docker port "$container" 5000/tcp)
           [[ "$registry_address" =~ ^127\.0\.0\.1:[0-9]+$ ]] || { echo 'Disposable registry must bind to loopback' >&2; exit 1; }
           export POORCLOUD_TEST_DOCKER_REGISTRY=$registry_address
-          curl --noproxy '*' --fail --silent --show-error --retry 3 --retry-connrefused --max-time 3 "http://$POORCLOUD_TEST_DOCKER_REGISTRY/v2/"
           go test -race -count=1 -timeout=60s ./engine/projects -run '^TestDockerNativeExplicitBuild$'
 
       - name: Verify managed Node launch
@@ -126,7 +125,7 @@ jobs:
       - name: Frontend Dependencies
         run: |
           cd localcloud/frontend
-          npm ci
+          npm ci --ignore-scripts
 
       - name: Frontend Typecheck
         run: |
@@ -258,6 +257,7 @@ jobs:
       - name: Build
         env:
           RELEASE_PUBLIC_KEY: ${{ github.event_name != 'workflow_dispatch' && vars.RELEASE_PUBLIC_KEY || '' }}
+          npm_config_ignore_scripts: 'true'
         run: |
           cd localcloud
           version=$PACKAGE_VERSION
@@ -328,8 +328,8 @@ jobs:
           tools=$(mktemp -d)
           trap 'rm -rf -- "$tools"' EXIT
           # Pin both inputs; appimagetool otherwise fetches a mutable runtime.
-          curl --fail --silent --show-error --location --max-time 60 https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o "$tools/appimagetool"
-          curl --fail --silent --show-error --location --max-time 60 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o "$tools/runtime-x86_64"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 60 https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o "$tools/appimagetool"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 60 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o "$tools/runtime-x86_64"
           (cd "$tools" && sha256sum --check <<'CHECKSUMS'
           e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03  appimagetool
           617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  runtime-x86_64
@@ -395,6 +395,7 @@ jobs:
       - name: Build
         env:
           RELEASE_PUBLIC_KEY: ${{ github.event_name != 'workflow_dispatch' && vars.RELEASE_PUBLIC_KEY || '' }}
+          npm_config_ignore_scripts: 'true'
         run: |
           cd localcloud
           $version = $env:PACKAGE_VERSION

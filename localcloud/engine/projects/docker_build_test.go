@@ -3,11 +3,13 @@ package projects
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -142,9 +144,8 @@ func TestDockerNativeExplicitBuild(t *testing.T) {
 	repo, tag := "poorcloud-build-fixture", uuid.NewString()
 	registry := os.Getenv("POORCLOUD_TEST_DOCKER_REGISTRY")
 	if registry != "" {
-		host, port, err := net.SplitHostPort(registry)
-		if err != nil || host != "127.0.0.1" || port == "" {
-			t.Fatal("registry fixture must use 127.0.0.1 with an explicit port")
+		if err := waitForTestRegistry(t.Context(), registry); err != nil {
+			t.Fatal(err)
 		}
 	}
 	image := repo + ":" + tag
@@ -247,7 +248,8 @@ func TestDockerNativeExplicitBuild(t *testing.T) {
 		if err := executeDockerAction(t.Context(), *publication); err != nil {
 			t.Fatal(err)
 		}
-		client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		client := testRegistryClient()
+		defer client.CloseIdleConnections()
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodHead, "http://"+registry+"/v2/"+repo+"/manifests/"+tag, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -268,6 +270,71 @@ func TestDockerNativeExplicitBuild(t *testing.T) {
 	if id, err := run.currentImageTag(t.Context(), review.endpoint, image); err != nil || id != "" {
 		t.Fatalf("fixture tag not removed: %v", err)
 	}
+}
+
+func testRegistryClient() *http.Client {
+	return &http.Client{
+		Timeout:   3 * time.Second,
+		Transport: &http.Transport{},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+func waitForTestRegistry(ctx context.Context, address string) error {
+	invalidAddress := errors.New("registry fixture must use 127.0.0.1 with an explicit port")
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || host != "127.0.0.1" {
+		return invalidAddress
+	}
+	portNumber, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || portNumber == 0 || strconv.FormatUint(portNumber, 10) != port {
+		return invalidAddress
+	}
+
+	client := testRegistryClient()
+	defer client.CloseIdleConnections()
+	url := "http://" + net.JoinHostPort(host, strconv.FormatUint(portNumber, 10)) + "/v2/"
+	var lastErr error
+	for attempt := 0; attempt < 4; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, url, nil)
+		if err == nil {
+			var response *http.Response
+			response, err = client.Do(req)
+			if response != nil {
+				response.Body.Close()
+				if response.StatusCode == http.StatusOK {
+					cancel()
+					return nil
+				}
+				if response.StatusCode < 500 {
+					cancel()
+					return fmt.Errorf("registry readiness returned non-retryable status %s", response.Status)
+				}
+				err = fmt.Errorf("registry readiness returned %s", response.Status)
+			}
+		}
+		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		lastErr = err
+		if attempt < 3 {
+			timer := time.NewTimer(100 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+	return fmt.Errorf("registry readiness failed after 4 attempts: %w", lastErr)
 }
 
 func TestDockerResourceRemovalRejectsMutableOrChangedIdentity(t *testing.T) {
