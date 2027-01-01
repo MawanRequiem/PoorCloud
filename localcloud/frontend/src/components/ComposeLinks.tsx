@@ -23,6 +23,7 @@ const copy = {
   en: {
     link: "Link containers",
     startup: "Start linked containers with project",
+    ids: "Container IDs",
     linkTitle: "Link Compose containers?",
     startupTitle: "Start linked containers with project?",
     safety:
@@ -34,6 +35,7 @@ const copy = {
   id: {
     link: "Tautkan kontainer",
     startup: "Mulai kontainer tertaut bersama proyek",
+    ids: "ID kontainer",
     linkTitle: "Tautkan kontainer Compose?",
     startupTitle: "Mulai kontainer tertaut bersama proyek?",
     safety:
@@ -194,7 +196,8 @@ function Consent({ stack, project, busy, onApprove, action, ids, text }: Consent
         <ConfirmModal
           open
           title={action === "startup" ? text.startupTitle : text.linkTitle}
-          body={`${project.name} (${project.projectID}) · ${stack.daemon} · ${stack.name}\n${action === "startup" ? text.startupSafety : text.safety}\n${ids.join("\n")}`}
+          body={`${project.name} (${project.projectID}) · ${stack.daemon} · ${stack.name}\n${action === "startup" ? text.startupSafety : text.safety}`}
+          details={{ label: text.ids, value: ids.join("\n") }}
           confirmLabel={acting ? text.pending : label}
           onConfirm={() => void confirm()}
           onClose={closeReview}

@@ -56,6 +56,22 @@ it("allows exactly 32 total links", async () => {
   await approveLink(onApprove, stack);
 });
 
+it("shows sorted IDs in a read-only textbox and restores focus on Escape with 32 members", () => {
+  const ids = Array.from({ length: 32 }, (_, i) => memberID(32 - i));
+  const stack = makeStack([...ids].sort());
+  renderLinks(stack, makeProject(), membersFor(ids));
+  const trigger = screen.getByRole("button", { name: "Link containers" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("alertdialog");
+  const textbox = within(dialog).getByRole("textbox", { name: "Container IDs" });
+  expect((textbox as HTMLTextAreaElement).readOnly).toBe(true);
+  expect((textbox as HTMLTextAreaElement).value).toBe([...ids].sort().join("\n"));
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});
+
 it("rejects a mismatched stack name", () => {
   const id = memberID(1);
   const stack = projects.DockerObject.createFrom({ ...makeStack([id]), name: "different-stack" });

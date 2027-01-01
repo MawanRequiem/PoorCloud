@@ -79,9 +79,11 @@ it('reviews external Compose member IDs before linking the stack to the selected
   expect(review.textContent).toContain('project-alpha');
   expect(review.textContent).toContain('daemon-a');
   expect(review.textContent).toContain('external-stack');
+  const textbox = within(review).getByRole('textbox',{name:'Container IDs'}) as HTMLTextAreaElement;
+  expect(textbox.readOnly).toBe(true);
+  expect(textbox.value).toBe([second.id,first.id].join('\n'));
   expect(review.textContent).toContain(first.id);
   expect(review.textContent).toContain(second.id);
-  expect(review.textContent!.indexOf(second.id)).toBeLessThan(review.textContent!.indexOf(first.id));
   fireEvent.click(within(review).getByRole('button',{name:/Cancel/i}));
 await waitFor(()=>expect(screen.queryByRole('alertdialog')).toBeNull());
 expect(SetDockerLink).not.toHaveBeenCalled();

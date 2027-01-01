@@ -10,7 +10,8 @@ interface ConfirmModalProps {
   title: string;
   body: string;
   confirmLabel?: string;
-  onConfirm: () => void;
+details?: Readonly<{ label: string; value: string }>;
+onConfirm: () => void;
   onClose: () => void;
 }
 
@@ -21,7 +22,7 @@ export function ConfirmModal({ open, ...props }: ConfirmModalProps) {
   );
 }
 
-function Confirmation({ title, body, confirmLabel, onConfirm, onClose }: Omit<ConfirmModalProps, "open">) {
+function Confirmation({ title, body, confirmLabel, details, onConfirm, onClose }: Omit<ConfirmModalProps, "open">) {
   const t = useT();
   const dialog = useRef<HTMLDivElement>(null);
   useDialogFocus(dialog, onClose);
@@ -55,8 +56,17 @@ function Confirmation({ title, body, confirmLabel, onConfirm, onClose }: Omit<Co
             <h3 className="text-base font-semibold [overflow-wrap:anywhere] tracking-tight text-fg">{title}</h3>
           </div>
         </div>
-        <div className="max-h-[45dvh] overflow-y-auto whitespace-pre-line [overflow-wrap:anywhere]" tabIndex={body.includes('\n') ? 0 : undefined}>
-          <p className="mt-1 text-sm leading-relaxed text-muted">{body}</p>
+        <div className="max-h-[45dvh] overflow-y-auto">
+          <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-muted [overflow-wrap:anywhere]">{body}</p>
+          {details && (
+            <textarea
+              aria-label={details.label}
+              readOnly
+              rows={Math.min(9, Math.max(1, details.value.split('\n').length))}
+              value={details.value}
+              className="mt-3 max-h-[13.5rem] w-full resize-none overflow-y-auto rounded-lg border border-line bg-surface px-3 py-2 font-mono text-xs leading-6 text-fg [overflow-wrap:anywhere]"
+            />
+          )}
         </div>
         <div className="mt-5 flex shrink-0 flex-wrap justify-end gap-2">
           <button
