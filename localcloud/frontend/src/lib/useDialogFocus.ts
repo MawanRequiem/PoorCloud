@@ -5,7 +5,7 @@ export function useDialogFocus(ref:RefObject<HTMLElement|null>,close:()=>void) {
  useEffect(()=>{
  const previous=document.activeElement as HTMLElement|null;
  const dialog=ref.current;if(!dialog)return;
- const focusable=()=>Array.from(dialog.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),a[href],[tabindex="0"]'));
+ const focusable=()=>Array.from(dialog.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]'));
  focusable()[0]?.focus();
  const key=(event:KeyboardEvent)=>{
  if(event.key==='Escape'){event.preventDefault();closeRef.current();return}

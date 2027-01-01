@@ -82,6 +82,15 @@ func verifyComposeReceiptState(d dockerRun) error {
 // Ownership errors return all verified member IDs so inventory can display them;
 // lifecycle callers must reject every error before mutating the stack.
 func discoverDockerComposeMembers(ctx context.Context, object DockerObject, daemon string, run dockerRunner, receipt func(daemon, endpoint, id, runID string) error) ([]string, error) {
+	return discoverDockerComposeMembersWithPolicy(ctx, object, daemon, run, func(daemon, endpoint, id, runID string) error {
+		if !strings.HasPrefix(runID, "svc_") {
+			return fmt.Errorf("Compose stack contains a container without verified PoorCloud ownership")
+		}
+		return receipt(daemon, endpoint, id, runID)
+	})
+}
+
+func discoverDockerComposeMembersWithPolicy(ctx context.Context, object DockerObject, daemon string, run dockerRunner, policy func(daemon, endpoint, id, runID string) error) ([]string, error) {
 	endpoint, err := run.endpoint(ctx)
 	if err != nil {
 		return nil, err
@@ -131,14 +140,7 @@ func discoverDockerComposeMembers(ctx context.Context, object DockerObject, daem
 		if inspectedID != id || composeProject != object.ID {
 			return nil, fmt.Errorf("Compose stack inventory returned a mismatched container identity")
 		}
-		if ownershipErr != nil {
-			continue
-		}
-		if !strings.HasPrefix(runID, "svc_") {
-			ownershipErr = fmt.Errorf("Compose stack contains a container without verified PoorCloud ownership")
-			continue
-		}
-		if err := receipt(daemon, endpoint, id, runID); err != nil {
+		if err := policy(daemon, endpoint, id, runID); err != nil && ownershipErr == nil {
 			ownershipErr = err
 		}
 	}
