@@ -16,6 +16,11 @@ localcloud/frontend/.env*.local
 /vendor/
 localcloud/vendor/
 
+# SonarQube and coverage output
+.scannerwork/
+localcloud/go.cover
+localcloud/frontend/coverage/
+
 # Graphify / Code analysis cache
 graphify-out/
 

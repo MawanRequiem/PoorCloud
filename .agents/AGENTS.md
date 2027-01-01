@@ -11,6 +11,26 @@ This repository contains **LocalCloud**, a minimalist self-hosting desktop engin
 
 ---
 
+## Development workflow (required)
+
+Use Matt Pocock’s [engineering skills at the pinned revision](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581/skills/engineering) as workflow references, not as a replacement for this guide:
+
+- **Implement:** Treat GitHub Issues as a dependency graph. Run ready issues in separate worktrees from `develop`. Use `tdd` for one observable behavior at a time; test at the existing public boundary before expanding scope.
+- **Grill with docs:** Delegate factual questions to an independent, read-only agent. Require citations to code, the panel decisions, or primary documentation. Prefer Astra 6.3 medium for Q&A, then Sol if explicitly available; otherwise use the configured Luna reviewer and disclose the fallback. Ask the maintainer only about unresolved decisions. Never substitute an agent’s preference for approval. Use `docs/panel-design.md` for settled decisions; avoid duplicate docs.
+- **Review:** Pin the diff base. Run independent Standards and Spec reviews in parallel. Prefer Sol for review when explicitly available; otherwise use the configured Luna reviewer. Standards cites repo rules; Spec cites issue acceptance criteria. Resolve findings, rerun targeted checks on the final revision, then apply the existing merge gates.
+
+Luna remains the only implementation model. The read-only Q&A and review roles above are the only exceptions to the model rule below.
+
+Before opening a PR, scan its exact revision and record the passed [SonarQube quality gate](../CONTRIBUTING.md#sonarqube-before-a-pull-request). Recheck changed revisions. Never count a skipped scan, a missing server or missing coverage as a pass.
+
+1. Compare the current code against the [panel plan](../docs/plans/2026-12-20-poorcloud-panel.md), [decisions](../docs/panel-design.md) and [acceptance evidence](../docs/flexible-hosting-acceptance.md). Search GitHub issues before coding. Reuse an existing issue or open one first, including for newly discovered bugs. Report security problems privately. Describe impact, a reproducible scenario, acceptance checks, dependencies and exclusions. Never include credentials or private data.
+2. Follow [CONTRIBUTING.md](../CONTRIBUTING.md). Start independent tasks from current `develop`, not another feature branch. Use one branch per issue, e.g. `fix/5-project-isolation`. Parallel work requires separate worktrees and non-overlapping ownership. Preserve unrelated edits. Do not rewrite shared history or merge into `main` without review.
+3. Delegate implementation only to **GPT-6 Luna**. If unavailable or uncertain, work directly. Do not escalate implementation models. Give each worker the issue, worktree, owned files, exact behavior, ordered implementation steps, required checks, exclusions and reporting format. No nested delegation. The integration owner verifies, commits and pushes.
+4. Reproduce the gap, implement the smallest fix, review the result against the issue, then repeat. Cover behavior with targeted regression tests. Check affected callers and actual UI where applicable. Document commands, platform, results and skipped checks. Never equate a fixture with live acceptance. Real providers, signing and upgrades require separate authorization and disposable resources.
+5. Commit only reviewed changes in logical order with conventional subjects and issue references. Push the branch and open a focused PR to `develop` with `Refs #N`, matching type, area, priority and milestone. Inspect Actions and resolve failures. Keep unfinished work open. Integration into `main` requires a separate reviewed PR; only use closing keywords there for fully verified issues.
+
+---
+
 ## 🚀 1. SYSTEM OVERVIEW & STACK
 
 * **Target Platforms:** Windows 10/11 & Linux (Multi-Distribution Agnostic)

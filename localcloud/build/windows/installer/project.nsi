@@ -72,11 +72,23 @@ ManifestDPIAware true
 
 Name "${INFO_PRODUCTNAME}"
 OutFile "..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the installer's file.
-InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}" # Default installing folder ($PROGRAMFILES is Program Files folder).
+!define DEFAULT_INSTALL_DIR "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+InstallDir "${DEFAULT_INSTALL_DIR}"
 ShowInstDetails show # This will always show the installation details.
 
 Function .onInit
    !insertmacro wails.checkArchitecture
+   # Wails records the absolute executable path in the 64-bit uninstall key.
+   # Keep an explicit non-default /D path; otherwise reuse the installed folder.
+   ${If} $INSTDIR == "${DEFAULT_INSTALL_DIR}"
+       SetRegView 64
+       ReadRegStr $0 HKLM "${UNINST_KEY}" "DisplayIcon"
+       ${If} $0 != ""
+           ${GetParent} "$0" $1
+           IfFileExists "$1\uninstall.exe" 0 +2
+               StrCpy $INSTDIR $1
+       ${EndIf}
+   ${EndIf}
 FunctionEnd
 
 Section
@@ -86,7 +98,9 @@ Section
 
     SetOutPath $INSTDIR
 
+    ClearErrors
     !insertmacro wails.files
+    IfErrors appInUse
 
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
@@ -95,14 +109,23 @@ Section
     !insertmacro wails.associateCustomProtocols
 
     !insertmacro wails.writeUninstaller
+    Goto done
+
+    appInUse:
+        SetErrorLevel 1
+        IfSilent +2
+        MessageBox MB_OK|MB_ICONEXCLAMATION "Could not replace PoorCloud. Quit the running app and check installation folder permissions."
+        Abort
+    done:
 SectionEnd
 
 Section "uninstall"
     !insertmacro wails.setShellContext
 
-    RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
-
-    RMDir /r $INSTDIR
+    # Delete only installer-owned files, never user data or unknown files.
+    ClearErrors
+    Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    IfErrors appInUse
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
@@ -111,4 +134,12 @@ Section "uninstall"
     !insertmacro wails.unassociateCustomProtocols
 
     !insertmacro wails.deleteUninstaller
+    RMDir "$INSTDIR"
+    Goto done
+
+    appInUse:
+        SetErrorLevel 1
+        IfSilent +2
+        MessageBox MB_OK|MB_ICONEXCLAMATION "Close PoorCloud before uninstalling. No user files were removed."
+    done:
 SectionEnd

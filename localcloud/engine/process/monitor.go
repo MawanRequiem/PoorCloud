@@ -4,10 +4,17 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"localcloud/engine/core"
 )
 
 type MonitorManager struct {
 	monitors sync.Map
+}
+
+type serviceMonitorKey struct {
+	projectID string
+	serviceID string
 }
 
 var monitorManager = &MonitorManager{}
@@ -17,19 +24,28 @@ func StartResourceMonitor(ctx context.Context, pid int, limitMB int64, emitFn fu
 }
 
 func StartResourceMonitorForProject(projectID string, parentCtx context.Context, pid int, limitMB int64, cpuLimitPercent int, emitFn func(string, interface{})) {
-	ctx, cancel := context.WithCancel(parentCtx)
-	monitorManager.monitors.Store(projectID, cancel)
+	StartResourceMonitorForService(projectID, "", "", parentCtx, pid, limitMB, cpuLimitPercent, emitFn)
+}
 
-	// A process may legitimately use several cores; only clamp at the
-	// configured CPU ceiling (never below 100% = one full core).
-	cpuCap := float64(cpuLimitPercent)
-	if cpuCap < 100 {
-		cpuCap = 100
+// StartResourceMonitorForService samples one service process. A new run
+// replaces only the monitor for the same project/service pair.
+func StartResourceMonitorForService(projectID, serviceID, runID string, parentCtx context.Context, pid int, limitMB int64, cpuLimitPercent int, emitFn func(string, interface{})) {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	if emitFn == nil {
+		emitFn = func(string, interface{}) {}
+	}
+	ctx, cancel := context.WithCancel(parentCtx)
+	owner := &workerCancel{cancel: cancel}
+	key := serviceMonitorKey{projectID: projectID, serviceID: serviceID}
+	if old, ok := monitorManager.monitors.Swap(key, owner); ok {
+		old.(*workerCancel).cancel()
 	}
 
 	go func() {
 		defer func() {
-			monitorManager.monitors.Delete(projectID)
+			monitorManager.monitors.CompareAndDelete(key, owner)
 			cancel()
 		}()
 
@@ -38,6 +54,7 @@ func StartResourceMonitorForProject(projectID string, parentCtx context.Context,
 
 		var prevCPUTime int64
 		var prevSampleTime time.Time
+		var nextHistorySample time.Time
 
 		for {
 			select {
@@ -51,18 +68,14 @@ func StartResourceMonitorForProject(projectID string, parentCtx context.Context,
 				}
 
 				var cpuPercent float64
-				if !prevSampleTime.IsZero() {
-					timeDelta := now.Sub(prevSampleTime).Seconds()
-					cpuDelta := float64(cpuTime-prevCPUTime) / 1000.0
-					if timeDelta > 0 {
-						cpuPercent = (cpuDelta / timeDelta) * 100.0
-						if cpuPercent < 0 {
-							cpuPercent = 0
-						}
-						if cpuPercent > cpuCap {
-							cpuPercent = cpuCap
-						}
-					}
+				var measuredCPU *float64
+				if elapsed := now.Sub(prevSampleTime).Seconds(); !prevSampleTime.IsZero() && elapsed > 0 && cpuTime >= prevCPUTime {
+					cpuPercent = float64(cpuTime-prevCPUTime) / (elapsed * 10)
+					measuredCPU = &cpuPercent
+				}
+				if projectID != "" && serviceID != "" && runID != "" && !now.Before(nextHistorySample) {
+					nextHistorySample = now.Add(time.Second)
+					_ = core.RecordServiceSample(projectID, serviceID, runID, now, measuredCPU, ramMB)
 				}
 
 				prevCPUTime = cpuTime
@@ -74,11 +87,14 @@ func StartResourceMonitorForProject(projectID string, parentCtx context.Context,
 				}
 
 				emitFn("resource-usage", map[string]interface{}{
-					"projectID":  projectID,
-					"ramMB":      ramMB,
-					"ramPercent": ramPercent,
-					"cpuPercent": cpuPercent,
-					"timestamp":  now.UnixMilli(),
+					"projectID":    projectID,
+					"serviceID":    serviceID,
+					"runID":        runID,
+					"ramMB":        ramMB,
+					"ramPercent":   ramPercent,
+					"cpuPercent":   cpuPercent,
+					"cpuAvailable": measuredCPU != nil,
+					"timestamp":    now.UnixMilli(),
 				})
 			}
 		}
@@ -86,10 +102,20 @@ func StartResourceMonitorForProject(projectID string, parentCtx context.Context,
 }
 
 func StopMonitorForProject(projectID string) {
-	if val, ok := monitorManager.monitors.Load(projectID); ok {
-		if cancel, ok := val.(context.CancelFunc); ok {
-			cancel()
+	monitorManager.monitors.Range(func(key, value interface{}) bool {
+		serviceKey, ok := key.(serviceMonitorKey)
+		if ok && serviceKey.projectID == projectID {
+			if monitorManager.monitors.CompareAndDelete(key, value) {
+				value.(*workerCancel).cancel()
+			}
 		}
-		monitorManager.monitors.Delete(projectID)
+		return true
+	})
+}
+
+func StopMonitorForService(projectID, serviceID string) {
+	key := serviceMonitorKey{projectID: projectID, serviceID: serviceID}
+	if value, ok := monitorManager.monitors.LoadAndDelete(key); ok {
+		value.(*workerCancel).cancel()
 	}
 }

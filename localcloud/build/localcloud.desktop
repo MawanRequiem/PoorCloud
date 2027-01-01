@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=PoorCloud
+Comment=Manage local application services and public endpoints
+Exec=localcloud
+Icon=localcloud
+Terminal=false
+Type=Application
+Categories=Development;Utility;

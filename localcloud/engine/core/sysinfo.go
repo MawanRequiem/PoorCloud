@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // ponytail: avoids importing gopsutil for just two numbers. Stdlib + /proc on Linux.
@@ -15,26 +16,15 @@ type SystemInfo struct {
 	CPUCores   int    `json:"cpuCores"`
 	OS         string `json:"os"`
 	Arch       string `json:"arch"`
+	AppVersion string `json:"appVersion"`
 }
 
-var cachedInfo *SystemInfo
+var systemInfo = sync.OnceValue(func() SystemInfo {
+	return SystemInfo{CPUCores: runtime.NumCPU(), OS: runtime.GOOS, Arch: runtime.GOARCH, TotalRAMMB: detectTotalRAM(), AppVersion: InstalledVersion}
+})
 
-// GetSystemInfo returns cached system information.
-func GetSystemInfo() SystemInfo {
-	if cachedInfo != nil {
-		return *cachedInfo
-	}
-
-	info := SystemInfo{
-		CPUCores: runtime.NumCPU(),
-		OS:       runtime.GOOS,
-		Arch:     runtime.GOARCH,
-		TotalRAMMB: detectTotalRAM(),
-	}
-
-	cachedInfo = &info
-	return info
-}
+// GetSystemInfo returns cached system information. Zero RAM means unknown.
+func GetSystemInfo() SystemInfo { return systemInfo() }
 
 func detectTotalRAM() int64 {
 	switch runtime.GOOS {
@@ -43,7 +33,7 @@ func detectTotalRAM() int64 {
 	case "windows":
 		return readTotalMemWindows()
 	default:
-		return 4096 // safe fallback
+		return 0
 	}
 }
 
@@ -51,7 +41,7 @@ func detectTotalRAM() int64 {
 func readMemTotalLinux() int64 {
 	data, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
-		return 4096
+		return 0
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		if strings.HasPrefix(line, "MemTotal:") {
@@ -64,7 +54,7 @@ func readMemTotalLinux() int64 {
 			}
 		}
 	}
-	return 4096
+	return 0
 }
 
 // readTotalMemWindows uses the Win32 GlobalMemoryStatusEx via x/sys/windows.

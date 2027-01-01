@@ -68,7 +68,7 @@ export function EditRunModal({ project, open, onClose, onSaved }: EditRunModalPr
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[55] flex items-center justify-center bg-bg/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[55] flex items-center justify-center bg-bg/80 p-4"
           onClick={(e) => e.target === e.currentTarget && onClose()}
         >
           <motion.div
@@ -76,23 +76,23 @@ export function EditRunModal({ project, open, onClose, onSaved }: EditRunModalPr
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 12 }}
             transition={{ duration: 0.18, ease: "easeOut" }}
-            role="dialog"
+            role="dialog" aria-label={t.editProjectSettings}
             aria-modal="true"
-            onKeyDown={(e) => e.key === "Enter" && !isRunning && !saving && handleSave()}
-            className="w-full max-w-sm rounded-xl border border-line bg-surface p-5 shadow-xl"
+            onKeyDown={(e) => e.target instanceof HTMLInputElement && e.key === "Enter" && !isRunning && !saving && handleSave()}
+            className="w-full max-h-[90dvh] overflow-y-auto max-w-md rounded-2xl border border-line bg-surface p-5"
           >
             <div className="mb-4 flex items-start justify-between">
-              <div>
-                <h2 className="text-sm font-bold text-fg">
+              <div className="min-w-0">
+                <h2 className="text-lg font-semibold text-fg">
                   {t.editProjectSettings}
                 </h2>
-                <p className="mt-0.5 truncate font-mono text-[10px] text-faint">
+                <p className="mt-0.5 truncate text-xs text-faint">
                   {project.name}
                 </p>
               </div>
               <button
                 onClick={onClose}
-                aria-label="Close"
+                aria-label={t.close}
                 className="cursor-pointer rounded-lg p-1.5 text-muted transition-colors hover:bg-line/40 hover:text-fg"
               >
                 <X className="h-4 w-4" aria-hidden />
@@ -100,14 +100,14 @@ export function EditRunModal({ project, open, onClose, onSaved }: EditRunModalPr
             </div>
 
             {isRunning && (
-              <p className="mb-3 rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 font-mono text-[10px] text-warn-fg" role="alert">
+              <p className="mb-3 rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn-fg" role="alert">
                 {t.stopBeforeEdit}
               </p>
             )}
 
             <div className="space-y-4">
               <label className="block">
-                <span className="mb-1 block font-mono text-[10px] font-bold uppercase tracking-wider text-muted">
+                <span className="mb-1 block text-[13px] font-medium text-muted">
                   Script
                 </span>
                 <input
@@ -121,7 +121,7 @@ export function EditRunModal({ project, open, onClose, onSaved }: EditRunModalPr
               </label>
 
               <label className="block">
-                <span className="mb-1 block font-mono text-[10px] font-bold uppercase tracking-wider text-muted">
+                <span className="mb-1 block text-[13px] font-medium text-muted">
                   Port
                 </span>
                 <input
@@ -138,8 +138,8 @@ export function EditRunModal({ project, open, onClose, onSaved }: EditRunModalPr
 
               <div>
                 <div className="mb-1 flex items-center justify-between">
-                  <span className="flex items-center gap-1 font-mono text-[10px] font-bold uppercase tracking-wider text-muted">
-                    <HardDrive className="h-3 w-3" aria-hidden /> Memori
+                  <span className="flex items-center gap-1 text-[13px] font-medium text-muted">
+                    <HardDrive className="h-3 w-3" aria-hidden /> {t.memoryLimit}
                   </span>
                   <span className="font-mono text-xs font-bold text-accent">{memoryMB} MB</span>
                 </div>
@@ -157,8 +157,8 @@ export function EditRunModal({ project, open, onClose, onSaved }: EditRunModalPr
               </div>
 
               <div>
-                <span className="mb-1 flex items-center gap-1 font-mono text-[10px] font-bold uppercase tracking-wider text-muted">
-                  <Cpu className="h-3 w-3" aria-hidden /> Core CPU
+                <span className="mb-1 flex items-center gap-1 text-[13px] font-medium text-muted">
+                  <Cpu className="h-3 w-3" aria-hidden /> {t.cpuCores}
                 </span>
                 <div className="flex gap-2">
                   {[1, 2, 4].map((cores) => (
@@ -182,7 +182,7 @@ export function EditRunModal({ project, open, onClose, onSaved }: EditRunModalPr
             </div>
 
             {error && (
-              <p className="mt-3 break-words font-mono text-[10px] text-bad" role="alert">
+              <p className="mt-3 break-words text-xs text-bad-fg" role="alert">
                 {error}
               </p>
             )}
@@ -191,16 +191,16 @@ export function EditRunModal({ project, open, onClose, onSaved }: EditRunModalPr
               <button
                 onClick={handleSave}
                 disabled={saving || isRunning}
-                className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-accent/20 bg-accent py-2.5 font-mono text-xs font-bold text-white transition-all hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-accent/20 bg-accent py-2.5 text-sm font-semibold text-on-accent transition-all hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" aria-hidden />
-                Simpan
+                {t.save}
               </button>
               <button
                 onClick={onClose}
                 className="cursor-pointer rounded-xl border border-line bg-transparent px-4 py-2.5 font-mono text-xs font-semibold text-muted transition-all hover:bg-line/40"
               >
-                Batal
+                {t.cancel}
               </button>
             </div>
           </motion.div>

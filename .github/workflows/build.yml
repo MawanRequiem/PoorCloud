@@ -2,24 +2,244 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: ['**']
+  workflow_dispatch:
+    inputs:
+      packaging_rehearsal:
+        description: Build and verify release packages with a disposable signing key (no release)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Same-repository pushes check the head; PRs check the synthetic merge.
+# Never cancel a release or an explicit rehearsal when a branch advances.
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' }}
+
+# Manual runs use a numeric fixture version, never a release tag.
+env:
+  PACKAGE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.packaging_rehearsal && 'v0.0.0' || github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || 'dev' }}
 
 jobs:
-  build-linux:
+  engine-tests:
+    name: Engine Tests (Linux)
+    timeout-minutes: 25
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version-file: localcloud/go.mod
+          cache-dependency-path: localcloud/go.sum
+
+      - name: Go Engine Tests (race detector)
+        run: |
+          cd localcloud
+          go test -race -count=1 -timeout=180s -coverprofile=go.cover ./engine/...
+
+      - name: Upload Go coverage
+        if: github.event_name == 'push' && github.ref_type == 'branch' && vars.SONAR_HOST_URL != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonar-go-coverage
+          path: localcloud/go.cover
+          if-no-files-found: error
+
+      - name: Verify local Docker hosting
+        working-directory: localcloud
+        env:
+          POORCLOUD_TEST_DOCKER: docker.io/library/node@sha256:3f85f6ebae3420802287ac84c5d8f12390b5b594d1348c23940151ea59a2e3e6
+          POORCLOUD_TEST_DOCKER_READ_ONLY: '1'
+          POORCLOUD_TEST_DOCKER_COMPOSE: '1'
+        run: |
+          docker pull "$POORCLOUD_TEST_DOCKER"
+          go test -race -count=1 -timeout=120s ./engine/projects -run '^TestDocker(Native(ReadOnlyInventory|LinkedContainerLifecycle|ContainerDetails)|Owned(ServiceLifecycle|PairGateway|VolumeSurvivesRemoval|BindMounts)Native)$'
+
+      - name: Verify reviewed image push to disposable registry
+        working-directory: localcloud
+        env:
+          POORCLOUD_TEST_DOCKER_BUILD: '1'
+        run: |
+          registry_image=docker.io/library/registry@sha256:d0fc43ca211844e3b8a41aed0c6c5c98306d4766d550d105e75b76b4a3a7c684
+          docker pull "$registry_image"
+          container=$(docker run -d --rm --publish 127.0.0.1::5000 "$registry_image")
+          trap 'docker stop --time 2 "$container" >/dev/null' EXIT
+          registry_address=$(docker port "$container" 5000/tcp)
+          [[ "$registry_address" =~ ^127\.0\.0\.1:[0-9]+$ ]] || { echo 'Disposable registry must bind to loopback' >&2; exit 1; }
+          export POORCLOUD_TEST_DOCKER_REGISTRY=$registry_address
+          go test -race -count=1 -timeout=60s ./engine/projects -run '^TestDockerNativeExplicitBuild$'
+
+      - name: Verify managed Node launch
+        working-directory: localcloud
+        env:
+          POORCLOUD_TEST_MANAGED_NODE: '1'
+        run: go test -race -count=1 -timeout=60s ./engine/projects -run '^TestR09ManagedNodeNative$'
+
+      - name: Verify managed Bun, Python and Go launch
+        working-directory: localcloud
+        env:
+          POORCLOUD_TEST_MANAGED_RUNTIMES: '1'
+        run: go test -race -count=1 -timeout=300s ./engine/projects -run '^TestR09ManagedRuntimeNative$'
+
+  runtime-arm64:
+    name: Managed runtimes (Linux ARM64)
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: localcloud/go.mod
+          cache-dependency-path: localcloud/go.sum
+      - name: Verify native runtime selection and launch
+        working-directory: localcloud
+        env:
+          POORCLOUD_TEST_MANAGED_NODE: '1'
+          POORCLOUD_TEST_MANAGED_RUNTIMES: '1'
+        run: go test -count=1 -timeout=300s ./engine/projects -run '^TestR09Managed(Node|Runtime)Native$'
+
+  frontend-checks:
+    name: Frontend Typecheck & Build
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      - name: Frontend Dependencies
+        run: |
+          cd localcloud/frontend
+          npm ci --ignore-scripts
+
+      - name: Frontend Typecheck
+        run: |
+          cd localcloud/frontend
+          npm run typecheck
+
+      - name: Frontend behavior tests
+        run: |
+          cd localcloud/frontend
+          npm test -- --coverage.enabled --coverage.reporter=lcov
+
+      - name: Upload frontend coverage
+        if: github.event_name == 'push' && github.ref_type == 'branch' && vars.SONAR_HOST_URL != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonar-frontend-coverage
+          path: localcloud/frontend/coverage/lcov.info
+          if-no-files-found: error
+
+      - name: Frontend Build
+        run: |
+          cd localcloud/frontend
+          npm run build
+
+      - name: Upload frontend dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: localcloud/frontend/dist
+
+  sonar:
+    name: SonarQube branch quality gate
+    if: github.event_name == 'push' && github.ref_type == 'branch' && vars.SONAR_HOST_URL != ''
+    needs: [engine-tests, frontend-checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: sonar-analysis
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sonar-go-coverage
+          path: localcloud
+      - uses: actions/download-artifact@v4
+        with:
+          name: sonar-frontend-coverage
+          path: localcloud/frontend/coverage
+      - name: Confirm coverage and scanner credentials
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [[ -z "$SONAR_TOKEN" ]]; then
+            echo 'Configure the project token in the sonar-analysis environment.' >&2
+            exit 1
+          fi
+          test -s localcloud/go.cover
+          test -s localcloud/frontend/coverage/lcov.info
+      - name: Scan and wait for the quality gate
+        uses: SonarSource/sonarqube-scan-action@c7ee0f9df90b7aa20e8dcf9695dcfe2e7da5b4f2 # v7
+        with:
+          skipSignatureVerification: 'false'
+          args: >-
+            -Dsonar.branch.name=${{ github.ref_name }}
+            -Dsonar.scm.revision=${{ github.sha }}
+        env:
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  windows-cross-compile:
+    name: Windows Cross-Compile Check
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: localcloud/go.mod
+          cache-dependency-path: localcloud/go.sum
+
+      - name: Cross-compile process package
+        run: |
+          cd localcloud
+          GOOS=windows GOARCH=amd64 go build ./engine/process/
+
+  build-linux:
+    name: Build Linux Desktop
+    timeout-minutes: 30
+    needs: [engine-tests, frontend-checks]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: localcloud/go.mod
+          cache-dependency-path: localcloud/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: localcloud/frontend/dist
 
       - name: Install system deps
         run: |
@@ -29,25 +249,126 @@ jobs:
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 
-      - name: Build
+      - name: Desktop recovery tests
         run: |
           cd localcloud
-          wails build -tags webkit2_41 -clean
+          go test -race -tags webkit2_41 -count=1 .
+
+      - name: Build
+        env:
+          RELEASE_PUBLIC_KEY: ${{ github.event_name != 'workflow_dispatch' && vars.RELEASE_PUBLIC_KEY || '' }}
+          npm_config_ignore_scripts: 'true'
+        run: |
+          cd localcloud
+          version=$PACKAGE_VERSION
+          if [[ "$version" != dev ]]; then
+            [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Expected a numeric release tag' >&2; exit 1; }
+          fi
+          wails build -tags webkit2_41 -clean -ldflags "-X localcloud/engine/core.InstalledVersion=${version} -X localcloud/engine/core.ReleasePublicKey=${RELEASE_PUBLIC_KEY}"
+
+      - name: Package Debian release
+        if: env.PACKAGE_VERSION != 'dev'
+        run: |
+          bash localcloud/build/package_deb.sh "$PACKAGE_VERSION"
+          root=$(mktemp -d)
+          trap 'rm -rf -- "$root"' EXIT
+          pkg="localcloud/build/bin/poorcloud_${PACKAGE_VERSION#v}_amd64.deb"
+          test "$(dpkg-deb -f "$pkg" Version)" = "${PACKAGE_VERSION#v}"
+          dpkg-deb -x "$pkg" "$root"
+          test -x "$root/usr/bin/localcloud"
+          cmp localcloud/build/bin/localcloud "$root/usr/bin/localcloud"
+          cmp localcloud/build/localcloud.desktop "$root/usr/share/applications/localcloud.desktop"
+
+      - name: Package RPM release
+        if: env.PACKAGE_VERSION != 'dev'
+        run: |
+          sudo apt-get install -y -qq rpm rpm2cpio cpio file
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          mkdir -p "$work/SOURCES"
+          cp localcloud/build/bin/localcloud localcloud/build/{appicon.png,localcloud.desktop} "$work/SOURCES/"
+          rpmbuild -bb --define "_topdir $work" --define "release_version ${PACKAGE_VERSION#v}" localcloud/build/localcloud.spec
+          pkg=$(printf '%s\n' "$work"/RPMS/x86_64/*.rpm)
+          test "$(rpm -qp --queryformat '%{VERSION}' "$pkg")" = "${PACKAGE_VERSION#v}"
+          mkdir "$work/root"
+          (cd "$work/root" && rpm2cpio "$pkg" | cpio -idm --quiet)
+          test -x "$work/root/usr/bin/localcloud"
+          cmp localcloud/build/bin/localcloud "$work/root/usr/bin/localcloud"
+          cmp localcloud/build/localcloud.desktop "$work/root/usr/share/applications/localcloud.desktop"
+          cp "$pkg" localcloud/build/bin/
+
+      - name: Package Arch release
+        if: env.PACKAGE_VERSION != 'dev'
+        run: |
+          docker run --rm -i \
+            --mount "type=bind,source=$PWD/localcloud/build,target=/release" \
+            --env PACKAGE_VERSION \
+            archlinux@sha256:02487d5634a88ef78f93874fa4008dfd60c20cd785cb7dccb0757b130cf49662 bash -s <<'ARCH'
+          set -euo pipefail
+          pacman -Sy --noconfirm --needed fakeroot
+          work=$(mktemp -d)
+          cd "$work"
+          cp /release/{PKGBUILD,appicon.png,localcloud.desktop} /release/bin/localcloud .
+          chown -R nobody "$work"
+          checksum=$(sha256sum localcloud)
+          runuser -u nobody -- env POORCLOUD_RELEASE_VERSION="${PACKAGE_VERSION#v}" \
+            POORCLOUD_BINARY_SHA256="${checksum%% *}" makepkg --nodeps --noconfirm
+          pkg=$(printf '%s\n' ./*.pkg.tar.zst)
+          bsdtar -xOf "$pkg" .PKGINFO | grep -Fx "pkgver = ${PACKAGE_VERSION#v}-1"
+          binary_checksum=$(bsdtar -xOf "$pkg" usr/bin/localcloud | sha256sum)
+          test "${binary_checksum%% *}" = "${checksum%% *}"
+          desktop_checksum=$(bsdtar -xOf "$pkg" usr/share/applications/localcloud.desktop | sha256sum)
+          test "${desktop_checksum%% *}" = "$(sha256sum < localcloud.desktop | cut -d ' ' -f1)"
+          install -m644 "$pkg" /release/bin/
+          ARCH
+
+      - name: Package AppImage release
+        if: env.PACKAGE_VERSION != 'dev'
+        run: |
+          tools=$(mktemp -d)
+          trap 'rm -rf -- "$tools"' EXIT
+          # Pin both inputs; appimagetool otherwise fetches a mutable runtime.
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 60 https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o "$tools/appimagetool"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 60 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o "$tools/runtime-x86_64"
+          (cd "$tools" && sha256sum --check <<'CHECKSUMS'
+          e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03  appimagetool
+          617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  runtime-x86_64
+          CHECKSUMS
+          )
+          chmod +x "$tools/appimagetool"
+          PATH="$tools:$PATH" APPIMAGE_EXTRACT_AND_RUN=1 APPIMAGETOOL_RUNTIME_FILE="$tools/runtime-x86_64" bash localcloud/build/package_appimage.sh "$PACKAGE_VERSION"
+          (cd "$tools" && "$GITHUB_WORKSPACE/localcloud/build/bin/poorcloud-${PACKAGE_VERSION#v}-x86_64.AppImage" --appimage-extract >/dev/null)
+          test -x "$tools/squashfs-root/AppRun"
+          test -x "$tools/squashfs-root/usr/bin/localcloud"
+          cmp localcloud/build/bin/localcloud "$tools/squashfs-root/usr/bin/localcloud"
+          cmp localcloud/build/localcloud.desktop "$tools/squashfs-root/localcloud.desktop"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: localcloud-linux-amd64
-          path: localcloud/build/bin/localcloud
+          if-no-files-found: error
+          path: |
+            localcloud/build/bin/localcloud
+            localcloud/build/bin/*.deb
+            localcloud/build/bin/*.AppImage
+            localcloud/build/bin/*.rpm
+            localcloud/build/bin/*.pkg.tar.zst
 
   build-windows:
+    name: Build Windows Desktop
+    timeout-minutes: 30
+    needs: [engine-tests, frontend-checks]
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version-file: localcloud/go.mod
+          cache-dependency-path: localcloud/go.sum
 
       - uses: actions/setup-node@v4
         with:
@@ -56,34 +377,150 @@ jobs:
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 
+      - name: Verify managed Node launch
+        working-directory: localcloud
+        env:
+          POORCLOUD_TEST_MANAGED_NODE: '1'
+        run: go test -count=1 -timeout=60s ./engine/projects -run '^TestR09ManagedNodeNative$'
+
+      - name: Verify managed Bun, Python and Go launch
+        working-directory: localcloud
+        env:
+          POORCLOUD_TEST_MANAGED_RUNTIMES: '1'
+        timeout-minutes: 13
+        run: go test -count=1 -timeout=12m ./engine/projects -run '^TestR09ManagedRuntimeNative$'
+
+      - name: Install NSIS
+        run: choco install nsis -y
       - name: Build
+        env:
+          RELEASE_PUBLIC_KEY: ${{ github.event_name != 'workflow_dispatch' && vars.RELEASE_PUBLIC_KEY || '' }}
+          npm_config_ignore_scripts: 'true'
         run: |
           cd localcloud
-          wails build -clean
+          $version = $env:PACKAGE_VERSION
+          if ($version -ne 'dev') {
+            if ($version -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected a numeric release tag' }
+            $config = Get-Content wails.json -Raw | ConvertFrom-Json
+            if ($null -eq $config.info) { $config | Add-Member -NotePropertyName info -NotePropertyValue ([pscustomobject]@{}) -Force }
+            $config.info | Add-Member -NotePropertyName productVersion -NotePropertyValue ($version.Substring(1)) -Force
+            [IO.File]::WriteAllText((Resolve-Path wails.json).Path, ($config | ConvertTo-Json -Depth 20))
+          }
+          wails build -clean -nsis -ldflags "-X localcloud/engine/core.InstalledVersion=$version -X localcloud/engine/core.ReleasePublicKey=$env:RELEASE_PUBLIC_KEY"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path build/bin/localcloud.exe -DestinationPath build/bin/poorcloud-windows-amd64.zip
+
+      - name: Verify installer and portable ZIP
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $bin = Resolve-Path localcloud/build/bin
+          $installer = Join-Path $bin 'localcloud-amd64-installer.exe'
+          $fixture = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString())
+          $target = Join-Path $fixture 'install'
+          $exe = Join-Path $target 'localcloud.exe'
+          $uninstaller = Join-Path $target 'uninstall.exe'
+          $sentinel = Join-Path $target 'keep.txt'
+          $expected = (Get-FileHash (Join-Path $bin 'localcloud.exe')).Hash
+          function Invoke-Installer($file, $arguments) {
+            $process = Start-Process -FilePath $file -ArgumentList $arguments -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "$file exited $($process.ExitCode)" }
+          }
+          function Invoke-Uninstall {
+            # _?= disables NSIS self-copying, so run outside the install directory.
+            $copy = Join-Path $fixture 'uninstall.exe'
+            Copy-Item -LiteralPath $uninstaller -Destination $copy -Force
+            Invoke-Installer $copy "/S _?=$target"
+          }
+          try {
+            New-Item -ItemType Directory $fixture | Out-Null
+            Expand-Archive (Join-Path $bin 'poorcloud-windows-amd64.zip') (Join-Path $fixture 'portable')
+            if ((Get-FileHash (Join-Path $fixture 'portable/localcloud.exe')).Hash -ne $expected) { throw 'Portable executable differs from build' }
+            Invoke-Installer $installer "/S /D=$target"
+            if ((Get-FileHash $exe).Hash -ne $expected) { throw 'Installed executable differs from build' }
+            Set-Content $sentinel 'preserve'
+            # Simulate replacing an older installed executable without launching it.
+            Set-Content -LiteralPath $exe -Value 'previous executable fixture'
+            Invoke-Installer $installer '/S'
+            if ((Get-FileHash $exe).Hash -ne $expected) { throw 'Installer did not replace the previous executable' }
+            Invoke-Uninstall
+            if (Test-Path $exe) { throw 'Uninstall left the executable installed' }
+            if (Test-Path $uninstaller) { throw 'Uninstall left the uninstaller installed' }
+            if ((Get-Content $sentinel -Raw).Trim() -ne 'preserve') { throw 'Installer changed an unrelated file' }
+          } finally {
+            try {
+              if (Test-Path $uninstaller) { Invoke-Uninstall }
+            } finally {
+              if (Test-Path $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
+            }
+          }
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: localcloud-windows-amd64
-          path: localcloud/build/bin/localcloud.exe
+          if-no-files-found: error
+          path: |
+            localcloud/build/bin/*.exe
+            localcloud/build/bin/*.zip
 
   release:
-    needs: [build-linux, build-windows]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-linux, build-windows, runtime-arm64]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: localcloud/go.mod
+          cache-dependency-path: localcloud/go.sum
       - uses: actions/download-artifact@v4
         with:
           name: localcloud-linux-amd64
-
+          path: release
       - uses: actions/download-artifact@v4
         with:
           name: localcloud-windows-amd64
-
+          path: release
+      - name: Sign checksummed release manifest
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
+        run: |
+          cd localcloud
+          go run ./cmd/release-manifest "$GITHUB_REF_NAME" ../release ../release/*
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            localcloud
-            localcloud.exe
+          files: release/*
           draft: true
+
+  packaging-rehearsal:
+    needs: [build-linux, build-windows, runtime-arm64]
+    if: github.event_name == 'workflow_dispatch' && inputs.packaging_rehearsal
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: localcloud/go.mod
+          cache-dependency-path: localcloud/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          name: localcloud-linux-amd64
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: localcloud-windows-amd64
+          path: release
+      - name: Verify complete package set and disposable signature
+        run: |
+          bash localcloud/build/rehearse_release.sh "$PACKAGE_VERSION" release

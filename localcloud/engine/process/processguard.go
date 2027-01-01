@@ -22,15 +22,13 @@ func UntrackProcess(pid int) {
 	trackedCancel.Delete(pid)
 }
 
-// KillAllProcesses cancels all tracked process contexts and kills their
-// process groups so no orphaned children survive (anti-zombie guard).
+// KillAllProcesses cancels all tracked process contexts. Each RunningCommand
+// owns the guarded process-group kill, so shutdown never targets a recycled
+// PID after its monitor has reaped the original process.
 func KillAllProcesses() {
 	trackedCancel.Range(func(key, value interface{}) bool {
 		if cancel, ok := value.(context.CancelFunc); ok {
 			cancel()
-		}
-		if pid, ok := key.(int); ok {
-			killProcessGroup(pid)
 		}
 		return true
 	})
