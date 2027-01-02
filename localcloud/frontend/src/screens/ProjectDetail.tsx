@@ -735,7 +735,17 @@ run: hasServicePair ? project.config!.run : {
                     const backend = project.services?.find(item => item.role === "backend");
                     const configuredService = project.config?.services?.find(item => item.serviceID === service.serviceID);
                     const previewKind = configuredService?.previewKind;
-                    const waitingForBackend = !previewKind && service.role === "frontend" && !!backend && (backend.status !== "running" || backend.health !== "healthy");
+                    const configuredBackend = project.config?.services?.find(item => item.role === "backend");
+                    const waitingForBackend = service.role === "frontend" && !!configuredBackend && (!backend || backend.status !== "running" || backend.health !== "healthy");
+                    const runServiceAction = async (stop: boolean) => {
+                      setServiceAction(service.serviceID); setServiceError("");
+                      try {
+                        if (stop) await StopService(project.projectID, service.serviceID);
+                        else if (previewKind) await StartPreview(project.projectID, service.serviceID, project.configRevision);
+                        else await StartService(project.projectID, service.serviceID);
+                      } catch (error) { if (mounted.current) setServiceError(String(error)); }
+                      finally { if (mounted.current) { setServiceAction(null); onUpdated?.(); } }
+                    };
                     return <li key={service.serviceID} className="flex flex-wrap items-center justify-between gap-3 py-3">
                       <div className="min-w-0">
                         <p className="text-sm font-medium">{service.serviceID} <span className="font-normal text-muted">({service.role})</span></p>
@@ -751,7 +761,7 @@ run: hasServicePair ? project.config!.run : {
                         }}>{text(`Edit ${service.serviceID} limits`, `Ubah batas ${service.serviceID}`)}</button>}
                         {!!previewKind && (
                           <>
-                          <button type="button" disabled={!!previewAction || isStopping}
+                          <button type="button" disabled={!!previewAction || !!serviceAction || isStarting || isStopping}
                             className={action}
                             onClick={async () => {
                               let entry: {serviceID:string;id?:string;phase?:string;previewKind?:string;pending?:Promise<{id:string;phase?:string}>} | undefined;
@@ -783,21 +793,17 @@ run: hasServicePair ? project.config!.run : {
                             }}>
                             {previewAction === service.serviceID ? `Building… ${buildOperation?.phase || ''}` : service.artifact ? `Build · ${new Date(service.artifact.createdAt).toLocaleString()}` : "Build"}
                           </button>
-                          {buildOperation?.serviceID === service.serviceID && <button type="button" className={action} onClick={async()=>{try{await CancelOperation(buildOperation.id);}catch(error){setServiceError(String(error));}}}>{text("Cancel build", "Batalkan build")}</button>}
+                          {buildOperation?.serviceID === service.serviceID && <button type="button" className={action} disabled={!!serviceAction || isStarting || isStopping} onClick={async()=>{try{await CancelOperation(buildOperation.id);}catch(error){setServiceError(String(error));}}}>{text("Cancel build", "Batalkan build")}</button>}
                           </>
                         )}
-                        <button type="button" disabled={!!serviceAction || !!previewAction || isStarting || isStopping || !previewKind && project.processStatus === "stopped" || !active && waitingForBackend}
+                        {active && previewKind === "static" && service.runtimeMode === "static" && service.artifact && <button type="button" disabled={!!serviceAction || !!previewAction || isStarting || isStopping || waitingForBackend}
                           className={action}
-                          onClick={async () => {
-                            setServiceAction(service.serviceID); setServiceError("");
-                            try {
-                              if (active) await StopService(project.projectID, service.serviceID);
-                              else if (previewKind) await StartPreview(project.projectID, service.serviceID, project.configRevision);
-                              else await StartService(project.projectID, service.serviceID);
-                              onUpdated?.();
-                            } catch (error) { if (mounted.current) setServiceError(String(error)); }
-                            finally { if (mounted.current) { setServiceAction(null); onUpdated?.(); } }
-                          }}>
+                          onClick={() => void runServiceAction(false)}>
+                          {text("Apply build", "Terapkan build")} {service.serviceID}
+                        </button>}
+                        <button type="button" disabled={!!serviceAction || !!previewAction || isStarting || isStopping || !previewKind && project.processStatus === "stopped" || !active && !previewKind && waitingForBackend}
+                          className={action}
+                          onClick={() => void runServiceAction(active)}>
                           {serviceAction === service.serviceID ? "Working…" : `${active ? "Stop" : previewKind ? "Preview" : "Start"} ${service.serviceID}`}
                         </button>
                       </div>
