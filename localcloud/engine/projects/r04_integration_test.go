@@ -367,21 +367,40 @@ func TestR04HTTPLeaseHeldDuringRebuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer response.Body.Close()
+	first := make([]byte, 1)
+	if _, err := io.ReadFull(response.Body, first); err != nil || first[0] != 'A' {
+		t.Fatalf("leased response first byte = %q, err=%v", first, err)
+	}
 	time.Sleep(100 * time.Millisecond)
-	r04WriteContent(t, root, "B")
+	r04WriteContent(t, root, "FAIL")
+	failed := r04Build(t, id, "static", 1)
+	if failed.Status != string(operations.StatusFailed) {
+		t.Fatalf("failed rebuild = %+v", failed)
+	}
+	if got := r04Get(t, preview.URL, 200); len(got) != 8*1024*1024 || !bytes.Equal([]byte(got), bytes.Repeat([]byte("A"), 8*1024*1024)) {
+		t.Fatalf("failed rebuild replaced preview: length=%d", len(got))
+	}
+	r04WriteContent(t, root, "C")
 	rebuild := r04Build(t, id, "static", 1)
 	if rebuild.Status != string(operations.StatusSucceeded) {
 		t.Fatalf("rebuild = %+v", rebuild)
 	}
-	if _, err := StartPreview(t.Context(), id, "static", 1); err != nil {
+	secondPreview, err := StartPreview(t.Context(), id, "static", 1)
+	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, 8*1024*1024))
-	response.Body.Close()
+	if secondPreview.URL != preview.URL {
+		t.Fatalf("gateway URL changed: %q then %q", preview.URL, secondPreview.URL)
+	}
+	if got := r04Get(t, secondPreview.URL, 200); got != "C" {
+		t.Fatalf("restarted preview body = %q", got)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, 8*1024*1024-1))
 	if err != nil {
 		t.Fatalf("leased response could not complete: %v", err)
 	}
-	if len(body) != 8*1024*1024 || !bytes.Equal(body, bytes.Repeat([]byte("A"), len(body))) {
+	if len(body) != 8*1024*1024-1 || !bytes.Equal(body, bytes.Repeat([]byte("A"), len(body))) {
 		t.Fatalf("leased response changed: length=%d first=%q", len(body), body[:1])
 	}
 }

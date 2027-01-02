@@ -2,9 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ProjectDetail } from './ProjectDetail';
 import { LangProvider } from '../i18n';
-import { core } from '../../wailsjs/go/models';
+import { core, projects } from '../../wailsjs/go/models';
 import type { ProjectState } from '../types';
-import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, PrepareLiveLimits, RestartWithLimits, StartService, UpdateProjectSettings, RemoveProject, GetServiceHistoryWindows, BuildService, GetOperation, CancelOperation, LoadConfig, PrepareGitDeployment, ApplyGitDeployment, PickEnvironmentUpdate, ListProjectActivity, ReviewProjectDocker, SaveProjectDockerReview } from '../../wailsjs/go/main/App';
+import { RunURLActions, ReconcileURLAction, ApplyLiveLimits, PrepareLiveLimits, RestartWithLimits, StartService, StopService, UpdateProjectSettings, RemoveProject, GetServiceHistoryWindows, BuildService, GetOperation, CancelOperation, StartPreview, LoadConfig, PrepareGitDeployment, ApplyGitDeployment, PickEnvironmentUpdate, ListProjectActivity, ReviewProjectDocker, SaveProjectDockerReview } from '../../wailsjs/go/main/App';
 
 vi.mock('../../wailsjs/go/main/App',()=>({
  RunURLActions:vi.fn(async()=>[{id:'a',status:'unknown',configRevision:1,endpointGeneration:3}]),ReconcileURLAction:vi.fn().mockResolvedValue(undefined),
@@ -15,7 +15,7 @@ vi.mock('../../wailsjs/go/main/App',()=>({
  GetServiceHistoryWindows:vi.fn(async () => core.ServiceHistory.createFrom({fiveMinutes:[{startMS:Date.UTC(2026,0,2),cpu:{coverageMS:1000,mean:125,peak:200},memory:{coverageMS:0,mean:0,peak:0}}],oneHour:[],twentyFourHours:[],sevenDays:[]})),
  GetSystemInfo:vi.fn(async () => ({os:'windows'})),
  LoadConfig:vi.fn(async () => ({environment:{app_mode:'global'}})),
- BuildService:vi.fn().mockResolvedValue({id:'build-1',phase:'queued'}),GetOperation:vi.fn().mockResolvedValue({id:'build-1',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'}),CancelOperation:vi.fn().mockResolvedValue(undefined),
+ BuildService:vi.fn().mockResolvedValue({id:'build-1',phase:'queued'}),GetOperation:vi.fn().mockResolvedValue({id:'build-1',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'}),CancelOperation:vi.fn().mockResolvedValue(undefined),StartPreview:vi.fn(),
  PrepareGitDeployment:vi.fn(),ApplyGitDeployment:vi.fn(),
  UpdateProjectSettings:vi.fn().mockResolvedValue(undefined),RemoveProject:vi.fn(),PickEnvironmentUpdate:vi.fn(),
  ScanProject:vi.fn().mockResolvedValue({scripts:{dev:'vite'}}),ListConnections:vi.fn().mockResolvedValue([]),
@@ -400,6 +400,66 @@ it.each([
   expect(screen.queryByRole('button',{name:'Cancel build'})).toBeNull();
   expect(CancelOperation).not.toHaveBeenCalled();
 });
+it('applies a successful static build only after explicit confirmation and allows retry after rejection', async () => {
+ const service={serviceID:'frontend',role:'frontend',previewKind:'static',runtimeMode:'static',status:'running',health:'healthy',port:5173,runID:'frontend-run',pid:123,artifact:{path:'/fixture/dist',createdAt:'2025-01-01T00:00:00.000Z'}};
+ const props={...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState;
+ vi.mocked(BuildService).mockResolvedValueOnce({id:'build-static',phase:'queued'} as never);
+ vi.mocked(GetOperation).mockResolvedValueOnce({id:'build-static',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'succeeded',phase:'complete'} as never);
+ vi.mocked(StartPreview).mockRejectedValueOnce(new Error('preview activation failed')).mockResolvedValueOnce(projects.PreviewState.createFrom({projectID:'p1',serviceID:'frontend',url:'http://localhost:5173',runtimeMode:'static'}));
+ render(<View p={props}/>);
+ fireEvent.click(screen.getByRole('button',{name:/Build/}));
+ await waitFor(()=>expect(GetOperation).toHaveBeenCalledWith('build-static'));
+ const applyBuild=screen.getByRole('button',{name:/^Apply build\b/});
+ expect(applyBuild).toBeTruthy();
+ expect((applyBuild as HTMLButtonElement).disabled).toBe(false);
+ expect(StartPreview).not.toHaveBeenCalled();
+ expect(BuildService).toHaveBeenCalledTimes(1);
+ expect(screen.getByRole('button',{name:'Stop frontend'})).toBeTruthy();
+ expect(StopService).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:/^Apply build\b/}));
+ await waitFor(()=>expect(screen.getByText(/preview activation failed/)).toBeTruthy());
+ expect(StartPreview).toHaveBeenCalledTimes(1);
+ expect(StartPreview).toHaveBeenLastCalledWith('p1','frontend',project.configRevision);
+ expect(BuildService).toHaveBeenCalledTimes(1);
+ expect((screen.getByRole('button',{name:/^Apply build\b/}) as HTMLButtonElement).disabled).toBe(false);
+ fireEvent.click(screen.getByRole('button',{name:/^Apply build\b/}));
+ await waitFor(()=>expect(StartPreview).toHaveBeenCalledTimes(2));
+ expect(StartPreview).toHaveBeenLastCalledWith('p1','frontend',project.configRevision);
+ expect(BuildService).toHaveBeenCalledTimes(1);
+ expect(screen.getByRole('button',{name:'Stop frontend'})).toBeTruthy();
+ expect(StopService).not.toHaveBeenCalled();
+});
+
+it('disables Apply for a paired static frontend while its backend is unavailable', async () => {
+ const frontend={serviceID:'frontend',role:'frontend',previewKind:'static',runtimeMode:'static',status:'running',health:'healthy',port:5173,runID:'frontend-run',artifact:{path:'/fixture/dist',createdAt:'2025-01-01T00:00:00.000Z'}};
+ const backend={serviceID:'backend',role:'backend',runtimeMode:'command',status:'stopped',health:'unknown',port:8080,devCommand:{executable:'go',args:['run','.']}};
+ const props={...project,services:[frontend,backend],config:{...project.config,services:[frontend,backend]}} as unknown as ProjectState;
+ vi.mocked(BuildService).mockResolvedValueOnce({id:'build-paired',phase:'queued'} as never);
+ vi.mocked(GetOperation).mockResolvedValueOnce({id:'build-paired',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'succeeded',phase:'complete'} as never);
+
+ render(<View p={props}/>);
+
+ fireEvent.click(screen.getByRole('button',{name:/^Build ·/}));
+ await waitFor(()=>expect(GetOperation).toHaveBeenCalledWith('build-paired'));
+ expect((screen.getByRole('button',{name:/^Apply build\b/}) as HTMLButtonElement).disabled).toBe(true);
+ expect(StartPreview).not.toHaveBeenCalled();
+});
+
+it.each([
+ ['non-static running service', {previewKind:'command',runtimeMode:'command',status:'running'}],
+ ['stopped static service', {previewKind:'static',runtimeMode:'static',status:'stopped'}],
+])('does not offer Apply build or activate a %s', async (_case, state) => {
+ const service={serviceID:'frontend',role:'frontend',previewKind:state.previewKind,runtimeMode:state.runtimeMode,status:state.status,health:'healthy',port:5173,artifact:{path:'/fixture/dist',createdAt:'2025-01-01T00:00:00.000Z'}};
+ const props={...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState;
+ vi.mocked(BuildService).mockResolvedValueOnce({id:'build-ineligible',phase:'queued'} as never);
+ vi.mocked(GetOperation).mockResolvedValueOnce({id:'build-ineligible',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'succeeded',phase:'complete'} as never);
+ render(<View p={props}/>);
+ fireEvent.click(screen.getByRole('button',{name:/Build/}));
+ await waitFor(()=>expect(GetOperation).toHaveBeenCalledWith('build-ineligible'));
+ expect(screen.queryByRole('button',{name:/^Apply build\b/})).toBeNull();
+ expect(StartPreview).not.toHaveBeenCalled();
+});
+
 it('keeps long builds cancellable across delayed remounts and clears them at completion',async()=>{
  vi.useFakeTimers();
  try {
@@ -408,7 +468,7 @@ it('keeps long builds cancellable across delayed remounts and clears them at com
   vi.mocked(GetOperation).mockResolvedValue({id:'build-exact',kind:'service-build',projectID:'p1',serviceID:'frontend',status:'running',phase:'building'} as never);
   const service={serviceID:'frontend',role:'frontend',previewKind:'static',status:'running',health:'healthy',port:5173,runID:'frontend-run',pid:123,artifact:{path:'/fixture/dist',createdAt:'2025-01-01T00:00:00.000Z'}};
   const view=render(<View p={{...project,services:[service],config:{...project.config,services:[service]}} as unknown as ProjectState}/>);
-  fireEvent.click(screen.getByRole('button',{name:/Build ·/}));
+  fireEvent.click(screen.getByRole('button',{name:/^Build ·/}));
   expect(BuildService).toHaveBeenCalledWith('p1','frontend',project.configRevision);
   view.unmount();
   const other={...project,projectID:'p2'} as ProjectState;
